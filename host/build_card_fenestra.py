@@ -680,8 +680,19 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
     port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
-    if target == 'z63-c201':
+    if target in ('z63-c201', 'z50ii-c103'):
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
+    if target == 'z50ii-c103':
+        port_defines.extend([
+            'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
+            'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
+            'Z63_C201_STOCK_FONT_PTRS=UINT64_C(0x42CE0DF0)',
+            'Z63_C201_STOCK_FONT_SIZES=UINT64_C(0x42CE0EB0)',
+            'Z63_C201_FONT_CACHE_BASE=UINT64_C(0x0A02F98248)',
+            'FX_PORT_MODEL_LABEL_U16=u"机型: Z50II C1.03"',
+            'FX_PORT_MODEL_DESC_U16=u"当前 Z50II C1.03 Port 版本"',
+            'FX_Z502_ENGLISH_FALLBACK=1',
+        ])
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
@@ -758,17 +769,28 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         ROOT / 'src/platform/z63_c201/module_services/rewrite/prores_grades',
         ROOT / 'src/platform/z63_c201/module_services/rewrite/prores_grades/src',
     ) if target == 'z63-c201' else ()
+    z50ii_m2a_sources = (
+        'src/platform/z63_c201/z63_ext_gate.c',
+        'src/platform/z63_c201/z63_font_runtime.c',
+        'src/platform/z63_c201/z63_menu_svc.c',
+        'src/platform/z63_c201/z63_core_svcs.c',
+        'src/platform/z63_c201/z63_menu_ui.c',
+        'src/platform/z63_c201/z63_menu_text.c',
+        'src/platform/z63_c201/z63_features.c',
+        'src/platform/z50ii_c103/z50ii_ms_stubs.c',
+    ) if target == 'z50ii-c103' else ()
     port_c_sources = (
         source, 'src/card_boot_native.c', 'src/card_port_install.c',
         'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
         'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c',
-        *(('src/platform/z63_c201/z63_page_undo.c',) if target == 'z63-c201' else ()),
+        *(('src/platform/z63_c201/z63_page_undo.c',) if target in ('z63-c201', 'z50ii-c103') else ()),
         *z63_ms_sources,
+        *z50ii_m2a_sources,
     )
     port_c_objs = compile_pie_sources(
         out, 'port', port_c_sources,
         defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
-        includes=z63_ms_includes,
+        includes=(*z63_ms_includes, *((native / 'bindings',) if target == 'z50ii-c103' else ())),
         timeout=timeout,
     )
     all_port_objs = [*port_c_objs, *objects]

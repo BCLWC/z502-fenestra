@@ -52,6 +52,7 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_z63_loader_exited=0',
     '--defsym=fx_z63_record_roots=0',
     '--defsym=fx_z63_take_roots=0',
+    '--defsym=fx_z63_feature_hooks=0',
     '--defsym=fx_z63_module_service_resource=0',
     '--defsym=fx_z63_module_services_stop_all=0',
     '--defsym=fx_z63_module_services_tick=0',

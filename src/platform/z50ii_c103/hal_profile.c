@@ -7,6 +7,7 @@
                        (1u << (FX_PTP_IDENTITY - 1u)) | (1u << (FX_PTP_RTOS_MONITOR - 1u)))
 
 extern void *fx_z502_current_page(void);
+extern const FxPortFeatureHooks fx_z63_feature_hooks;
 FX_PORT_DECLARE_TRAMPOLINES(z502);
 
 FX_PORT_DEFINE_UI_LAYOUT(z502_ui_layout, fx_z502_current_page,
@@ -74,7 +75,8 @@ static const FxPortHal z502_hal = {
         .nav_select_events = {0x2b2u, 0x2b7u, 0x2cbu, 0x2dau},
         .nav_compact_prefix = 14u, .nav_compact_terminal_index = 54u,
         .page_close_cb = UINT64_C(0x403b96d0), .entry_link_action = 0u,
-        .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0x7ff1u,
+        .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0u,
+        .feature_text_slots = 544u,
     },
     .ui = {
         .current_page = fx_z502_current_page, .layout = &z502_ui_layout, .visibility = &z502_ui_visibility,
@@ -84,7 +86,7 @@ static const FxPortHal z502_hal = {
                       FX_PORT_GUI_FIND_ROW, FX_PORT_GUI_TITLE_CHILD_ID, 0u},
     },
     .comm = FX_PORT_COMM_BUNDLE(z502, Z502_PTP_CAPS, &z502_ptp_identity),
-    .features = 0,
+    .features = &fx_z63_feature_hooks,
 };
 
 const FxPortHal *fx_port_hal(void) { return &z502_hal; }

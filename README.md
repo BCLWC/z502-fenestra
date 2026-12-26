@@ -14,19 +14,20 @@
 
 > 本仓同时保留上游已有目标描述（`zr-c110`、`zr-c200`、`z9-c532`、`z9-c533`、`z63-c201`）与完整边界测试；Z50II C 1.03 为本仓默认目标（`TARGET=z50ii-c103`）。
 
-## Z50II C 1.03 移植特性（`v0.1.0`）
+## Z50II C 1.03 移植特性（`v0.2.0-m2a`）
 
 - **声明式目标描述与极薄 HAL 端口**：
   - [`targets/z50ii-c103.json`](targets/z50ii-c103.json)：完整 `fenestra.target-profile/v1` 符号与前像描述（`firmware_tag = 824B1C`，`bytes = 80,017,781`，单 SD 槽 `boot_drive = "A"`）。
-  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：仅 7 个极薄平台适配文件（`hal_profile.c`、`display_profile.c`、`rtos_profile.c`、`ui_dispatch_profile.c`、`startup_trampoline.S`、`ptp_trampoline.S`、`rtos_printf.S`），通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
-- **全套安全保护默认启用**：
-  - `safe_format_protection = true`：相机格式化记忆卡时自动保护 `FENESTRA/`。
-  - `nvm_persistence_guard = true` & `nvm_virtual_persistence = true`：虚拟 NVM 持久化隔离，禁止未受控写内部 NVM / NOR / Flash。
-  - `nor_pointer_redirect = true`、`nor_copy_redirect = true`、`nor_cpu_xip = true`、`nor_global_solid = true`：完整 NOR 重定向与多跳 CFG 闭合保护（3 路传感器 latched 槽位 `0x65` / `0x0b` / `0x63`）。
-  - `52` 条 PIE 安全路由 + `1,248 B` veneer island + `358` 条重定位 + `236` 项 Core 导入。
-- **原生菜单与 EL0 便携模块运行**：
-  - 原生设定菜单（`SETUP MENU`, page `0x297`）顶部挂载 `Fenestra`（`0x7000`）与 `WonderLantern`（应用列表）两项入口。
-  - 完整支持 `Enable` 持久化开关（`Off -> Next On -> On`）、`Modules` 模块管理器（扫描并校验 `A:\FENESTRA\*.WLM`）、原生键盘搜索器、`About` 信息阅读器，以及运行可移植 EL0 `.wlm` 模块（如 `examples/hello/module.c`）。
+  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：仅 8 个极薄平台适配文件，通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
+- **Milestone 1.5 关机清理与热恢复**：
+  - 启用 `FX_Z63_SHUTDOWN_CLEANUP` 与无缺口代码页/路由/菜单根回滚，关机时有序还原原厂代码页与菜单根并排空 boot-flag。
+- **Milestone 2A 6 大分类菜单、中文字体运行时与 6 项核心基础设施服务**：
+  - 原生设定菜单（`SETUP MENU`, page `0x297`）顶部挂载统一 `Fenestra` 入口，内置 **Photo / Video / Shooting Assist / Focus & AF / System / Debug / About Fenestra** 6 大分类菜单，支持中文（简/繁 + 外置 `FONTS/ZH_CN.HIF` 运行时）与非中文系统自动英文回落。
+  - 统一 `FENESTRA/PLUGINS/` 目录探测与首启自动激活同步。
+  - 暴露与 M6GA ABI 完全对齐的 **6 项核心扩展服务**（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`），为 Milestone 2B 接入 `camera.*` 业务服务与跨机型 `.wlm` 插件铺平道路。
+- **全套底层安全保护默认启用**：
+  - `safe_format_protection = true`、`nvm_persistence_guard = true`、`nvm_virtual_persistence = true`、`nor_pointer_redirect = true`、`nor_copy_redirect = true`、`nor_cpu_xip = true`、`nor_global_solid = true`。
+  - `52` 条 PIE 安全路由 + `1,248 B` veneer island + `549` 条重定位 + `236` 项 Core 导入。
 
 ## 验证状态与边界
 

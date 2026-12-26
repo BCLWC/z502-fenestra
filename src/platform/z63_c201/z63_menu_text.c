@@ -7,6 +7,12 @@
 #ifndef FX_PORT_VERSION_STR
 #define FX_PORT_VERSION_STR "v0.4.0-alpha.3"
 #endif
+#ifndef FX_PORT_MODEL_LABEL_U16
+#define FX_PORT_MODEL_LABEL_U16 u"机型: Z6III C2.01"
+#endif
+#ifndef FX_PORT_MODEL_DESC_U16
+#define FX_PORT_MODEL_DESC_U16 u"当前 Z6III C2.01 Port 版本"
+#endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
 extern uint32_t fx_core_loader_version(void);
@@ -81,6 +87,19 @@ static void format_loader_ver(uint16_t *buf, uint32_t cap, uint32_t pos) {
 
 static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
                               const uint16_t **text, uint32_t *bytes) {
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    if (li == 2u) {
+        if (off == 10u) return 0; /* fall back to core English enable label */
+        static const uint16_t *const en[26] = {
+            u"Fenestra", u"Apps", u"Settings", u"Volatile", u"Back", u"No loaded plugins",
+            u"Virtual", u"Clear virtual NVM", u"Clearing", u"Cleared", 0, u"Plugins",
+            u"Auto-load on boot", u"Normal", u"On", u"Off", u"Reset settings", 0, 0, 0,
+            u"USB Debug", u"Previous", u"Next", u"Safe format", u"UI unavailable", u"Retry"
+        };
+        if (off < 26u && en[off]) return (int)set_out(en[off], text, bytes);
+        return 0;
+    }
+#endif
     if (off == 10u) {
         FxStartupService *startup = fx_port_core_startup(s);
         uint32_t cmd = atomic_load(&startup->command);
@@ -188,6 +207,50 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
 
 static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                              const uint16_t **text, uint32_t *bytes) {
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    if (li == 2u) {
+        if (off == 0u) {
+            int on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
+            return (int)set_out(on ? u"Master Switch: On" : u"Master Switch: Off", text, bytes);
+        }
+        if (off == 1u) {
+            uint32_t count = atomic_load_explicit(&s->modules, memory_order_acquire);
+            uint32_t pos = append_ascii(fs->status_buf, 64u, 0u, "Status: ");
+            pos = append_u32(fs->status_buf, 64u, pos, count);
+            (void)append_ascii(fs->status_buf, 64u, pos, count == 1u ? " plugin" : " plugins");
+            return (int)set_out(fs->status_buf, text, bytes);
+        }
+        if (off == 10u) {
+            int d_on = atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
+            return (int)set_out(d_on ? u"Developer Mode: On" : u"Developer Mode: Off", text, bytes);
+        }
+        if (off == 14u) {
+            uint32_t pos = append_ascii(fs->about_port_buf, 64u, 0u, "Port: ");
+            (void)append_ascii(fs->about_port_buf, 64u, pos, FX_PORT_VERSION_STR);
+            return (int)set_out(fs->about_port_buf, text, bytes);
+        }
+        if (off == 18u) {
+            uint32_t pos = append_ascii(fs->about_loader_buf, 64u, 0u, "Loader: ");
+            format_loader_ver(fs->about_loader_buf, 64u, pos);
+            return (int)set_out(fs->about_loader_buf, text, bytes);
+        }
+        static const uint16_t *const sys_en[31] = {
+            0, 0, u"Photo", u"Video", u"Focus & AF", u"System",
+            u"Photo", u"Video", u"Focus & AF", u"System", 0, u"Restore defaults",
+            u"About Fenestra", u"Version, license and credits",
+            0, u"Nikon Z50II C1.03 Port",
+            u"Boot: Fenestra 1.0.0", u"Modular camera extension platform",
+            0, u"NOR card-boot loader",
+            u"Model: Nikon Z50II C1.03", u"For this body and firmware only",
+            u"License: PolyForm NC 1.0.0", u"See LICENSE for full text",
+            u"Credits: Fenestra contributors", u"Not affiliated with Nikon or RED",
+            u"No loaded plugins", u"Previous", u"Next",
+            u"Shooting Assist", u"Debug"
+        };
+        if (off < 31u && sys_en[off]) return (int)set_out(sys_en[off], text, bytes);
+        return 0;
+    }
+#endif
     if (off == 0u) {
         int on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
         return (int)set_out(on ? (li ? u"擴展功能 總開關: 開啟" : u"扩展功能 总开关: 开启")
@@ -212,10 +275,10 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         0, 0, u"照片功能", u"视频功能", u"对焦与识别", u"系统设置",
         u"照片功能", u"视频功能", u"对焦与识别", u"系统设置", 0, u"恢复默认设置",
         u"关于 Fenestra", u"查看版本、许可证和版权说明",
-        0, u"当前 Z6III C2.01 Port 版本",
+        0, FX_PORT_MODEL_DESC_U16,
         u"Boot版本号: Fenestra 1.0.0", u"相机扩展平台，不是原厂功能",
         0, u"NOR 启动引导器版本",
-        u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
+        FX_PORT_MODEL_LABEL_U16, u"只适用于这个机型和固件版本",
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",
         u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
         u"无已加载的插件", u"上一页", u"下一页",
@@ -265,14 +328,19 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
                             const uint16_t **text, uint32_t *bytes) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 0;
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
+    uint32_t li = (language == 9) ? 1u : ((language == 8 || font_on) ? 0u : 2u);
+#else
     uint32_t li = (language == 9) ? 1u : 0u;
+#endif
     if (id >= (int32_t)FX_PORT_TEXT_BASE && id < (int32_t)(FX_PORT_TEXT_BASE + 26u))
         return resolve_base_label(s, (uint32_t)id - FX_PORT_TEXT_BASE, li, text, bytes);
     if (id < (int32_t)Z63_TEXT_BASE || id >= (int32_t)(Z63_TEXT_BASE + Z63_FEATURE_TEXT_SLOTS))
         return 0;
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < 64u) return resolve_sys_label(s, fs, off, li, text, bytes);
-    if (off < 448u) return resolve_m2_label(fs, off, li, text, bytes);
+    if (off < 448u) return resolve_m2_label(fs, off, li == 1u ? 1u : 0u, text, bytes);
     uint32_t item = off - 448u;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     if (sl->in_use && sl->list_labels && item < sl->list_total)
