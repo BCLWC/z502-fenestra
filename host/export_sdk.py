@@ -86,15 +86,47 @@ PUBLIC_SDK_HEADERS=(
     'include/fenestra_video_sdk.h',
 )
 
+# Public, pointer-free service wire types. Keep this separate from global
+# Core headers. Never copy the private platform tree or the address tables.
+PORT_ABI_DIR = ROOT / 'src/platform/z63_c201/module_services/port_abi'
+PUBLIC_PORT_HEADERS = (
+    'port_grid.h',
+    'port_highlight_metering.h',
+    'port_language.h',
+    'port_menu.h',
+    'port_module_memory.h',
+    'port_orientation.h',
+    'port_photo_finish.h',
+    'port_power_status.h',
+    'port_record_sound.h',
+    'port_scene_view.h',
+    'port_stabilizer_guide.h',
+    'port_subject_prefer.h',
+    'port_subjects.h',
+    'port_ui_theme.h',
+    'port_video_rates.h',
+    'port_wav_shutter.h',
+)
+
 def export(output,*,overwrite=False):
     output=validate_output_dir(output,root=ROOT,overwrite=overwrite)
     target_files=tuple(sorted(p.relative_to(ROOT).as_posix() for p in (ROOT/'targets').glob('*.json')))
     names=set(FILES) | set(target_files) | set(PUBLIC_SDK_HEADERS)
     contents={name:(ROOT/name).read_bytes() for name in sorted(names)}
+    for header in PUBLIC_PORT_HEADERS:
+        destination = 'include/' + header
+        if destination in contents:
+            raise ValueError(f'duplicate SDK header: {header}')
+        contents[destination] = (PORT_ABI_DIR / header).read_bytes()
     contents['build_module.py']=b'import sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(__file__).resolve().parent/"host"))\nfrom build_sdk_module import main\nif __name__=="__main__":main()\n'
     contents['README.md']=(
         f'# Fenestra standalone module SDK ({FENESTRA_RELEASE})\n\n'
         'Requires Python 3.11+ and LLVM clang/ld.lld. No original firmware or keys are needed.\n\n'
+        'Portable service declarations are available directly under `include/`. '
+        'For Z50II C 1.03 use `port_menu.h` (open `z63.menu` v1, encode v2 calls in the high byte), '
+        '`port_grid.h`, `port_language.h`, `port_power_status.h` and `port_module_memory.h` (query only). '
+        'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
+        'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'
         '    python build_module.py /path/to/project/module.c --target zr-c110 --id my_module --output-dir /path/to/new/build\n'
         '    python build_module.py /path/to/project/module.c --target zr-c200 --id my_module --output-dir /path/to/new/build\n'

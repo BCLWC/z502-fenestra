@@ -69,6 +69,8 @@ make test FIRMWARE=/path/to/stock_z50ii_c103_eg.bi
 make clean
 ```
 
+独立 SDK 的 `include/` 已包含公开服务消息头。Z50II C 1.03 可使用 `port_menu.h`、`port_grid.h`、`port_language.h`、`port_power_status.h` 和 `port_module_memory.h`（仅查询）。其余声明供兼容开发，运行时需要检查服务是否可用。外部模块不需要平台源码或额外的包含目录。
+
 ### 直接调用 `fenestra.py` 与构建示例 `.wlm` 模块
 
 ```sh
@@ -110,8 +112,8 @@ FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
   tests.test_zplugin -v
 
 # 仅用于 QEMU 的 Grid 会话测试插件，独立于默认安装包
-python3 -B host/build_sdk_module.py tests/z50ii_grid_smoke.c \
-  --include-dir src/platform/z63_c201/module_services/port_abi \
+make sdk
+python3 -B build/sdk/build_module.py tests/z50ii_grid_smoke.c \
   --id gridtest --portable --budget-ms 2000 --output-dir build/grid-test --overwrite
 
 # 全量单元测试
