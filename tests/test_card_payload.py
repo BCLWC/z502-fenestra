@@ -313,7 +313,6 @@ class CardPayloadTests(unittest.TestCase):
                 '#include <assert.h>\n'
                 '#include <stdatomic.h>\n'
                 '#include <stdint.h>\n'
-                '#include <string.h>\n'
                 '#include "card_boot_profile.h"\n'
                 '#include "card_boot_native.h"\n'
                 'uint8_t g_ctrl[4096] __attribute__((aligned(4096)));\n'

@@ -51,8 +51,8 @@ class PerfAndAboutTests(unittest.TestCase):
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include "fenestra_about.h"
+#include <string.h>
 #include "fenestra_scene.h"
 #include "fenestra_native_menu.h"
 
@@ -346,7 +346,10 @@ static int owned_cb(void *ctx, uintptr_t va, uint32_t flags) {{
 }}
 
 int main(void) {{
-#ifdef _WIN32
+#if defined(__APPLE__)
+    static _Alignas(4096) uint8_t table_storage[8u * 4096u];
+    void *tables = table_storage;
+#elif defined(_WIN32)
     void *tables = VirtualAlloc((void *)(uintptr_t)0x200000000ULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!tables) tables = VirtualAlloc(NULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
@@ -381,7 +384,7 @@ int main(void) {{
     assert(s.sealed == 2u);
 #ifdef _WIN32
     VirtualFree(tables, 0, MEM_RELEASE);
-#else
+#elif !defined(__APPLE__)
     munmap(tables, 8u * 4096u);
 #endif
     puts("ADDR_SINGLE_PASS_OK");
@@ -402,7 +405,6 @@ int main(void) {{
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include "fenestra_about.h"
 #include "fenestra_native_display.h"
 #include "fenestra_native_scene.h"
@@ -1024,7 +1026,6 @@ int main(void) {
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include "port_state.h"
 
 int g_test_gui_mutex = 0;

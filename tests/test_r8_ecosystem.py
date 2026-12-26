@@ -860,7 +860,6 @@ int main(void) {
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdint.h>
-#include <string.h>
 #include "fenestra_core_port.h"
 static uint8_t g_core_img[8192] __attribute__((aligned(4096)));
 static uint8_t g_ctrl[4096] __attribute__((aligned(4096)));
@@ -875,6 +874,7 @@ const uint32_t fx_core_export_count = 0u;
 FxResult fx_core_runtime_init(const FxPortServicesV3 *s) { (void)s; return FX_OK; }
 void fx_core_runtime_bind(FxCoreRuntime *r, const FxPortServicesV3 *s) { (void)r; (void)s; }
 #include "core_port.c"
+#include <string.h>
 
 static char g_opened[64];
 static uint8_t g_scratch[4096];

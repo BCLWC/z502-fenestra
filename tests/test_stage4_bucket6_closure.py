@@ -234,7 +234,7 @@ int main(void) {
     /* 4. ui_dispatch.c (L17): duplicate (owner, generation) registration -> FX_STALE */
     FxNativeUiDispatch disp;
     memset(&disp, 0, sizeof(disp));
-    FxPlatformOwner own_a, own_b;
+    FxPlatformOwner own_a = {0}, own_b = {0};
     assert(fx_platform_init(&own_a, &hplat, 5u, 1u, FX_SDK_CAPS) == FX_OK);
     assert(fx_platform_init(&own_b, &hplat, 5u, 1u, FX_SDK_CAPS) == FX_OK);
     assert(fx_ui_dispatch_register(&disp, &own_a) == FX_OK);

@@ -112,11 +112,16 @@ static int resolve_fn(void *ctx, uintptr_t va, uint32_t flags, uint64_t *pa) {
 }
 
 int main(void) {
-    /* Allocate page-aligned table pool strictly inside 39-bit VA range. */
+    /* Darwin PIE globals are low enough for the 39-bit table walker. */
     size_t pool_bytes = 8u * 4096u;
+#ifdef __APPLE__
+    static _Alignas(4096) uint8_t pool_storage[8u * 4096u];
+    void *pool = pool_storage;
+#else
     void *pool = mmap(NULL, pool_bytes, PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
     assert(pool != MAP_FAILED);
+#endif
     uintptr_t limit = (uintptr_t)(UINT64_C(1) << 39);
     assert((uintptr_t)pool < limit - pool_bytes);
 
@@ -209,7 +214,9 @@ int main(void) {
     assert(fx_port_space_map(&sp, 0x10200000u, 4096u, FX_PORT_MAP_READ) == FX_BUDGET);
     assert(fx_port_space_seal(&sp, &root) == FX_STATE);
 
+#ifndef __APPLE__
     munmap(pool, pool_bytes);
+#endif
     puts("PORT_SPACE_ASAN_PASS");
     return 0;
 }
@@ -248,14 +255,8 @@ extern uintptr_t mock_task_delay_addr;
 #include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    uint32_t attributes, reserved;
-    uintptr_t context, entry;
-    uint32_t priority, reserved2;
-    uint64_t stack_bytes;
-    uintptr_t stack;
-    uint32_t processor, affinity;
-} MockTask;
+/* Compile the mock against the real private Task type, including under UBSan. */
+#include "port_task.c"
 
 static int32_t g_create_rc = 7;
 static int32_t g_resume_rc = 0;
@@ -263,10 +264,10 @@ static int32_t g_delay_fail_at = 0;
 static uint32_t g_delay_calls = 0;
 static uint32_t g_delay_sum = 0;
 static uint32_t g_delay_max_step = 0;
-static MockTask g_last_task;
+static Task g_last_task;
 static int32_t g_last_resume_id = -1;
 
-int32_t mock_task_create(const void *t) {
+int32_t mock_task_create(const Task *t) {
     memcpy(&g_last_task, t, sizeof(g_last_task));
     return g_create_rc;
 }
@@ -351,7 +352,7 @@ int main(void) {
             out = _build_and_run(
                 Path(td),
                 'test_port_task',
-                [src],
+                [],
                 harness,
                 mode='asan',
                 extra_inc=[inc],

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -1013,6 +1014,7 @@ int main(void) {{
                 )
                 self.assertNotEqual(r_bad.returncode, 0, f'{ld_rel} unexpectedly accepted --defsym after -T')
 
+    @unittest.skipUnless(sys.platform.startswith('linux') or os.name == 'nt', 'Requires Linux or WSL mount APIs')
     def test_fnr2_64bit_over_4gib_in_real_file_overlay_helpers(self) -> None:
         ensure_gcc_ready(self)
         ov_path = to_runner_path(ROOT / 'linux/fenestra_file_overlay.c')

@@ -897,7 +897,6 @@ int main(void) {
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 #include "fenestra_mmu_context.h"
 
 static FxNativeMmuContext g_mmu;
