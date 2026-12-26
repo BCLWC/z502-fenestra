@@ -33,6 +33,7 @@
 #endif
 
 /* --- camera.display.grid --- */
+#ifndef Z63_GRID_ROUTES
 #define Z63_GRID_SITE0              MS_U64(0x404388bc)
 #define Z63_GRID_STOCK0             MS_U32(0x97ff1d05)
 #define Z63_GRID_SITE1              MS_U64(0x40438eac)
@@ -102,6 +103,7 @@
 #define Z63_GRID_STOCK_SET_CHECK    MS_U64(0x403c0ffc)
 #define Z63_GRID_STOCK_SET_FOCUS    MS_U64(0x403c0f8c)
 #define Z63_GRID_MODE_ADDR          MS_U64(0xa0343bdb0)
+#endif
 
 /* --- camera.photo.wav_shutter v2 --- */
 #define Z63_SHUTTER_REQ_SITE    MS_U64(0x40e4043c)

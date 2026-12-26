@@ -8,7 +8,7 @@
 static _Atomic uint32_t s_grid_want_unlock;
 static _Atomic uint32_t s_grid_published;
 
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
+#if (defined(__aarch64__) && defined(FX_FREESTANDING)) || defined(FX_GRID_SESSION_MENU)
 
 extern void *fx_port_allocate(uint32_t bytes);
 
@@ -52,6 +52,11 @@ static const char *const k_labels_u8[GRID_COUNT] = {
     "3\xc3\x97" "3", "4\xc3\x97" "4", "2.35:1", "1.85:1", "5:4", "4:3", "1:1", "16:9", "90%"
 };
 
+#ifdef FX_GRID_SESSION_MENU
+/* This target has native localized row resources for all nine choices. */
+static const uint16_t k_preview_res[GRID_COUNT] = Z63_GRID_PREVIEW_RES;
+static const uint16_t k_title_res[GRID_COUNT] = Z63_GRID_TITLE_RES;
+#else
 static const uint16_t *const k_labels_u16[GRID_COUNT] = {
     u"3\u00d73", u"4\u00d74", u"2.35:1", u"1.85:1", u"5:4", u"4:3", u"1:1", u"16:9", u"90%"
 };
@@ -63,6 +68,8 @@ static const uint16_t k_preview_res[GRID_COUNT] = {
 static const uint16_t k_title_res[GRID_COUNT] = {
     0x747u, 0x748u, 0x784u, 0x785u, 0x749u, 0x786u, 0x74au, 0x74bu, 0x787u
 };
+
+#endif
 
 static uint32_t stock_property(uint32_t id) {
     return ((uint32_t (*)(uint32_t))(uintptr_t)Z63_GRID_STOCK_PROPERTY)(id);
@@ -95,6 +102,7 @@ static int grid_cursor(void *menu, uint32_t *mode_out) {
                  *(const uint16_t *)((const uint8_t *)menu + 0x58u));
 }
 
+#ifndef FX_GRID_SESSION_MENU
 static void set_row_text(void *widget, const uint16_t *text) {
     if (!widget || !text) return;
     ((uint32_t (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_TEXT_PREP)(widget, 2u, 0x2e4u);
@@ -109,6 +117,8 @@ static void set_row_text(void *widget, const uint16_t *text) {
     *(uint32_t *)(cache + 0x34u) = n * 2u;
 }
 
+#endif
+
 static void grid_activate(void *event) {
     if (!event) return;
     FxZ63GridMenuState *g = s_grid_ui;
@@ -122,6 +132,15 @@ static void grid_activate(void *event) {
         ((void (*)(void *))g->modes[mode].stock_select)(event);
 }
 
+#ifdef FX_GRID_SESSION_MENU
+static void grid_set_resource(void *menu, uint32_t id, uint32_t resource) {
+    void *widget = ((void *(*)(uint32_t, void *))(uintptr_t)Z63_GRID_STOCK_FIND_WIDGET)(
+        id, (uint8_t *)menu + 0x18u);
+    if (widget)
+        ((void (*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_RES)(widget, resource);
+}
+#endif
+
 static void grid_populate(void *menu) {
     FxZ63GridMenuState *g = s_grid_ui;
     if (!menu || !g) return;
@@ -131,10 +150,12 @@ static void grid_populate(void *menu) {
     for (uint32_t i = 0u; i < GRID_COUNT; ++i) {
         /* Last stock Video row owns a dynamic string and its destructor. */
         if (mode && k_stock_row[mode][i] == k_grid_bind[mode].count - 1u) continue;
+#ifndef FX_GRID_SESSION_MENU
         void *row = ((void *(*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_ROW_GET)(menu, i);
         ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_ROW_SET_FLAG)(menu, i, 0u);
         set_row_text(row, mb->labels_u16[i]);
         if (row) *((uint8_t *)row + 0x3cu) = 0u;
+#endif
         void *list = *(void **)((uint8_t *)menu + 0x48u);
         void *lrow = ((void *(*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_ROW)(list, 1u, i);
         if (lrow) ((void (*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_ROW_STYLE)(lrow, 0u);
@@ -145,6 +166,14 @@ static void grid_populate(void *menu) {
             ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_CHECK)(menu, mb->widgets[i], 0u);
         ((void (*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_FOCUS)(menu, mb->widgets[val]);
         ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_CHECK)(menu, mb->widgets[val], 1u);
+#ifdef FX_GRID_SESSION_MENU
+        /* Stock populate painted the saved value. Focus changes don't emit a
+         * cursor event on entry, so repaint using the explicit session enum. */
+        static const uint16_t video_preview[GRID_COUNT] = Z63_GRID_VIDEO_PREVIEW_RES;
+        grid_set_resource(menu, Z63_GRID_PREVIEW_WIDGET, mode ? video_preview[val] : k_preview_res[val]);
+        grid_set_resource(menu, mode ? Z63_GRID_VIDEO_TITLE_WIDGET : Z63_GRID_PHOTO_TITLE_WIDGET,
+                          k_title_res[val]);
+#endif
     }
 }
 
@@ -169,6 +198,7 @@ static int grid_try_publish(void) {
         FxZ63GridMenuState *buf = (FxZ63GridMenuState *)fx_port_allocate((uint32_t)sizeof(*buf));
         if (!buf) return 0;
         memset(buf, 0, sizeof(*buf));
+#ifndef FX_GRID_SESSION_MENU
         for (uint32_t mode = 0u; mode < 2u; ++mode) {
             for (uint32_t i = 0u; i < GRID_COUNT; ++i) {
                 uint32_t j = 0u;
@@ -179,6 +209,7 @@ static int grid_try_publish(void) {
                 buf->modes[mode].labels_u16[i][j] = 0u;
             }
         }
+#endif
         s_grid_ui = buf;
     }
     FxZ63GridMenuState *g = s_grid_ui;
@@ -198,8 +229,12 @@ static int grid_try_publish(void) {
         for (uint32_t i = 0u; i < GRID_COUNT; ++i) {
             uint32_t src = (k_stock_row[mode][i] == UINT32_MAX) ? 0u : k_stock_row[mode][i];
             memcpy(mb->rows[i], rows + src * 0x2cu, 0x2cu);
-            if (k_stock_row[mode][i] == UINT32_MAX)
+            if (k_stock_row[mode][i] == UINT32_MAX) {
                 *(uint32_t *)(mb->rows[i] + 0x18u) = 0x3f00u + mode * 32u + i;
+#ifdef FX_GRID_SESSION_MENU
+                *(uint32_t *)mb->rows[i] = k_title_res[i];
+#endif
+            }
             mb->widgets[i] = *(const uint32_t *)(mb->rows[i] + 0x18u);
             memcpy(mb->actions[i], events[src], sizeof(mb->actions[i]));
             for (uint32_t j = 0u; j < 16u; ++j)
@@ -229,15 +264,25 @@ static int grid_try_publish(void) {
 uint32_t fx_grid_read_stock(uint32_t mode) {
     if (mode > 1u) return 0u;
     uint32_t raw = stock_property(k_grid_bind[mode].prop);
+#ifdef FX_GRID_SESSION_MENU
+    /* These properties store the framing enum, not a dense menu index. */
+    return raw < GRID_COUNT && !fx_grid_is_extension(mode, raw) ? raw : 0u;
+#else
     for (uint32_t i = 0u; i < GRID_COUNT; ++i)
         if (k_stock_row[mode][i] == raw) return i;
     return 0u;
+#endif
 }
 
 int fx_grid_set_unlock(int enable) {
     if (enable) {
+#ifdef FX_GRID_SESSION_MENU
+        if (!grid_try_publish()) return 0;
+#endif
         atomic_store_explicit(&s_grid_want_unlock, 1u, memory_order_release);
+#ifndef FX_GRID_SESSION_MENU
         (void)grid_try_publish();
+#endif
         return 1;
     }
     atomic_store_explicit(&s_grid_want_unlock, 0u, memory_order_release);
@@ -261,6 +306,9 @@ uint32_t fx_z63_grid_property(uint32_t id) {
     const uint32_t mode = grid_mode();
     const uint32_t want_prop = k_grid_bind[mode].prop;
     uint32_t val = 0u;
+#ifdef FX_GRID_SESSION_MENU
+    if (id == want_prop && fx_grid_override(mode, &val)) return val;
+#else
     if (id == want_prop && fx_grid_override(mode, &val)) {
         if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire)) {
             if (fx_grid_is_extension(mode, val)) return val;
@@ -268,10 +316,16 @@ uint32_t fx_z63_grid_property(uint32_t id) {
             return val;
         }
     }
+#endif
     return stock_property(id);
 }
 
 void fx_z63_grid_write(uint32_t id, uint32_t value) {
+#ifdef FX_GRID_SESSION_MENU
+    /* A session selection, including an OEM choice, never reaches the setter. */
+    if (atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
+        (id == Z63_GRID_PROP_PHOTO || id == Z63_GRID_PROP_VIDEO)) return;
+#else
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
         fx_z63_service_master_allowed()) {
         for (uint32_t mode = 0u; mode < 2u; ++mode) {
@@ -279,6 +333,7 @@ void fx_z63_grid_write(uint32_t id, uint32_t value) {
                 return; /* Never pass an extension enum into persistent OEM setter. */
         }
     }
+#endif
     stock_write(id, value);
 }
 
@@ -288,7 +343,11 @@ static void grid_parent_common(uint32_t mode, uint32_t enc, const char *stock,
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
         fx_z63_service_master_allowed()) {
         uint32_t val = grid_selected(mode);
-        if (val < GRID_COUNT && fx_grid_is_extension(mode, val))
+        if (val < GRID_COUNT
+#ifndef FX_GRID_SESSION_MENU
+            && fx_grid_is_extension(mode, val)
+#endif
+        )
             text = k_labels_u8[val];
     }
     ((void (*)(uint32_t, const char *, uint32_t, uint32_t, void *))(uintptr_t)Z63_GRID_STOCK_PARENT)(
@@ -375,7 +434,11 @@ uint32_t fx_z63_grid_property(uint32_t id) {
 #endif
 
 uint32_t fx_grid_place(void) {
-    static const struct { uint64_t site; uint32_t stock; } k_sites[19] = {
+    static const struct { uint64_t site; uint32_t stock; } k_sites[] =
+#ifdef Z63_GRID_ROUTES
+        Z63_GRID_ROUTES;
+#else
+    {
         {Z63_GRID_SITE0, Z63_GRID_STOCK0},
         {Z63_GRID_SITE1, Z63_GRID_STOCK1},
         {Z63_GRID_WRITE_SITE0, Z63_GRID_WRITE_STOCK0},
@@ -396,6 +459,8 @@ uint32_t fx_grid_place(void) {
         {Z63_GRID_TITLE_SITE4, Z63_GRID_TITLE_STOCK4},
         {Z63_GRID_TITLE_SITE5, Z63_GRID_TITLE_STOCK5},
     };
+#endif
+    _Static_assert(sizeof(k_sites) / sizeof(k_sites[0]) == 19u, "incomplete Grid routes");
     for (uint32_t i = 0u; i < 19u; ++i) {
         uint32_t r = fw_route(k_sites[i].site, k_sites[i].stock);
         if (r) return r;

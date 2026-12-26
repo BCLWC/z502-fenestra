@@ -1,11 +1,15 @@
 """Clean-room Nikon Z50II C1.03 port contract and firmware inspector tests."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,9 +87,26 @@ class Z50IIPortContractTests(unittest.TestCase):
             0x410b621c: 'fx_z502_lang_allow_gate',
             0x410b6bec: 'fx_z502_lang_init_gate',
         }
-        self.assertCountEqual([int(row['site'], 0) for row in spec['routes']], expected.keys())
+        grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
+        self.assertEqual(len(grid), 19)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid))
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 22)
+        bcf._z50ii_grid_defines(spec)
+        self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
+        for change in ('missing', 'link', 'target'):
+            bad = copy.deepcopy(spec)
+            if change == 'missing':
+                bad['routes'].pop()
+            elif change == 'link':
+                bad['routes'][-1]['link'] = not bad['routes'][-1]['link']
+            else:
+                bad['grid']['stock_property'] = bad['grid']['stock_write']
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bcf._z50ii_grid_defines(bad)
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
+            if row['symbol'].startswith('fx_z63_grid_'):
+                continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
             self.assertIn(f"{row['symbol']}:", gates)
@@ -97,7 +118,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 3)
+        self.assertEqual(len(routes), 22)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -108,6 +129,67 @@ class Z50IIPortContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f'preimage mismatch at {site:#x}'):
                     bcf._load_module_service_routes('z50ii-c103', changed)
                 changed[offset] ^= 1
+
+    def test_grid_session_dispatch_and_rollback(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("C compiler required")
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        ms = ROOT / 'src/platform/z63_c201/module_services'
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'grid-test'
+            subprocess.run([
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
+                *['-D' + item for item in bcf._z50ii_grid_defines(spec)],
+                'tests/z50ii_grid_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
+                ms / 'core/grid.c', 'src/memory.c', '-o', exe,
+            ], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=15)
+
+    def test_grid_mode_and_menu_tables_match_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        grid = spec['grid']
+
+        def word(va):
+            return struct.unpack_from('<I', data, va - BASE)[0]
+
+        def ptr(va):
+            return struct.unpack_from('<Q', data, va - BASE)[0]
+
+        # Both display callers construct a 64-bit base and load the same byte.
+        for start, step, load_at in [(0x404778b0, 8, 0x404778e0), (0x40477dac, 4, 0x40477dc4)]:
+            insns = [word(start + i * step) for i in range(4)]
+            self.assertEqual([w >> 21 for w in insns], [0x694, 0x795, 0x796, 0x797])
+            reg = insns[0] & 31
+            self.assertTrue(all(w & 31 == reg for w in insns))
+            load_byte = word(load_at)
+            self.assertEqual(load_byte >> 22, 0xe5)
+            self.assertEqual((load_byte >> 5) & 31, reg)
+            base = sum(((w >> 5) & 0xffff) << (i * 16) for i, w in enumerate(insns))
+            self.assertEqual(base + ((load_byte >> 10) & 0xfff), int(grid['mode_addr'], 0))
+
+        for mode, table, enums, ram in (
+                ('photo', 0x429d51a0, [0, 1, 4, 6, 7], 0xa03e6ca9c),
+                ('video', 0x429d5af0, [0, 1, 2, 3, 5, 6, 8], 0xa03e6cc38)):
+            pid = int(grid['prop_' + mode], 0)
+            group = 0x43ecd518 + ((pid >> 8) & 255) * 0x30
+            index = (word(group + 0x18) & 0xffff) + (pid & 255)
+            self.assertEqual(ptr(0x43eb1180 + index * 0x18 + 8), ram)
+            rows, events = (int(grid[mode + key], 0) for key in ('_rows', '_events'))
+            self.assertEqual(grid[mode + '_stock_count'], len(enums))
+            for i, value in enumerate(enums):
+                widget = word(rows + i * 44 + 24)
+                self.assertEqual((word(table + i * 8), word(table + i * 8 + 4)), (widget, value))
+                if value != 8:  # The last video row owns a dynamic label.
+                    self.assertEqual(word(rows + i * 44), int(grid['title_res'][value], 0))
+                actions = ptr(events + i * 8)
+                self.assertIn(int(grid[mode + '_select'], 0),
+                              [ptr(actions + j * 32 + 8) for j in range(16)])
 
     def test_inspectors_pass_and_reject_corrupted_z50ii_firmware(self) -> None:
         fw_path = _z50ii_fw_path()

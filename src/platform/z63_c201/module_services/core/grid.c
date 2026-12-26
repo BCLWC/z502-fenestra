@@ -65,9 +65,10 @@ FxResult fx_grid_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReques
             uint32_t vs = u.video < GRID_COUNT ? u.video : fx_grid_read_stock(1u);
             if (ps >= GRID_COUNT) ps = 0u;
             if (vs >= GRID_COUNT) vs = 0u;
+            /* A rejected publish must leave the previous override untouched. */
+            if (!fx_grid_set_unlock(1)) return FX_BUDGET;
             atomic_store_explicit(&photo_sel, ps, memory_order_release);
             atomic_store_explicit(&video_sel, vs, memory_order_release);
-            if (!fx_grid_set_unlock(1)) return FX_BUDGET;
         }
     } else if (op != GRID_STATUS || q->bytes) {
         return FX_ARGUMENT;

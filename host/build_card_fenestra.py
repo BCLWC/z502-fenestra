@@ -441,6 +441,42 @@ def _u32_le(hex_word: str) -> str:
     return hex(int.from_bytes(bytes.fromhex(hex_word), 'little'))
 
 
+def _z50ii_grid_defines(spec):
+    """Derive the runtime route checks from the same records installed by the Port."""
+    grid = spec['grid']
+    symbols = {'property': (2, 'property'), 'write': (2, 'write'),
+               'photo_parent': (1, 'parent'), 'video_parent': (1, 'parent'),
+               'video_row': (1, 'row'), 'image': (6, 'image'), 'title': (6, 'title')}
+    sites = {}
+    for row in spec['routes']:
+        if not row['symbol'].startswith('fx_z63_grid_'):
+            continue
+        name = row['symbol'].removeprefix('fx_z63_grid_')
+        site, word = int(row['site'], 0), int(row['before'], 0)
+        if name not in symbols or site in sites or site % 4:
+            raise ValueError(f'invalid Grid route at {site:#x}')
+        count, target = symbols[name]
+        dest = int(grid['stock_' + target], 0)
+        opcode = 0x94000000 if row['link'] else 0x14000000
+        if (dest - site) % 4 or not -(1 << 27) <= dest - site < (1 << 27) or (
+                opcode | (((dest - site) // 4) & 0x3ffffff)) != word:
+            raise ValueError(f'Grid stock branch mismatch at {site:#x}')
+        symbols[name] = count - 1, target
+        sites[site] = word
+    if any(count for count, _ in symbols.values()):
+        raise ValueError('incomplete Grid routes')
+    defines = ['FX_GRID_SESSION_MENU=1']
+    for key, value in grid.items():
+        if key in ('preview_res', 'video_preview_res', 'title_res'):
+            if len(value) != 9:
+                raise ValueError(f'invalid Grid resources: {key}')
+            value = '{' + ','.join(value) + '}'
+        defines.append(f'Z63_GRID_{key.upper()}={value}')
+    pairs = ','.join(f'{{{site:#x},{word:#x}}}' for site, word in sites.items())
+    defines.append('Z63_GRID_ROUTES={' + pairs + '}')
+    return defines
+
+
 def _load_module_service_routes(target, original):
     spec_path = ROOT / f'targets/{target}-module-services.json'
     spec = json.loads(spec_path.read_text(encoding='utf-8'))
@@ -686,6 +722,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if target in ('z63-c201', 'z50ii-c103'):
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if target == 'z50ii-c103':
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text(encoding='utf-8'))
+        port_defines.extend(_z50ii_grid_defines(spec))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -802,6 +840,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/z63_features.c',
         'src/platform/z63_c201/module_services/language.c',
         'src/platform/z63_c201/module_services/core/language.c',
+        'src/platform/z63_c201/module_services/grid.c',
+        'src/platform/z63_c201/module_services/core/grid.c',
         'src/platform/z63_c201/module_services/power_status.c',
         'src/platform/z63_c201/module_services/core/power_status.c',
         'src/platform/z63_c201/module_services/module_memory.c',

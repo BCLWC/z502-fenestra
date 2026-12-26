@@ -14,7 +14,7 @@
 
 > 本仓同时保留上游已有目标描述（`zr-c110`、`zr-c200`、`z9-c532`、`z9-c533`、`z63-c201`）与完整边界测试；Z50II C 1.03 为本仓默认目标（`TARGET=z50ii-c103`）。
 
-## Z50II C 1.03 移植特性（`v0.3.0-m2b`）
+## Z50II C 1.03 移植特性（`v0.3.1-m2b`）
 
 - **声明式目标描述与极薄 HAL 端口**：
   - [`targets/z50ii-c103.json`](targets/z50ii-c103.json)：完整 `fenestra.target-profile/v1` 符号与前像描述（`firmware_tag = 824B1C`，`bytes = 80,017,781`，单 SD 槽 `boot_drive = "A"`）。
@@ -27,12 +27,13 @@
   - 暴露与 M6GA ABI 完全对齐的 **6 项核心扩展服务**（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`），以及 `z63.menu` v2 的插件自声明菜单行注册能力。
 - **Milestone 2B 跨机型业务服务**：
   - `camera.system.language` v1：默认保持原厂行为。模块显式请求 `LANG_PRESET_UNLOCK_ONLY` 后，3 条语言路由在 RAM 中放行 `SETUP MENU → Language`，不切换当前语言。模块退出或故障清理时撤销解锁。
+  - `camera.display.grid` v1：默认关闭。`GRID_SET` 可独立设置照片和视频的会话构图线；`GRID_OFF` 表示跟随原厂设置。`GRID_SET_UNLOCK` 显式启用时，将两份原厂菜单从 5 / 7 行临时扩展到 9 行。菜单选择仅在本次会话生效；关闭解锁或释放服务后恢复原菜单和原厂属性读取。
   - `camera.power.status` v1：读取电源类型、可用的电量百分比及模块的临时阈值。外接电源不返回电池百分比。
   - `module.memory` v1：查询 General 池扣除保留量后的可借空间和最大连续块。当前 EL0 模块不支持实际借用，`BORROW` 返回 `FX_CAPABILITY`；未移植的业务服务也返回 `FX_CAPABILITY`。
   - Z50II 服务路由由 [`targets/z50ii-c103-module-services.json`](targets/z50ii-c103-module-services.json) 声明，并在出包时逐条校验原厂指令前像。
 - **全套底层安全保护默认启用**：
   - `safe_format_protection = true`、`nvm_persistence_guard = true`、`nvm_virtual_persistence = true`、`nor_pointer_redirect = true`、`nor_copy_redirect = true`、`nor_cpu_xip = true`、`nor_global_solid = true`。
-  - `55` 条 PIE 安全路由 + `1,320 B` veneer island + `559` 条重定位 + `236` 项 Core 导入。
+  - `74` 条 PIE 安全路由 + `1,776 B` veneer island + `581` 条重定位 + `236` 项 Core 导入。
 
 ## 验证状态与边界
 
@@ -79,14 +80,14 @@ python3 -B fenestra.py card-port \
   --target z50ii-c103 \
   --firmware /path/to/stock_z50ii_c103_eg.bi \
   --core build/core \
-  --port-version v0.3.0-m2b \
+  --port-version v0.3.1-m2b \
   --output build/port-z50ii \
   --overwrite
 
 # 3. 构建跨机型可移植 EL0 示例模块（hello.wlm）
 python3 -B host/build_sdk_module.py examples/hello/module.c \
   --id hello --portable \
-  --output build/hello --overwrite
+  --output-dir build/hello --overwrite
 ```
 
 将 `FENESTRA/BOOT.BIN`、`FENESTRA/PORTS/P_824B1C.BIN` 以及 `.wlm` 模块（如 `FENESTRA/HELLO.WLM`）复制到 SD 卡根目录的 `FENESTRA/` 目录即可配合 `z502-loader` 启动。
@@ -107,6 +108,11 @@ FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
   tests.test_z63_milestone2b_host \
   tests.test_profile_registry \
   tests.test_zplugin -v
+
+# 仅用于 QEMU 的 Grid 会话测试插件，独立于默认安装包
+python3 -B host/build_sdk_module.py tests/z50ii_grid_smoke.c \
+  --include-dir src/platform/z63_c201/module_services/port_abi \
+  --id gridtest --portable --budget-ms 2000 --output-dir build/grid-test --overwrite
 
 # 全量单元测试
 FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \

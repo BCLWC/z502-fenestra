@@ -1,12 +1,13 @@
 /* Milestone 2B PIE-linked module_services dispatcher for Nikon Z50II C1.03.
- * Dispatches verified Z50II services (camera.system.language, camera.power.status,
- * module.memory) and returns FX_CAPABILITY for services not yet ported. */
+ * Dispatches verified Z50II services (camera.system.language, camera.display.grid,
+ * camera.power.status, module.memory) and returns FX_CAPABILITY for services not yet ported. */
 #include "fenestra_platform.h"
 #include "fenestra_services.h"
 #include <stdatomic.h>
 
 enum {
     Z502_MS_LANGUAGE = 1u,
+    Z502_MS_GRID = 2u,
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_MODULE_MEMORY = 16u,
     Z502_MS_END = 18u,
@@ -21,12 +22,14 @@ typedef struct {
 } Z502ModuleService;
 
 extern const Z502ModuleService fx_z63_language_service;
+extern const Z502ModuleService fx_z63_grid_service;
 extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_module_memory_service;
 extern int fx_z63_port_master_on(void);
 
 static const Z502ModuleService *const k_z502_services[Z502_MS_SLOTS] = {
     [Z502_MS_LANGUAGE - 1u] = &fx_z63_language_service,
+    [Z502_MS_GRID - 1u] = &fx_z63_grid_service,
     [Z502_MS_POWER_STATUS - 1u] = &fx_z63_power_status_service,
     [Z502_MS_MODULE_MEMORY - 1u] = &fx_z63_module_memory_service,
 };
