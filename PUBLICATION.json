@@ -1,0 +1,13 @@
+{
+  "schema": "fenestra.publication/v1",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "firmware_included": false,
+  "keys_included": false,
+  "generated_private_outputs_included": false,
+  "additional_permission": "EXCEPTIONS.md",
+  "target": "z50ii-c103",
+  "upstream": [
+    "WonderLantern/Fenestra",
+    "Make-Z63-Great-Again/M6GA-Fenestra"
+  ]
+}

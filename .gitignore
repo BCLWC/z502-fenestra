@@ -1,0 +1,12 @@
+build/
+inputs/
+__pycache__/
+*.pyc
+*.bin
+*.wlm
+*.nor
+*.zplugin
+.venv/
+AGENTS.host.md
+.DS_Store
+card_file/

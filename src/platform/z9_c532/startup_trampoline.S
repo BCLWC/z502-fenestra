@@ -1,0 +1,4 @@
+#include "port_trampolines.inc"
+.text
+FX_PORT_DISPLACED_TRAMP fx_z9_system_original,fx_z9_system_original.inc,0x40d65aa8
+FX_PORT_DISPLACED_TRAMP fx_z9_navigate_original,fx_z9_navigate_original.inc,0x403afa54
