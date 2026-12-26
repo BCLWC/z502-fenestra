@@ -14,6 +14,7 @@
 #endif
 
 /* --- camera.system.language (RAM-only 36-language unlock) --- */
+#ifndef Z63_LANG_MENU_SITE
 #define Z63_LANG_MENU_SITE      MS_U64(0x405c6248)
 #define Z63_LANG_MENU_STOCK     MS_U32(0x340000a0)
 #define Z63_LANG_MENU_RESUME    MS_U64(0x405c624c)
@@ -29,6 +30,7 @@
 #define Z63_LANG_STOCK_REFRESH  MS_U64(0x410ea394)
 #define Z63_LANG_PROP_ADDR      MS_U64(0xa03f14210)
 #define Z63_LANG_LOCALE_ADDR    MS_U64(0xa0305f8b0)
+#endif
 
 /* --- camera.display.grid --- */
 #define Z63_GRID_SITE0              MS_U64(0x404388bc)
@@ -148,7 +150,9 @@
 #define Z63_ORIENT_POSTURE_WORD  MS_U64(0xa02f88f18)
 
 /* --- camera.power.status --- */
+#ifndef Z63_POWER_RECORD_ADDR
 #define Z63_POWER_RECORD_ADDR    MS_U64(0xa03d48220)
+#endif
 
 /* --- camera.exposure.highlight --- */
 #define Z63_HL_LIVE_SITE         MS_U64(0x40d82ddc)
@@ -318,10 +322,12 @@
 #define Z63_SG_MONITOR_FLAGS      MS_U64(0xa02fa2d0c)
 
 /* --- module.memory --- */
+#ifndef Z63_MM_POOLS
 #define Z63_MM_POOLS              MS_U64(0xa0336ebe8)
 #define Z63_MM_GENERAL_BEGIN      MS_U64(0xa1742b000)
 #define Z63_MM_POOL_FREE_FN       MS_U64(0x40d32d9c)
 #define Z63_MM_POOL_LARGEST_FN    MS_U64(0x40d32df0)
+#endif
 
 /* --- recording_state --- */
 #define Z63_REC_START_SITE        MS_U64(0x407565ac)

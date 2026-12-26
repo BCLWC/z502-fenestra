@@ -441,15 +441,18 @@ def _u32_le(hex_word: str) -> str:
     return hex(int.from_bytes(bytes.fromhex(hex_word), 'little'))
 
 
-def _load_z63_module_service_routes(original):
-    spec = json.loads((ROOT / 'targets/z63-c201-module-services.json').read_text(encoding='utf-8'))
+def _load_module_service_routes(target, original):
+    spec_path = ROOT / f'targets/{target}-module-services.json'
+    spec = json.loads(spec_path.read_text(encoding='utf-8'))
+    if spec['target'] != target or not spec['routes']:
+        raise ValueError(f'{target} module_service target mismatch or empty routes')
     out = []
     for row in spec['routes']:
         site = int(row['site'], 0)
         expect = int(row['before'], 0).to_bytes(4, 'little')
         actual = original[site - BASE:site - BASE + 4]
         if actual != expect:
-            raise ValueError(f'Z6III module_service preimage mismatch at {site:#x}: {actual.hex()} != {expect.hex()}')
+            raise ValueError(f'{target} module_service preimage mismatch at {site:#x}: {actual.hex()} != {expect.hex()}')
         out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex(), call_gate=bool(row.get('call_gate', False))))
     return out
 
@@ -492,8 +495,8 @@ def _inspect_port_tables(plan, original):
         dict(site=nvm_guard['read_block_site'], symbol='fx_card_nvm_read_block_gate', link=False, before=nvm_guard['read_block_before']),
         dict(site=nvm_guard['erase_block_site'], symbol='fx_card_nvm_erase_block_gate', link=False, before=nvm_guard['erase_block_before']),
     ]
-    if target == 'z63-c201':
-        extra_routes.extend(_load_z63_module_service_routes(original))
+    if target in ('z63-c201', 'z50ii-c103'):
+        extra_routes.extend(_load_module_service_routes(target, original))
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
     resource_ranges = [
@@ -692,6 +695,26 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             'FX_PORT_MODEL_LABEL_U16=u"机型: Z50II C1.03"',
             'FX_PORT_MODEL_DESC_U16=u"当前 Z50II C1.03 Port 版本"',
             'FX_Z502_ENGLISH_FALLBACK=1',
+            'Z63_LANG_MENU_SITE=0x405af65c',
+            'Z63_LANG_MENU_STOCK=0x340000a0',
+            'Z63_LANG_MENU_RESUME=0x405af660',
+            'Z63_LANG_MENU_SKIP=0x405af670',
+            'Z63_LANG_ALLOW_SITE=0x410b621c',
+            'Z63_LANG_ALLOW_STOCK=0x54001360',
+            'Z63_LANG_ALLOW_RESUME=0x410b6488',
+            'Z63_LANG_ALLOW_SKIP=0x410b6220',
+            'Z63_LANG_INIT_SITE=0x410b6bec',
+            'Z63_LANG_INIT_STOCK=0x540000e1',
+            'Z63_LANG_INIT_RESUME=0x410b6bf0',
+            'Z63_LANG_INIT_SKIP=0x410b6c08',
+            'Z63_LANG_STOCK_REFRESH=0x410b6bcc',
+            'Z63_LANG_PROP_ADDR=0xa03e6f858',
+            'Z63_LANG_LOCALE_ADDR=0xa03036dd0',
+            'Z63_POWER_RECORD_ADDR=0xa03caedc0',
+            'Z63_MM_POOLS=0xa03344590',
+            'Z63_MM_GENERAL_BEGIN=0xa1702b000',
+            'Z63_MM_POOL_FREE_FN=0x40d311cc',
+            'Z63_MM_POOL_LARGEST_FN=0x40d3121c',
         ])
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
@@ -777,7 +800,20 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/z63_menu_ui.c',
         'src/platform/z63_c201/z63_menu_text.c',
         'src/platform/z63_c201/z63_features.c',
+        'src/platform/z63_c201/module_services/language.c',
+        'src/platform/z63_c201/module_services/core/language.c',
+        'src/platform/z63_c201/module_services/power_status.c',
+        'src/platform/z63_c201/module_services/core/power_status.c',
+        'src/platform/z63_c201/module_services/module_memory.c',
+        'src/platform/z63_c201/module_services/core/module_memory.c',
+        'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
+    ) if target == 'z50ii-c103' else ()
+    z50ii_m2b_includes = (
+        ROOT / 'src/platform/z63_c201/module_services',
+        ROOT / 'src/platform/z63_c201/module_services/port_abi',
+        ROOT / 'src/platform/z63_c201/module_services/core',
+        native / 'bindings',
     ) if target == 'z50ii-c103' else ()
     port_c_sources = (
         source, 'src/card_boot_native.c', 'src/card_port_install.c',
@@ -790,7 +826,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     port_c_objs = compile_pie_sources(
         out, 'port', port_c_sources,
         defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
-        includes=(*z63_ms_includes, *((native / 'bindings',) if target == 'z50ii-c103' else ())),
+        includes=(*z63_ms_includes, *z50ii_m2b_includes),
         timeout=timeout,
     )
     all_port_objs = [*port_c_objs, *objects]

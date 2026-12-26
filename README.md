@@ -14,20 +14,25 @@
 
 > 本仓同时保留上游已有目标描述（`zr-c110`、`zr-c200`、`z9-c532`、`z9-c533`、`z63-c201`）与完整边界测试；Z50II C 1.03 为本仓默认目标（`TARGET=z50ii-c103`）。
 
-## Z50II C 1.03 移植特性（`v0.2.0-m2a`）
+## Z50II C 1.03 移植特性（`v0.3.0-m2b`）
 
 - **声明式目标描述与极薄 HAL 端口**：
   - [`targets/z50ii-c103.json`](targets/z50ii-c103.json)：完整 `fenestra.target-profile/v1` 符号与前像描述（`firmware_tag = 824B1C`，`bytes = 80,017,781`，单 SD 槽 `boot_drive = "A"`）。
-  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：仅 8 个极薄平台适配文件，通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
+  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：仅 9 个极薄平台适配文件，通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
 - **Milestone 1.5 关机清理与热恢复**：
   - 启用 `FX_Z63_SHUTDOWN_CLEANUP` 与无缺口代码页/路由/菜单根回滚，关机时有序还原原厂代码页与菜单根并排空 boot-flag。
 - **Milestone 2A 6 大分类菜单、中文字体运行时与 6 项核心基础设施服务**：
   - 原生设定菜单（`SETUP MENU`, page `0x297`）顶部挂载统一 `Fenestra` 入口，内置 **Photo / Video / Shooting Assist / Focus & AF / System / Debug / About Fenestra** 6 大分类菜单，支持中文（简/繁 + 外置 `FONTS/ZH_CN.HIF` 运行时）与非中文系统自动英文回落。
   - 统一 `FENESTRA/PLUGINS/` 目录探测与首启自动激活同步。
-  - 暴露与 M6GA ABI 完全对齐的 **6 项核心扩展服务**（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`），为 Milestone 2B 接入 `camera.*` 业务服务与跨机型 `.wlm` 插件铺平道路。
+  - 暴露与 M6GA ABI 完全对齐的 **6 项核心扩展服务**（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`），以及 `z63.menu` v2 的插件自声明菜单行注册能力。
+- **Milestone 2B 跨机型业务服务**：
+  - `camera.system.language` v1：默认保持原厂行为。模块显式请求 `LANG_PRESET_UNLOCK_ONLY` 后，3 条语言路由在 RAM 中放行 `SETUP MENU → Language`，不切换当前语言。模块退出或故障清理时撤销解锁。
+  - `camera.power.status` v1：读取电源类型、可用的电量百分比及模块的临时阈值。外接电源不返回电池百分比。
+  - `module.memory` v1：查询 General 池扣除保留量后的可借空间和最大连续块。当前 EL0 模块不支持实际借用，`BORROW` 返回 `FX_CAPABILITY`；未移植的业务服务也返回 `FX_CAPABILITY`。
+  - Z50II 服务路由由 [`targets/z50ii-c103-module-services.json`](targets/z50ii-c103-module-services.json) 声明，并在出包时逐条校验原厂指令前像。
 - **全套底层安全保护默认启用**：
   - `safe_format_protection = true`、`nvm_persistence_guard = true`、`nvm_virtual_persistence = true`、`nor_pointer_redirect = true`、`nor_copy_redirect = true`、`nor_cpu_xip = true`、`nor_global_solid = true`。
-  - `52` 条 PIE 安全路由 + `1,248 B` veneer island + `549` 条重定位 + `236` 项 Core 导入。
+  - `55` 条 PIE 安全路由 + `1,320 B` veneer island + `559` 条重定位 + `236` 项 Core 导入。
 
 ## 验证状态与边界
 
@@ -37,6 +42,7 @@
 已在 `z50ii-qemu` + `z502-loader` + 虚拟 FAT32 SD 卡完成的两轮冷启动端到端实测：
 - **Boot 1**：`z502-loader` 成功加载 `FENESTRA/BOOT.BIN` + `FENESTRA/PORTS/P_824B1C.BIN`（控制页 `phase=4 READY, stage=8 COMPLETE, result=0 OK, abi=3`）；`SETUP MENU` 正常显示 `Fenestra` 与 `WonderLantern`；点击 `Enable` 切换为 `Next On` 并持久化 `STARTUP.CFG`；`Modules` 成功扫描列出 `hello On>`；原生键盘搜索器与 `About -> Overview`（`Target: Nikon Z50II C 1.03`）完整渲染无异常。
 - **Boot 2**（复用已持久化 `STARTUP.CFG` 的 SD 卡重启）：Fenestra 自动激活（`activation=1, phase=2, err=0`），EL0 便携模块 `HELLO.WLM` 自动加载并就绪。
+- **Milestone 2B（独立 QEMU 夹具）**：只在虚拟卡上加载测试插件；该多服务启动夹具以 `--budget-ms 2000` 构建，Port 的生产默认超时不变。QMP 确认 module worker 保持 ACTIVE，`menu2.slots` 三行均启用，页面切换后 RAM 解锁仍生效；实际画面显示 Fenestra → Photo 的 Language / Power / Memory 三条状态、About 中的 `Port: v0.3.0-m2b` 以及 `SETUP MENU → Language` 语言列表。以版本 1 打开 `z63.menu`，以 `(2u << 8) | FX_Z63_MENU2_REGISTER` 注册 v2 状态行；插件行不随 Port 默认安装。
 - **尚未验证项**：物理 Z50II 实机刷写与真机冷启/关机恢复、真实 USB/PTP 联机调试会话、Linux Bridge（Z50II 暂未启用 `FX_PTP_LINUX_BRIDGE`）。
 
 ## 从源码构建
@@ -73,7 +79,7 @@ python3 -B fenestra.py card-port \
   --target z50ii-c103 \
   --firmware /path/to/stock_z50ii_c103_eg.bi \
   --core build/core \
-  --port-version v0.1.0 \
+  --port-version v0.3.0-m2b \
   --output build/port-z50ii \
   --overwrite
 
@@ -96,8 +102,15 @@ FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
   python3 -B -m unittest \
   tests.test_architecture_boundaries \
   tests.test_z50ii_port \
+  tests.test_z63_port \
+  tests.test_z63_milestone2_host \
+  tests.test_z63_milestone2b_host \
   tests.test_profile_registry \
   tests.test_zplugin -v
+
+# 全量单元测试
+FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
+  python3 -B -m unittest discover -s tests -v
 ```
 
 ## 脱敏与合规边界

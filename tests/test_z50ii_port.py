@@ -1,6 +1,7 @@
 """Clean-room Nikon Z50II C1.03 port contract and firmware inspector tests."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import struct
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 sys.path.insert(0, str(ROOT / 'emulation'))
 
+import build_card_fenestra as bcf  # noqa: E402
 import inspect_card_format as icf  # noqa: E402
 import inspect_nor_access as ina  # noqa: E402
 import inspect_nor_cpu as inc  # noqa: E402
@@ -62,7 +64,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 8)
+        self.assertEqual(len(files), 9)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -71,6 +73,41 @@ class Z50IIPortContractTests(unittest.TestCase):
         hal = (z50_dir / 'hal_profile.c').read_text(encoding='utf-8')
         self.assertIn('.nav_compact_prefix = 14u', hal)
         self.assertIn('.nav_compact_terminal_index = 54u', hal)
+
+    def test_module_service_route_contract(self) -> None:
+        spec = json.loads((ROOT / 'targets' / 'z50ii-c103-module-services.json').read_text(encoding='utf-8'))
+        self.assertEqual(spec['schema'], 'fenestra.module-services-routes/v1')
+        self.assertEqual(spec['target'], 'z50ii-c103')
+        expected = {
+            0x405af65c: 'fx_z502_lang_menu_gate',
+            0x410b621c: 'fx_z502_lang_allow_gate',
+            0x410b6bec: 'fx_z502_lang_init_gate',
+        }
+        self.assertCountEqual([int(row['site'], 0) for row in spec['routes']], expected.keys())
+        gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
+        for row in spec['routes']:
+            site = int(row['site'], 0)
+            self.assertEqual(row['symbol'], expected[site])
+            self.assertIn(f"{row['symbol']}:", gates)
+            self.assertFalse(row['link'])
+
+    def test_module_service_routes_match_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        routes = bcf._load_module_service_routes('z50ii-c103', data)
+        self.assertEqual(len(routes), 3)
+        changed = bytearray(data)
+        for route in routes:
+            site = route['site']
+            with self.subTest(site=hex(site)):
+                offset = site - BASE
+                self.assertEqual(data[offset:offset + 4].hex(), route['before'])
+                changed[offset] ^= 1
+                with self.assertRaisesRegex(ValueError, f'preimage mismatch at {site:#x}'):
+                    bcf._load_module_service_routes('z50ii-c103', changed)
+                changed[offset] ^= 1
 
     def test_inspectors_pass_and_reject_corrupted_z50ii_firmware(self) -> None:
         fw_path = _z50ii_fw_path()

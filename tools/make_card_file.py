@@ -24,6 +24,8 @@ SEARCH_DIRS = (
 DEFAULT_TESTS = (
     "tests.test_architecture_boundaries",
     "tests.test_z50ii_port",
+    "tests.test_z63_milestone2_host",
+    "tests.test_z63_milestone2b_host",
     "tests.test_z63_port",
     "tests.test_zplugin",
     "tests.test_locate_profile",
@@ -163,7 +165,7 @@ def create_release_zip(card_dir: Path, zip_path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", default="v0.1.0", help="Release/build label and embedded Port version")
+    ap.add_argument("--version", default="v0.3.0-m2b", help="Release/build label and embedded Port version")
     ap.add_argument("--target", default="z50ii-c103")
     ap.add_argument("--firmware", default="", help="Stock EG/MAIN image (or set Z50II_STOCK_EG_103 / Z63_STOCK_EG_201)")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build")

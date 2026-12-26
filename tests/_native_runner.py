@@ -507,9 +507,10 @@ def tsan_exec_prefix(include_options: bool = True) -> list[str]:
 
 
 def asan_exec_prefix() -> list[str]:
+    detect_leaks = '0' if platform.system() == 'Darwin' else '1'
     return [
         'env',
-        'ASAN_OPTIONS=detect_leaks=1:halt_on_error=1',
+        f'ASAN_OPTIONS=detect_leaks={detect_leaks}:halt_on_error=1',
         'UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1',
     ]
 

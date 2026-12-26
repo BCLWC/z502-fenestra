@@ -218,6 +218,17 @@ int fx_overlay_load_recipe_checked(int source, const struct stat *source_stat, c
     return 0;
 }
 
+static int same_snapshot_times(const struct stat *a, const struct stat *b) {
+    if (a->st_mtime != b->st_mtime || a->st_ctime != b->st_ctime) return 0;
+#ifdef __APPLE__
+    return a->st_mtimespec.tv_nsec == b->st_mtimespec.tv_nsec &&
+           a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
+#else
+    return a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+           a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+#endif
+}
+
 int fx_overlay_compose_ranges_loaded(const uint8_t *recipe, uint64_t recipe_bytes,
                                      const FxOverlayRangeRegion64 *region,
                                      int target, int stage, const struct stat *target_stat,
@@ -235,10 +246,7 @@ int fx_overlay_compose_ranges_loaded(const uint8_t *recipe, uint64_t recipe_byte
     struct stat after, copied;
     if (fstat(target, &after) || fstat(stage, &copied)) return -1;
     if (copied.st_size != target_stat->st_size || after.st_size != target_stat->st_size ||
-        after.st_mtim.tv_sec != target_stat->st_mtim.tv_sec ||
-        after.st_mtim.tv_nsec != target_stat->st_mtim.tv_nsec ||
-        after.st_ctim.tv_sec != target_stat->st_ctim.tv_sec ||
-        after.st_ctim.tv_nsec != target_stat->st_ctim.tv_nsec) {
+        !same_snapshot_times(&after, target_stat)) {
         errno = ESTALE;
         return -1;
     }
