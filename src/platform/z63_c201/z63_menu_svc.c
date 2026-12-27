@@ -251,7 +251,8 @@ static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t tok
     return FX_OK;
 }
 
-static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxServiceRequest *q) {
+static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t token,
+                               const FxServiceRequest *q) {
     if (q->bytes != sizeof(FxZ63Menu2ListChunk)) return FX_ARGUMENT;
     FxZ63Menu2ListChunk chunk;
     memcpy(&chunk, q->data, sizeof(chunk));
@@ -287,8 +288,13 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
     }
     sl->list_total = chunk.total;
     sl->list_selected = chunk.selected;
+    /* The original keypress redraws before the module confirms its selection.
+     * Refresh new labels after releasing the service lock. The GUI checks visibility. */
+    const int redraw = sl->control == FX_Z63_MENU2_CONTROL_LIST && fs->list_built &&
+                       fs->menu2.list_slot_idx == chunk.handle - 1u;
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
+    if (redraw) fx_port_refresh_page(s, &fs->list_menu.page);
     return FX_OK;
 }
 
@@ -337,7 +343,7 @@ static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwne
         a->bytes = (uint32_t)sizeof(ev);
         return FX_OK;
     }
-    if (sub == FX_Z63_MENU2_LIST_SET) return menu2_list_set(fs, token, q);
+    if (sub == FX_Z63_MENU2_LIST_SET) return menu2_list_set(s, fs, token, q);
     if (sub == FX_Z63_MENU2_LIST_CLEAR && q->bytes == 8u) {
         uint32_t handle = 0u;
         memcpy(&handle, q->data, 4u);

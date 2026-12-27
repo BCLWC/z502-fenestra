@@ -61,7 +61,11 @@ void fx_port_release(void *p) { free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
-void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) { (void)s; (void)pg; ++g_refreshed; }
+void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) {
+    (void)s;
+    if (pg == &g_fs.list_menu.page) assert(!atomic_load(&g_fs.menu2.lock));
+    ++g_refreshed;
+}
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
@@ -242,6 +246,18 @@ static void test_menu2(void) {
     q.bytes = sizeof(chunk); memcpy(q.data, &chunk, sizeof(chunk));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     assert(g_fs.menu2.slots[0].list_total == 3u && g_fs.menu2.slots[0].list_labels[1][0] == 'B');
+
+    /* A confirmed list selection should refresh the same open list only. */
+    uint32_t before = g_refreshed;
+    g_fs.menu2.slots[0].control = FX_Z63_MENU2_CONTROL_LIST;
+    g_fs.list_built = 1u;
+    g_fs.menu2.list_slot_idx = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(g_refreshed == before);
+    g_fs.menu2.list_slot_idx = 0u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(g_refreshed == before + 1u);
+    g_fs.list_built = 0u;
 
     /* REGISTER in ASSIST and DEBUG places */
     FxZ63Menu2Row r_extra;
