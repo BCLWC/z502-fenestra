@@ -89,8 +89,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid))
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 22)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 3)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 25)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -105,12 +105,47 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bcf._z50ii_grid_defines(bad)
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
-            if row['symbol'].startswith('fx_z63_grid_'):
+            if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
             self.assertIn(f"{row['symbol']}:", gates)
             self.assertFalse(row['link'])
+
+    def test_orientation_route_contract(self) -> None:
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        defs = dict(d.split('=', 1) for d in bcf._z50ii_orientation_defines(spec))
+        expected = dict(SAMPLE_SITE=0x40ce6514, SAMPLE_STOCK=0xb9455e88, SAMPLE_RESUME=0x40ce6518,
+                        COPY_SITE=0x40cf1e7c, COPY_STOCK=0x97ffd0df, STOCK_COPY=0x40ce61f8,
+                        CLOSE_SITE=0x40cf10f8, CLOSE_STOCK=0x94000d69, STOCK_CLOSE=0x40cf469c,
+                        POSTURE_VALID=0xa02f5fdc8, POSTURE_WORD=0xa02f5fe70)
+        for key, value in expected.items():
+            self.assertEqual(int(defs['Z63_ORIENT_' + key], 0), value)
+        for i, row in enumerate(spec['routes']):
+            if not row['symbol'].startswith('fx_z63_orientation_'):
+                continue
+            for change in ('missing', 'duplicate', 'link', 'word', 'symbol', 'gate'):
+                bad = copy.deepcopy(spec)
+                routes = bad['routes']
+                if change == 'missing':
+                    routes.pop(i)
+                elif change == 'duplicate':
+                    routes.append(row)
+                elif change == 'link':
+                    routes[i]['link'] = not row['link']
+                elif change == 'word':
+                    routes[i]['before'] = hex(int(row['before'], 0) ^ 1)
+                elif change == 'symbol':
+                    routes[i]['symbol'] += '_bad'
+                else:
+                    routes[i]['call_gate'] = True
+                with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
+                    bcf._z50ii_orientation_defines(bad)
+        for key in ('stock_copy', 'stock_close', 'posture_valid', 'posture_word'):
+            bad = copy.deepcopy(spec)
+            bad['orientation'][key] = '0x40000000'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_orientation_defines(bad)
 
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
@@ -118,7 +153,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 22)
+        self.assertEqual(len(routes), 25)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -130,20 +165,43 @@ class Z50IIPortContractTests(unittest.TestCase):
                     bcf._load_module_service_routes('z50ii-c103', changed)
                 changed[offset] ^= 1
 
+        # Wrong writer registers, matrix size/dimensions or posture getter must fail too.
+        for site in (0x40ce64e8, 0x40ce651c, 0x40ce6524, 0x40cf1dc4, 0x40cf1dcc,
+                     0x40cf1e70, 0x40cf1e74,
+                     0x40cf1e78, 0x40cf1e80, 0x40cf1e8c, 0x40cf10f4, *range(0x40c8bc4c, 0x40c8bc7c, 4)):
+            with self.subTest(context=hex(site)):
+                changed[site - BASE] ^= 1
+                with self.assertRaisesRegex(ValueError, f'preimage mismatch at {site:#x}'):
+                    bcf._load_module_service_routes('z50ii-c103', changed)
+                changed[site - BASE] ^= 1
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        for key in ('posture_valid', 'posture_word'):
+            bad = copy.deepcopy(spec)
+            bad['orientation'][key] = hex(int(spec['orientation'][key], 0) + 4)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                bcf._z50ii_orientation_defines(bad, data)
+
     def test_grid_session_dispatch_and_rollback(self) -> None:
+        self._run_service('grid', bcf._z50ii_grid_defines, ['core/grid.c'])
+
+    def test_orientation_dispatch_matrices_and_rollback(self) -> None:
+        self._run_service('orientation', bcf._z50ii_orientation_defines,
+                          ['orientation.c', 'core/video_orientation.c'])
+
+    def _run_service(self, name, defines, sources) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:
             self.skipTest("C compiler required")
         spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
         ms = ROOT / 'src/platform/z63_c201/module_services'
         with tempfile.TemporaryDirectory() as td:
-            exe = Path(td) / 'grid-test'
+            exe = Path(td) / (name + '-test')
             subprocess.run([
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
                 '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
-                *['-D' + item for item in bcf._z50ii_grid_defines(spec)],
-                'tests/z50ii_grid_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
-                ms / 'core/grid.c', 'src/memory.c', '-o', exe,
+                *['-D' + item for item in defines(spec)],
+                f'tests/z50ii_{name}_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
+                *(ms / f for f in sources), 'src/memory.c', '-o', exe,
             ], cwd=ROOT, check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=15)
 

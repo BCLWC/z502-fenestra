@@ -139,6 +139,7 @@
 #define Z63_SHUTTER_PREVIEW_FN      MS_U64(0x40f895a4)
 
 /* --- camera.video.orientation --- */
+#ifndef Z63_ORIENT_SAMPLE_SITE
 #define Z63_ORIENT_SAMPLE_SITE   MS_U64(0x40ce5f54)
 #define Z63_ORIENT_SAMPLE_STOCK  MS_U32(0xb9455e88)
 #define Z63_ORIENT_SAMPLE_RESUME MS_U64(0x40ce5f58)
@@ -150,6 +151,7 @@
 #define Z63_ORIENT_STOCK_CLOSE   MS_U64(0x40cf3de0)
 #define Z63_ORIENT_POSTURE_VALID MS_U64(0xa02f88e70)
 #define Z63_ORIENT_POSTURE_WORD  MS_U64(0xa02f88f18)
+#endif
 
 /* --- camera.power.status --- */
 #ifndef Z63_POWER_RECORD_ADDR

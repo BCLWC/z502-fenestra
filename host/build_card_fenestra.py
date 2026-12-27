@@ -477,6 +477,76 @@ def _z50ii_grid_defines(spec):
     return defines
 
 
+def _z50ii_orientation_defines(spec, original=None):
+    """Share the writer gates only with matching registers, calls and posture data."""
+    orient = spec['orientation']
+    symbols = {'fx_z63_orientation_sample_gate': 'sample',
+               'fx_z63_orientation_copy_gate': 'copy',
+               'fx_z63_orientation_close': 'close'}
+    sites = {}
+    defines = ['FX_ORIENTATION_GATES_ONLY=1']
+    for row in spec['routes']:
+        symbol = row['symbol']
+        if not symbol.startswith('fx_z63_orientation_'):
+            continue
+        name = symbols.get(symbol)
+        site, word = int(row['site'], 0), int(row['before'], 0)
+        if (not name or name in sites or site in sites.values() or site % 4 or
+                row['link'] is not (name != 'sample') or row.get('call_gate')):
+            raise ValueError(f'invalid orientation route at {site:#x}')
+        sites[name] = site
+        if name == 'sample':
+            # The shared gate replays ldr w8,[x20,#0x55c] and resumes at PC+4.
+            if word != 0xb9455e88:
+                raise ValueError('orientation sample instruction mismatch')
+            defines.append(f'Z63_ORIENT_SAMPLE_RESUME={site + 4:#x}')
+        else:
+            dest = int(orient['stock_' + name], 0)
+            if branch(site, dest, True) != struct.pack('<I', word):
+                raise ValueError(f'orientation stock branch mismatch at {site:#x}')
+            defines.append(f'Z63_ORIENT_STOCK_{name.upper()}={dest:#x}')
+        defines.extend((f'Z63_ORIENT_{name.upper()}_SITE={site:#x}',
+                        f'Z63_ORIENT_{name.upper()}_STOCK={word:#x}'))
+    if len(sites) != len(symbols):
+        raise ValueError('incomplete orientation routes')
+
+    valid, posture = (int(orient[k], 0) for k in ('posture_valid', 'posture_word'))
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if not (lo <= valid < hi and lo <= posture <= hi - 4 and posture % 4 == 0):
+        raise ValueError('invalid orientation posture address')
+    defines.extend((f'Z63_ORIENT_POSTURE_VALID={valid:#x}', f'Z63_ORIENT_POSTURE_WORD={posture:#x}'))
+    if original is not None:
+        def check(at, word):
+            if at % 4 or at < BASE or original[at - BASE:at - BASE + 4] != struct.pack('<I', word):
+                raise ValueError(f'orientation preimage mismatch at {at:#x}')
+
+        # First sample increments the counter. Only video tkhd copies 36 bytes
+        # to writer+0x12c followed by width/height loads, with x19 as writer.
+        sample, copy = sites['sample'], sites['copy']
+        check(sample - 0x2c, 0xaa0003f4)  # mov x20,x0
+        check(sample + 8, 0x11000508)
+        check(sample + 16, 0xb9055e88)
+        check(copy - 0xb8, 0x528d0c81)  # mov w1,#0x6864 ('hd')
+        check(copy - 0xb0, 0x72ae8d61)  # movk w1,#0x746b,lsl #16 ('tk')
+        check(copy - 12, 0x9104b260)
+        check(copy - 8, 0x52800482)
+        check(copy - 4, 0x910083e1)
+        check(copy + 4, 0xb9451a61)
+        check(copy + 16, 0xb9451e61)
+        check(sites['close'] - 4, 0xaa1303e0)  # mov x0,x19
+        # Verify both MOVZ/MOVK sequences and the validity test in the stock
+        # posture getter. The second load is a word at base + 0x90.
+        getter = int(orient['posture_get_id'], 0)
+        for start, address in ((getter, valid), (getter + 28, posture - 0x90)):
+            for i, opcode in enumerate((0xd2800008, 0xf2a00008, 0xf2c00008, 0xf2e00008)):
+                check(start + 4 * i, opcode | ((address >> (16 * i)) & 0xffff) << 5)
+        check(getter + 16, 0x39400108)  # ldrb w8,[x8]
+        check(getter + 20, 0x7100051f)  # cmp w8,#1
+        check(getter + 24, 0x540000e1)  # b.ne fallback
+        check(getter + 44, 0xb9409100)  # ldr w0,[x8,#0x90]
+    return defines
+
+
 def _load_module_service_routes(target, original):
     spec_path = ROOT / f'targets/{target}-module-services.json'
     spec = json.loads(spec_path.read_text(encoding='utf-8'))
@@ -490,6 +560,8 @@ def _load_module_service_routes(target, original):
         if actual != expect:
             raise ValueError(f'{target} module_service preimage mismatch at {site:#x}: {actual.hex()} != {expect.hex()}')
         out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex(), call_gate=bool(row.get('call_gate', False))))
+    if target == 'z50ii-c103':
+        _z50ii_orientation_defines(spec, original)
     return out
 
 
@@ -724,6 +796,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if target == 'z50ii-c103':
         spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text(encoding='utf-8'))
         port_defines.extend(_z50ii_grid_defines(spec))
+        port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -846,6 +919,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/power_status.c',
         'src/platform/z63_c201/module_services/module_memory.c',
         'src/platform/z63_c201/module_services/core/module_memory.c',
+        'src/platform/z63_c201/module_services/orientation.c',
+        'src/platform/z63_c201/module_services/core/video_orientation.c',
+        'src/platform/z63_c201/module_services/gates.S',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()

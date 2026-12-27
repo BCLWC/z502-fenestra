@@ -29,7 +29,7 @@ class StandalonePortTests(unittest.TestCase):
         files = {row['path']: row for row in inventory['files']}
         headers = set(export_sdk.PUBLIC_PORT_HEADERS)
         self.assertTrue({'port_grid.h', 'port_language.h', 'port_menu.h',
-                         'port_power_status.h', 'port_module_memory.h'} <= headers)
+                         'port_orientation.h', 'port_power_status.h', 'port_module_memory.h'} <= headers)
         self.assertEqual({f.name for f in (self.sdk / 'include').iterdir()},
                          headers | {Path(h).name for h in export_sdk.PUBLIC_SDK_HEADERS})
         for name in headers:

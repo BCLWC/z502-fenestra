@@ -5,6 +5,9 @@
     {"site": "0x405af65c", "before": "0x340000a0", "link": false, "symbol": "fx_z502_lang_menu_gate"},
     {"site": "0x410b621c", "before": "0x54001360", "link": false, "symbol": "fx_z502_lang_allow_gate"},
     {"site": "0x410b6bec", "before": "0x540000e1", "link": false, "symbol": "fx_z502_lang_init_gate"},
+    {"site": "0x40ce6514", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
+    {"site": "0x40cf1e7c", "before": "0x97ffd0df", "link": true, "symbol": "fx_z63_orientation_copy_gate"},
+    {"site": "0x40cf10f8", "before": "0x94000d69", "link": true, "symbol": "fx_z63_orientation_close"},
     {"site": "0x4047790c", "before": "0x97fdf611", "link": true, "symbol": "fx_z63_grid_property"},
     {"site": "0x40477dd8", "before": "0x97fdf4de", "link": true, "symbol": "fx_z63_grid_property"},
     {"site": "0x405387c4", "before": "0x17faf264", "link": false, "symbol": "fx_z63_grid_write"},
@@ -25,6 +28,13 @@
     {"site": "0x4053bf18", "before": "0x97ffd097", "link": true, "symbol": "fx_z63_grid_title"},
     {"site": "0x4053e57c", "before": "0x97ffc6fe", "link": true, "symbol": "fx_z63_grid_title"}
   ],
+  "orientation": {
+    "stock_copy": "0x40ce61f8",
+    "stock_close": "0x40cf469c",
+    "posture_get_id": "0x40c8bc4c",
+    "posture_valid": "0xa02f5fdc8",
+    "posture_word": "0xa02f5fe70"
+  },
   "grid": {
     "mode_addr": "0xa03413bd8",
     "stock_menu": "0x403e2d44",

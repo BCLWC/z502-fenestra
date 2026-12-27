@@ -11,6 +11,7 @@
 99: .quad \target
 .endm
 
+#ifndef FX_ORIENTATION_GATES_ONLY
 .macro ENTRY_GATE name, service, next, first:vararg
 .p2align 2
 .global \name
@@ -53,6 +54,7 @@ fx_z63_shutter_split_gate:
 1:  ldp x0, x1, [sp], #16
     PIE_JUMP Z63_SHUTTER_SPL_SINGLE
 .size fx_z63_shutter_split_gate, .-fx_z63_shutter_split_gate
+#endif
 
 .p2align 2
 .global fx_z63_orientation_sample_gate
@@ -97,6 +99,7 @@ fx_z63_orientation_copy_gate:
     b fx_z63_orientation_copy
 .size fx_z63_orientation_copy_gate, .-fx_z63_orientation_copy_gate
 
+#ifndef FX_ORIENTATION_GATES_ONLY
 .p2align 2
 .global fx_z63_lang_menu_gate
 .type fx_z63_lang_menu_gate,%function
@@ -265,3 +268,4 @@ fx_z63_theme_faded_gate:
     .balign 8
 9:  .quad Z63_THEME_COLOUR_VAR
 .size fx_z63_theme_faded_gate, .-fx_z63_theme_faded_gate
+#endif

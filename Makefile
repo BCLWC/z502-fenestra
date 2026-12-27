@@ -1,5 +1,5 @@
 PYTHON ?= python3
-PORT_VERSION ?= v0.3.1-m2b
+PORT_VERSION ?= v0.3.2-p3
 TARGET ?= z50ii-c103
 FIRMWARE ?= $(Z50II_STOCK_EG_103)
 BUILD ?= build
