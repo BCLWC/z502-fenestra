@@ -50,7 +50,11 @@ static uint8_t *cached(uint64_t dma, uint64_t bytes) { return fx_test_cached(dma
 static uint64_t encode(uint32_t engine, void *params) { return fx_test_encode(engine, params); }
 #endif
 void fx_color_lut_sync(const void *at, uint64_t bytes) { fw_flush((uint64_t)(uintptr_t)at, bytes); }
-uint32_t fx_color_lut_us(void) { return (uint32_t)(fw_ticks() / (fw_rate() / 1000000u)); }
+uint32_t fx_color_lut_us(void)
+{
+    const uint64_t rate = fw_rate() / 1000000u;
+    return rate ? (uint32_t)(fw_ticks() / rate) : 0u;
+}
 
 uint32_t fx_color_lut_place(void)
 {
@@ -76,7 +80,7 @@ static void picture(const void *params)
     if (s.format != FORMAT_8BIT || s.layout != LAYOUT_422) { fx_color_lut_skip(COLOR_LUT_SKIP_FORMAT, format, size); return; }
     if (s.left || s.top || s.width < WIDTH_MIN || s.width > WIDTH_MAX || (s.width & 1u) || s.height < HEIGHT_MIN ||
         s.height > HEIGHT_MAX || s.width > s.stored_width || s.height > s.stored_height ||
-        s.y_stride < s.stored_width || s.uv_stride < s.stored_width) {
+        s.y_stride < s.stored_width || s.uv_stride < s.stored_width || ((s.y_stride | s.uv_stride) & 1u)) {
         fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
         return;
     }

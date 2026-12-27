@@ -265,6 +265,8 @@ static void pictures(void) {
         {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE, STRIDE, W, H, W, H + 1, 0, 0, DMA_Y, DMA_UV}},
         {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE, W - 2, W, H, W, H, 0, 0, DMA_Y, DMA_UV}},
         {COLOR_LUT_SKIP_SIZE, {1, 0, W - 2, STRIDE, W, H, W, H, 0, 0, DMA_Y, DMA_UV}},
+        {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE - 1, STRIDE, W, H, W, H, 0, 0, DMA_Y, DMA_UV}},
+        {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE, STRIDE - 1, W, H, W, H, 0, 0, DMA_Y, DMA_UV}},
         {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE, STRIDE, W, H, W, H, 2, 0, DMA_Y, DMA_UV}},
         {COLOR_LUT_SKIP_SIZE, {1, 0, STRIDE, STRIDE, W, H, W, H, 0, 2, DMA_Y, DMA_UV}},
         {COLOR_LUT_SKIP_MEMORY, {1, 0, STRIDE, STRIDE, W, H, W, H, 0, 0, DMA_Y, 0}},
@@ -284,6 +286,23 @@ static void pictures(void) {
     expect_untouched(&good, COLOR_LUT_SKIP_UNREADABLE);
     unreadable = 0;
     assert(st.skipped == before + sizeof(wrong) / sizeof(*wrong) + 3 && fx_z502_color_lut_encode(1, 0) == UINT64_C(1) << 32);
+
+    /* a picture that is done clears the reason of the one before, also when it had the table already */
+    expect_untouched(&wrong[0].s, COLOR_LUT_SKIP_FORMAT);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    assert(query() == FX_OK && st.skip == COLOR_LUT_SKIP_NONE && st.last_format == 1);
+    fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, 1, 0);
+    keep(); encode(&good);
+    assert(same() && query() == FX_OK && st.skip == COLOR_LUT_SKIP_NONE);
+
+    /* the camera encodes a picture again after another table came: it must not get both */
+    make(33, 2);
+    load(0);
+    encode(&good);
+    assert(same());
+    make(33, 1);
+    load(0);
 
     /* A failed exchange leaves the old table in use, a good one replaces it and returns the memory. */
     make(17, 0);

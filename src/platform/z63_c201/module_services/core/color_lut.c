@@ -241,7 +241,7 @@ void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
     set(&last_format, format);
     set(&last_size, size);
     /* The camera encodes one picture several times: for the file size it aims at, and for a preview that shares the
-     * buffer. The table must not be used twice on it. */
+     * buffer. No table may be used on it a second time, also not a new one, so COMMIT and RESTORE keep `seen`. */
     for (uint32_t i = 0; i < SEEN && !done; ++i) {
         const Seen *s = seen + i;
         if (s->id != id || s->size != size || s->hash != before) continue;
@@ -252,8 +252,10 @@ void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
         }
         done = 1;
     }
-    if (done) count(&repeated);
-    else {
+    if (done) {
+        count(&repeated);
+        set(&last_skip, COLOR_LUT_SKIP_NONE);
+    } else {
         if (!synced) sync(&f);
         if (flags & COLOR_LUT_SWAP_CHROMA) f.flags |= LUT_FRAME_CRCB;
         if (lut_apply_rows(table, words ? &cache : 0, &f, 0, f.height) == LUT_OK) {
@@ -267,6 +269,7 @@ void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
             s->sum = s->whole ? sum(&f) : 0u;
             sync(&f);
             count(&applied);
+            set(&last_skip, COLOR_LUT_SKIP_NONE);
             set(&last_us, fx_color_lut_us() - start);
         } else fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
     }
