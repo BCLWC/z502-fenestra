@@ -125,6 +125,8 @@ def export(output,*,overwrite=False):
         'Portable service declarations are available directly under `include/`. '
         'For Z50II C 1.03 use `port_menu.h` (open `z63.menu` v1, encode v2 calls in the high byte), '
         '`port_grid.h`, `port_language.h`, `port_power_status.h` and `port_module_memory.h` (query only). '
+        'Port v0.3.2-p3 adds `camera.video.orientation` v1 via `port_orientation.h`. '
+        'Keep orientation Off until the user chooses a direction. '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'

@@ -27,6 +27,9 @@ class StandalonePortTests(unittest.TestCase):
     def test_inventory_and_private_boundary(self):
         inventory = json.loads((self.sdk / 'SDK-INVENTORY.json').read_text())
         files = {row['path']: row for row in inventory['files']}
+        readme = (self.sdk / 'README.md').read_text()
+        self.assertIn('`port_orientation.h`', readme)
+        self.assertIn('`camera.video.orientation` v1', readme)
         headers = set(export_sdk.PUBLIC_PORT_HEADERS)
         self.assertTrue({'port_grid.h', 'port_language.h', 'port_menu.h',
                          'port_orientation.h', 'port_power_status.h', 'port_module_memory.h'} <= headers)
