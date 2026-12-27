@@ -1,0 +1,178 @@
+{
+  "schema": "fenestra.service-registry/v1",
+  "target": "z50ii-c103",
+  "max_slots": 32,
+  "notes": "Canonical slot IDs for Z50II C 1.03 module services. Slots 1-17 align 1:1 with Z6III FX_Z63_MS_*; slots 18-32 are Z50II extensions. Reserve a slot here before opening a new Port service branch.",
+  "services": [
+    {
+      "slot": 1,
+      "binding": "camera.system.language",
+      "version": 1,
+      "symbol": "fx_z63_language_service",
+      "header": "port_language.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/language.json"
+    },
+    {
+      "slot": 2,
+      "binding": "camera.display.grid",
+      "version": 1,
+      "symbol": "fx_z63_grid_service",
+      "header": "port_grid.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/grid.json"
+    },
+    {
+      "slot": 3,
+      "binding": "camera.photo.wav_shutter",
+      "version": 2,
+      "symbol": "fx_z502_wav_shutter_service",
+      "header": "port_wav_shutter.h",
+      "status": "in_progress",
+      "owner_branch": "z50ii-wav-shutter-20261227"
+    },
+    {
+      "slot": 4,
+      "binding": "camera.video.orientation",
+      "version": 1,
+      "symbol": "fx_z63_orientation_service",
+      "header": "port_orientation.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/orientation.json"
+    },
+    {
+      "slot": 5,
+      "binding": "camera.power.status",
+      "version": 1,
+      "symbol": "fx_z63_power_status_service",
+      "header": "port_power_status.h",
+      "status": "active"
+    },
+    {
+      "slot": 6,
+      "binding": "camera.exposure.highlight",
+      "version": 1,
+      "symbol": "fx_z63_highlight_service",
+      "header": "port_highlight_metering.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/highlight.json"
+    },
+    {
+      "slot": 7,
+      "binding": "camera.af.subjects",
+      "version": 1,
+      "symbol": "fx_z63_subjects_service",
+      "header": "port_subjects.h",
+      "status": "in_progress",
+      "owner_branch": "z50ii-af-subjects-20261227"
+    },
+    {
+      "slot": 8,
+      "binding": "camera.af.prefer",
+      "version": 1,
+      "symbol": "fx_z63_prefer_service",
+      "header": "port_subject_prefer.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 9,
+      "binding": "camera.ui.theme",
+      "version": 1,
+      "symbol": "fx_z63_ui_theme_service",
+      "header": "port_ui_theme.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 10,
+      "binding": "camera.audio.record",
+      "version": 1,
+      "symbol": "fx_z63_record_sound_service",
+      "header": "port_record_sound.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 11,
+      "binding": "camera.photo.finish",
+      "version": 1,
+      "symbol": "fx_z63_photo_finish_service",
+      "header": "port_photo_finish.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 12,
+      "binding": "camera.photo.log",
+      "version": 1,
+      "symbol": "fx_z63_photo_log_service",
+      "header": null,
+      "status": "reserved"
+    },
+    {
+      "slot": 13,
+      "binding": "camera.stabilizer.guide",
+      "version": 1,
+      "symbol": "fx_z63_stabilizer_service",
+      "header": "port_stabilizer_guide.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 14,
+      "binding": "camera.video.quality",
+      "version": 1,
+      "symbol": "fx_z63_h265_rate_service",
+      "header": "port_video_rates.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 15,
+      "binding": "camera.video.prores",
+      "version": 1,
+      "symbol": null,
+      "header": null,
+      "status": "not_applicable",
+      "notes": "Nikon Z50II hardware does not support ProRes."
+    },
+    {
+      "slot": 16,
+      "binding": "module.memory",
+      "version": 1,
+      "symbol": "fx_z63_module_memory_service",
+      "header": "port_module_memory.h",
+      "status": "active"
+    },
+    {
+      "slot": 17,
+      "binding": "camera.display.scene",
+      "version": 1,
+      "symbol": "fx_z63_display_scene_resource",
+      "header": "port_scene_view.h",
+      "status": "reserved"
+    },
+    {
+      "slot": 18,
+      "binding": "camera.photo.raw_precapture",
+      "version": 1,
+      "symbol": "fx_z502_raw_precapture_service",
+      "header": "port_raw_precapture.h",
+      "status": "in_progress",
+      "owner_branch": "z50ii-raw-precapture-20261227"
+    },
+    {
+      "slot": 19,
+      "binding": "camera.af.models",
+      "version": 1,
+      "symbol": "fx_z502_af_models_service",
+      "header": "port_af_models.h",
+      "status": "in_progress",
+      "owner_branch": "z50ii-af-models-20261227"
+    },
+    {
+      "slot": 20,
+      "binding": "camera.color.lut",
+      "version": 1,
+      "symbol": "fx_z502_color_lut_service",
+      "header": "port_color_lut.h",
+      "status": "reserved",
+      "notes": "Reserved for photo/video in-camera color LUT and custom Picture Control (.NP3 / real-time grading)."
+    }
+  ]
+}

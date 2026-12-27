@@ -1,7 +1,8 @@
 /* Milestone 2B PIE-linked module_services dispatcher for Nikon Z50II C1.03.
- * Dispatches verified Z50II services (camera.system.language, camera.display.grid,
- * camera.video.orientation, camera.exposure.highlight, camera.power.status, module.memory)
- * and returns FX_CAPABILITY for services not yet ported. */
+ *
+ * Uses a single declarative slot table aligned with
+ * targets/z50ii-c103-service-registry.json (slots 1..17 match Z6III FX_Z63_MS_*;
+ * slots 18..32 are Z50II extensions). Unpopulated slots return FX_CAPABILITY. */
 #include "fenestra_platform.h"
 #include "fenestra_services.h"
 #include <stdatomic.h>
@@ -13,8 +14,8 @@ enum {
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_HIGHLIGHT = 6u,
     Z502_MS_MODULE_MEMORY = 16u,
-    Z502_MS_END = 18u,
-    Z502_MS_SLOTS = 17u
+    Z502_MS_SLOTS = 32u,
+    Z502_MS_END = Z502_MS_SLOTS + 1u
 };
 
 typedef struct {
@@ -24,6 +25,11 @@ typedef struct {
                        const FxServiceRequest *q, FxServiceReply *a);
 } Z502ModuleService;
 
+typedef struct {
+    const Z502ModuleService *service;
+    void (*tick)(void);
+} Z502ServiceSlot;
+
 extern const Z502ModuleService fx_z63_language_service;
 extern const Z502ModuleService fx_z63_grid_service;
 extern const Z502ModuleService fx_z63_orientation_service;
@@ -32,13 +38,15 @@ extern const Z502ModuleService fx_z63_highlight_service;
 extern const Z502ModuleService fx_z63_module_memory_service;
 extern int fx_z63_port_master_on(void);
 
-static const Z502ModuleService *const k_z502_services[Z502_MS_SLOTS] = {
-    [Z502_MS_LANGUAGE - 1u] = &fx_z63_language_service,
-    [Z502_MS_GRID - 1u] = &fx_z63_grid_service,
-    [Z502_MS_ORIENTATION - 1u] = &fx_z63_orientation_service,
-    [Z502_MS_POWER_STATUS - 1u] = &fx_z63_power_status_service,
-    [Z502_MS_HIGHLIGHT - 1u] = &fx_z63_highlight_service,
-    [Z502_MS_MODULE_MEMORY - 1u] = &fx_z63_module_memory_service,
+/* Add new Z50II services here using the slot reserved in
+ * targets/z50ii-c103-service-registry.json. Optional .tick runs each frame tick. */
+static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
+    [Z502_MS_LANGUAGE - 1u]      = { &fx_z63_language_service,      0 },
+    [Z502_MS_GRID - 1u]          = { &fx_z63_grid_service,          0 },
+    [Z502_MS_ORIENTATION - 1u]   = { &fx_z63_orientation_service,   0 },
+    [Z502_MS_POWER_STATUS - 1u]  = { &fx_z63_power_status_service,  0 },
+    [Z502_MS_HIGHLIGHT - 1u]     = { &fx_z63_highlight_service,     0 },
+    [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
 };
 
 static _Atomic uint64_t s_z502_users[Z502_MS_SLOTS];
@@ -51,7 +59,7 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     uint32_t sid = b->bytes;
     if (sid < 1u || sid >= Z502_MS_END) return FX_ARGUMENT;
     uint32_t idx = sid - 1u;
-    const Z502ModuleService *svc = k_z502_services[idx];
+    const Z502ModuleService *svc = k_z502_slots[idx].service;
     if (!svc) return FX_CAPABILITY;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (svc->shared) {
@@ -92,7 +100,7 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
 
 void fx_z63_module_services_stop_all(void) {
     for (uint32_t i = 0u; i < Z502_MS_SLOTS; ++i) {
-        const Z502ModuleService *svc = k_z502_services[i];
+        const Z502ModuleService *svc = k_z502_slots[i].service;
         if (!svc) continue;
         uint64_t prev = atomic_exchange_explicit(&s_z502_users[i], 0u, memory_order_acq_rel);
         if (svc->stop && prev) svc->stop();
@@ -100,4 +108,7 @@ void fx_z63_module_services_stop_all(void) {
 }
 
 void fx_z63_module_services_tick(void) {
+    for (uint32_t i = 0u; i < Z502_MS_SLOTS; ++i) {
+        if (k_z502_slots[i].tick) k_z502_slots[i].tick();
+    }
 }

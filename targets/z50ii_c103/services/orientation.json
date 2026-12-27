@@ -1,0 +1,19 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "orientation",
+  "routes": [
+    {"site": "0x40ce6514", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
+    {"site": "0x40cf1e7c", "before": "0x97ffd0df", "link": true, "symbol": "fx_z63_orientation_copy_gate"},
+    {"site": "0x40cf10f8", "before": "0x94000d69", "link": true, "symbol": "fx_z63_orientation_close"}
+  ],
+  "section": {
+    "orientation": {
+      "stock_copy": "0x40ce61f8",
+      "stock_close": "0x40cf469c",
+      "posture_get_id": "0x40c8bc4c",
+      "posture_valid": "0xa02f5fdc8",
+      "posture_word": "0xa02f5fe70"
+    }
+  }
+}

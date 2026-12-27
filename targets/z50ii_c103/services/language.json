@@ -1,0 +1,10 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "language",
+  "routes": [
+    {"site": "0x405af65c", "before": "0x340000a0", "link": false, "symbol": "fx_z502_lang_menu_gate"},
+    {"site": "0x410b621c", "before": "0x54001360", "link": false, "symbol": "fx_z502_lang_allow_gate"},
+    {"site": "0x410b6bec", "before": "0x540000e1", "link": false, "symbol": "fx_z502_lang_init_gate"}
+  ]
+}
