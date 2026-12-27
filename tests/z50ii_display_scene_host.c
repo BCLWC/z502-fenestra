@@ -7,8 +7,10 @@ const FxZ63ModuleService fx_z63_power_status_service = {0}, fx_z63_language_serv
 const FxZ63ModuleService fx_z63_grid_service = {0}, fx_z63_orientation_service = {0};
 const FxZ63ModuleService fx_z63_highlight_service = {0}, fx_z502_wav_shutter_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
+const FxZ63ModuleService fx_z502_color_lut_service = {0};
 const FxZ63ModuleService fx_z502_rec_beep_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
+void fx_lut_live_tick(void) {}
 void fx_z502_rec_beep_tick(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 

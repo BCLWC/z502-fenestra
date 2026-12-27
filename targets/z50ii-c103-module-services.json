@@ -174,16 +174,65 @@
       "path": "prog"
     },
     {
-      "site": "0x40f6ea48",
-      "before": "0x97fffc5b",
-      "link": true,
-      "symbol": "fx_z502_rec_beep_start_cmd"
-    },
-    {
       "site": "0x402b5b04",
       "before": "0xf9400408",
       "link": false,
       "symbol": "fx_z63_layer_switch_gate"
+    },
+    {
+      "site": "0x40e79e58",
+      "before": "0x97ff4658",
+      "link": true,
+      "symbol": "fx_z502_color_lut_encode",
+      "path": "lut_main"
+    },
+    {
+      "site": "0x40e7aa68",
+      "before": "0x97ff4354",
+      "link": true,
+      "symbol": "fx_z502_color_lut_encode",
+      "path": "lut_preview"
+    },
+    {
+      "site": "0x40e7b0ec",
+      "before": "0x97ff41b3",
+      "link": true,
+      "symbol": "fx_z502_color_lut_encode",
+      "path": "lut_medium"
+    },
+    {
+      "site": "0x40e7b380",
+      "before": "0x97ff410e",
+      "link": true,
+      "symbol": "fx_z502_color_lut_encode",
+      "path": "lut_small"
+    },
+    {
+      "site": "0x40e7e1ec",
+      "before": "0x97ff3573",
+      "link": true,
+      "symbol": "fx_z502_color_lut_encode",
+      "path": "lut_main_alt"
+    },
+    {
+      "site": "0x40cda72c",
+      "before": "0x97d792dc",
+      "link": true,
+      "symbol": "fx_z502_color_lut_show",
+      "path": "lut_live_again"
+    },
+    {
+      "site": "0x40cda7b8",
+      "before": "0x97d792b9",
+      "link": true,
+      "symbol": "fx_z502_color_lut_show",
+      "path": "lut_live"
+    },
+    {
+      "site": "0x40f6ea48",
+      "before": "0x97fffc5b",
+      "link": true,
+      "symbol": "fx_z502_rec_beep_start_cmd"
     }
   ],
   "grid": {
@@ -304,19 +353,6 @@
       "setting": "0xa03e6a234"
     }
   },
-  "rec_beep": {
-    "movie_cmd_fn": "0x40f6dbb4",
-    "movie_rec_state": "0xa03ce8210",
-    "movie_rec_accessor": "0x40f6eb20",
-    "audio_rec_state": "0xa03a20ed8",
-    "audio_rec_accessor": "0x40e35be8",
-    "audio_busy_state": "0xa03a20324",
-    "audio_busy_check": "0x40e2f5ac",
-    "beep_volume": "0xa03a20250",
-    "beep_volume_accessor": "0x40e2dc40",
-    "play_fn": "0x40e2c538",
-    "task_delay_fn": "0x40187b18"
-  },
   "display_scene": {
     "rear": "0x15484000",
     "front": "0x15480000",
@@ -336,5 +372,22 @@
     "shapes": 5,
     "outputs": 3,
     "lcd": 1
+  },
+  "color_lut": {
+    "stock_encode": "0x40e4b7b8",
+    "stock_show": "0x402bf29c"
+  },
+  "rec_beep": {
+    "movie_cmd_fn": "0x40f6dbb4",
+    "movie_rec_state": "0xa03ce8210",
+    "movie_rec_accessor": "0x40f6eb20",
+    "audio_rec_state": "0xa03a20ed8",
+    "audio_rec_accessor": "0x40e35be8",
+    "audio_busy_state": "0xa03a20324",
+    "audio_busy_check": "0x40e2f5ac",
+    "beep_volume": "0xa03a20250",
+    "beep_volume_accessor": "0x40e2dc40",
+    "play_fn": "0x40e2c538",
+    "task_delay_fn": "0x40187b18"
   }
 }

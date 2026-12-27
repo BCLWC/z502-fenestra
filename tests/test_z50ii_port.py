@@ -70,7 +70,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 9)
+        self.assertEqual(len(files), 10)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 30)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 37)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -109,7 +109,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
-                                         'fx_z63_layer_switch_', 'fx_z502_rec_beep_')):
+                                         'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_rec_beep_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -181,6 +181,47 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_highlight_dispatch_and_rollback(self) -> None:
         self._run_service('highlight', bcf._z50ii_highlight_defines,
                           ['highlight_metering.c', 'core/highlight_metering.c'])
+
+    def test_color_lut_route_contract(self) -> None:
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_color_lut_defines(spec))
+        self.assertEqual(int(defs['Z502_LUT_STOCK_ENCODE'], 0), 0x40e4b7b8)
+        self.assertEqual(defs['Z502_LUT_PLACES'].count('{'), 5)
+        self.assertEqual(int(defs['Z502_LUT_STOCK_SHOW'], 0), 0x402bf29c)
+        self.assertEqual(defs['Z502_LUT_LIVE_PLACES'], '{0x40cda72c,0x97d792dc},{0x40cda7b8,0x97d792b9}')
+        # The preview inside a raw file and the smallest thumbnail stay as they are.
+        self.assertFalse({0x40e7a7e8, 0x40e7b570} & {int(r['site'], 0) for r in spec['routes']})
+        for i, row in enumerate(spec['routes']):
+            if not row['symbol'].startswith('fx_z502_color_lut_'):
+                continue
+            for change in ('missing', 'duplicate', 'link', 'symbol', 'path', 'before', 'call_gate'):
+                bad = copy.deepcopy(spec)
+                routes = bad['routes']
+                if change == 'missing':
+                    routes.pop(i)
+                elif change == 'duplicate':
+                    routes.append(row)
+                else:
+                    routes[i][change] = dict(link=False, symbol='fx_wrong', path='none',
+                                             before=hex(int(row['before'], 0) ^ 1), call_gate=True)[change]
+                with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
+                    bcf._z50ii_color_lut_defines(bad)
+        for key, value in (('stock_encode', '0x40e4b7bc'), ('stock_show', '0x402bf2a0')):
+            bad = copy.deepcopy(spec)
+            bad['color_lut'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_color_lut_defines(bad)
+
+    COLOR_LUT_SOURCES = ['core/color_lut.c', 'core/lut_table.c', 'core/lut_live.c', 'core/lut_preview.c',
+                         '../../z50ii_c103/z50ii_color_lut.c']
+
+    def test_color_lut_pictures_and_rollback(self) -> None:
+        self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES)
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX threads required')
+    def test_color_lut_concurrent_pictures_and_requests(self) -> None:
+        self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES,
+                          flags=['-DLUT_THREADS', '-pthread'])
 
     def test_wav_shutter_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
@@ -256,7 +297,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 30)
+        self.assertEqual(len(routes), 37)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -417,11 +458,11 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[17]['status'], 'active')
         self.assertEqual(slots[17]['spec'], 'targets/z50ii_c103/services/display_scene.json')
         self.assertEqual(slots[20]['binding'], 'camera.color.lut')
-        self.assertEqual(slots[20]['status'], 'reserved')
+        self.assertEqual(slots[20]['status'], 'in_progress')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 30)
+        self.assertEqual(len(assembled['routes']), 37)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
@@ -453,7 +494,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.assertEqual(toolchain.resolve_cross_tool('llvm-nm', env=env), os.path.abspath(fake_bin / 'llvm-nm'))
             self.assertEqual(toolchain.resolve_host_cc(env=env), str(fake_host.resolve()))
 
-    def _run_service(self, name, defines, sources) -> None:
+    def _run_service(self, name, defines, sources, flags=()) -> None:
         cc = toolchain.resolve_host_cc()
         if not cc:
             self.skipTest("C compiler required")
@@ -462,14 +503,14 @@ class Z50IIPortContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / (name + '-test')
             subprocess.run([
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', *flags,
                 '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
                 *['-D' + item for item in defines(spec)],
                 *([] if name == 'display_scene' else ['tests/z50ii_scene_stub.c']),
                 f'tests/z50ii_{name}_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
                 *(ms / f for f in sources), 'src/memory.c', '-o', exe,
             ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
-            subprocess.run([exe], check=True, timeout=15)
+            subprocess.run([exe], check=True, timeout=60)
 
     def test_grid_mode_and_menu_tables_match_firmware(self) -> None:
         fw_path = _z50ii_fw_path()

@@ -14,6 +14,8 @@ const FxZ63ModuleService fx_z63_highlight_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
 const FxZ63ModuleService fx_z502_wav_shutter_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
+const FxZ63ModuleService fx_z502_color_lut_service = {0};
+void fx_lut_live_tick(void) {}
 
 extern uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg);
 

@@ -12,7 +12,7 @@ import zlib
 from build_card_loader import LOADER, RESERVATION_END, branch, native_inputs
 from card_payload import ADDRESS, PIE_MAX_BYTES, pack_pie, parse_header
 from card_port_inputs import LINK_ROOT, SYMBOL
-from core_sources import CORE_SHARED_SOURCES as SHARED, HOT_CORE_SOURCES
+from core_sources import CORE_SHARED_SOURCES as SHARED, HOT_CORE_SOURCES, HOT_PORT_SOURCES
 from file_io import prepare_output_dir, sha
 from platform_profiles import (
     BASE,
@@ -219,7 +219,7 @@ def compile_pie_sources(out, name, sources, *, defines=(), includes=(), timeout=
         obj = out / f'{name}-{i}.o'
         path = source if isinstance(source, Path) else (ROOT / source)
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
-        opt_flags = ['-O2', '-fno-unroll-loops'] if rel in HOT_CORE_SOURCES else ['-Oz']
+        opt_flags = ['-O2', '-fno-unroll-loops'] if rel in HOT_CORE_SOURCES | HOT_PORT_SOURCES else ['-Oz']
         if path.suffix == '.c':
             no_fp = () if path.name == 'record_sound_dsp.c' else ('-mgeneral-regs-only',)
             args = [
@@ -638,6 +638,34 @@ def _z50ii_highlight_defines(spec, original=None):
     return defines
 
 
+def _z50ii_color_lut_defines(spec, original=None):
+    """Bind the five still JPEG calls of the hardware encoder and the two calls that show live view, all plain BLs."""
+    stock, show = (int(spec['color_lut'][key], 0) for key in ('stock_encode', 'stock_show'))
+    if any(at < BASE or at % 4 for at in (stock, show)):
+        raise ValueError('invalid color LUT encoder or display address')
+    groups = {'fx_z502_color_lut_encode': (stock, {}, ('lut_main', 'lut_preview', 'lut_medium', 'lut_small', 'lut_main_alt')),
+              'fx_z502_color_lut_show': (show, {}, ('lut_live_again', 'lut_live'))}
+    for row in spec['routes']:
+        if row['symbol'] not in groups:
+            continue
+        target, sites, names = groups[row['symbol']]
+        name, site, word = row.get('path'), int(row['site'], 0), int(row['before'], 0)
+        if (name not in names or name in sites
+                or site in [s for s, _ in sites.values()] or site < BASE or site % 4
+                or row['link'] is not True or row.get('call_gate')
+                or not 0 <= word < 1 << 32 or branch(site, target, True) != struct.pack('<I', word)):
+            raise ValueError(f'invalid color LUT route at {site:#x}')
+        if original is not None and original[site - BASE:site - BASE + 4] != struct.pack('<I', word):
+            raise ValueError(f'color LUT preimage mismatch at {site:#x}')
+        sites[name] = (site, word)
+    if any(len(sites) != len(names) for _, sites, names in groups.values()):
+        raise ValueError('incomplete color LUT routes')
+    places, live = (','.join(f'{{{site:#x},{word:#x}}}' for site, word in sorted(sites.values()))
+                    for _, sites, _ in groups.values())
+    return [f'Z502_LUT_STOCK_ENCODE={stock:#x}', f'Z502_LUT_PLACES={places}',
+            f'Z502_LUT_STOCK_SHOW={show:#x}', f'Z502_LUT_LIVE_PLACES={live}', 'FX_Z502_MS_COLOR_LUT=20u']
+
+
 def _z50ii_wav_shutter_defines(spec, original=None):
     """Bind the sound slot table and stock sound settings from firmware tables and code."""
     wav = spec['wav_shutter']
@@ -875,6 +903,7 @@ def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         _z50ii_orientation_defines(spec, original)
         _z50ii_highlight_defines(spec, original)
+        _z50ii_color_lut_defines(spec, original)
         _z50ii_wav_shutter_defines(spec, original)
         _z50ii_rec_beep_defines(spec, original)
 
@@ -1115,6 +1144,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_grid_defines(spec))
         port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend(_z50ii_highlight_defines(spec, original))
+        port_defines.extend(_z50ii_color_lut_defines(spec, original))
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
 
@@ -1246,6 +1276,11 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/gates.S',
         'src/platform/z63_c201/module_services/highlight_metering.c',
         'src/platform/z63_c201/module_services/core/highlight_metering.c',
+        'src/platform/z63_c201/module_services/core/lut_table.c',
+        'src/platform/z63_c201/module_services/core/color_lut.c',
+        'src/platform/z63_c201/module_services/core/lut_preview.c',
+        'src/platform/z63_c201/module_services/core/lut_live.c',
+        'src/platform/z50ii_c103/z50ii_color_lut.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
 

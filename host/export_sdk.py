@@ -90,6 +90,7 @@ PUBLIC_SDK_HEADERS=(
 # Core headers. Never copy the private platform tree or the address tables.
 PORT_ABI_DIR = ROOT / 'src/platform/z63_c201/module_services/port_abi'
 PUBLIC_PORT_HEADERS = (
+    'port_color_lut.h',
     'port_grid.h',
     'port_highlight_metering.h',
     'port_language.h',
@@ -130,6 +131,7 @@ def export(output,*,overwrite=False):
         'Keep orientation Off until the user chooses a direction. '
         'Port v0.3.3-p4 adds `camera.exposure.highlight` v1 via `port_highlight_metering.h`. '
         'Only add a session offset on explicit opt-in; the stock metering mode is unchanged. '
+        '`camera.color.lut` v1 via `port_color_lut.h` puts still JPEG pictures, and live view on request, through a 3D table; not tested on a camera yet. '
         'Port v0.3.4-p5 adds `camera.photo.wav_shutter` v2 via `port_wav_shutter.h` on Z50II C 1.03. '
         'It accepts 48 kHz stereo 16-bit PCM up to 1.024 s, is session only and restores the stock sound on stop. '
         'Slot 21 adds `camera.video.rec_beep` v1 via `port_rec_beep.h` on Z50II C 1.03 for session-only '
