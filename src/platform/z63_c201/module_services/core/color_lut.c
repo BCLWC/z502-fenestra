@@ -91,6 +91,7 @@ static FxResult begin(const FxServiceRequest *q)
     if (!stage) {           /* photos matter more than live view */
         fx_lut_live_stop();
         stage = fx_color_lut_take((uint32_t)sizeof(*stage));
+        if (!stage && fx_lut_live_leaving()) return FX_BUSY;        /* its memory is on the way */
     }
     if (!stage) return FX_BUDGET;
     stage->grid = b.grid;

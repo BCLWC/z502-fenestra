@@ -100,13 +100,6 @@ void *fx_color_lut_take(uint32_t bytes) {
     return malloc(bytes);
 }
 #ifdef LUT_THREADS
-/* The screen may still show a picture while its memory is given back. It only reads, and so does the test: keep it a while. */
-void fx_color_lut_give(void *memory) {
-    static _Atomic(void *) late[16];
-    static _Atomic unsigned at;
-    --blocks;
-    free(atomic_exchange(&late[at++ % 16u], memory));
-}
 #include <sched.h>
 #include <time.h>
 int fx_color_lut_wait(void) {
@@ -114,21 +107,19 @@ int fx_color_lut_wait(void) {
     nanosleep(&tick, 0);
     return 1;
 }
+enum { STEP = 24 };         /* only the viewer makes time pass */
 #else
-void fx_color_lut_give(void *memory) { --blocks; free(memory); }
 int fx_color_lut_wait(void) { return 0; }
+enum { STEP = 24000 };
 #endif
-#ifndef LUT_THREADS
-static uint64_t extra_ticks;
-#endif
+void fx_color_lut_give(void *memory) { --blocks; free(memory); }
+static _Atomic uint64_t now, extra_ticks;
+static int later;               /* calls of the clock before `during` runs */
+static void pass(uint32_t ms) { now += UINT64_C(24000) * ms; }
 static void (*during)(void);    /* runs while a picture is being processed */
 uint64_t fx_test_ticks(void) {
-    static _Atomic uint64_t now;
-    if (during) { void (*f)(void) = during; during = 0; f(); }
-#ifndef LUT_THREADS
-    now += extra_ticks;
-#endif
-    return now += 24000;
+    if (during && !later--) { later = 0; void (*f)(void) = during; during = 0; f(); }
+    return now += STEP + extra_ticks;
 }
 
 /* ---- the module ---- */
@@ -510,10 +501,26 @@ static void table_of(LutTable *t) {
         for (int k = 0; k < 3; ++k) t->node[i].v[k] = (int16_t)(wire[6 * i + 2 * k] | wire[6 * i + 2 * k + 1] << 8);
 }
 static FxResult during_result;
+static void begin_now(void) { during_result = begin(0); }
+static void rest(void) { pass(300); fx_lut_live_tick(); assert(!fx_lut_live_leaving()); }
 static void ask(void) { during_result = view(1); }
+static void ask_off(void) { during_result = view(0); }
 static void leave(void) { assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK && blocks > 2); }
 static void photo(void) { shoot(); keep(); encode(&good); check_negative(); }
 static void at_photo(void) { scenery(); assert(look_at(2, &scene)); }
+
+/* How many of n pictures got the table: `work` ms each, and at least that and `idle` ms before the next one. */
+static uint32_t pictures_of(uint32_t work, uint32_t idle, uint32_t n) {
+    uint32_t done = 0;
+    for (; done < n; ++done) {
+        pass(idle);
+        extra_ticks = 24000u * (work - 1);
+        const int other = look_at(2, &scene);
+        extra_ticks = 0;
+        if (!other) break;
+    }
+    return done;
+}
 
 static void live_view(void) {
     static LutTable t;
@@ -611,17 +618,61 @@ static void live_view(void) {
     check_view(&t, &scene);
     /* a table that is not accepted changes nothing */
     assert(begin(0) == FX_OK && call(COLOR_LUT_COMMIT, &(ColorLutCommit){0, 0}, 8) == FX_INTEGRITY && look_at(2, &scene));
-    /* off gives the memory of live view back, and photos keep the table */
-    assert(view(0) == FX_OK && !vs.on && !vs.built && !vs.buffers && blocks == 2 && !look_at(2, &scene));
+    /* Off gives the memory of live view back, and photos keep the table. The display still has the last picture: its
+     * buffer goes when the camera's own picture has been there for a while */
+    const Post last = shown;
+    const uint8_t seen = *(const uint8_t *)(uintptr_t)last.y;
+    assert(view(0) == FX_OK && !vs.on && !vs.built && vs.buffers == 3 && blocks == 5);
+    pass(150);
+    fx_lut_live_tick();
+    assert(blocks == 5 && *(const uint8_t *)(uintptr_t)last.y == seen);     /* nothing came after it yet */
+    assert(!look_at(1, &scene) && blocks == 5);                             /* HDMI is another display */
+    assert(!look_at(2, &scene) && blocks == 2 && !fx_lut_live_leaving());
+    show_table();
+    assert(look_at(2, &scene) && view(0) == FX_OK && !look_at(2, &scene) && blocks == 5);
+    pass(100);
+    fx_lut_live_tick();
+    assert(blocks == 2);
+    /* on again before that: the same buffers, no others */
+    show_table();
+    assert(look_at(2, &scene) && view(0) == FX_OK && blocks == 5);
+    show_table();
+    assert(vs.buffers == 3 && blocks == 6 && look_at(2, &scene) && !fx_lut_live_leaving());
+    check_view(&t, &scene);
+    /* no more pictures, for instance in a menu: the tick alone */
+    assert(view(0) == FX_OK && blocks == 5);
+    rest();
+    assert(blocks == 2);
 
     /* little memory: two buffers will do, one will not */
     heap_left = 5;
     show_table();
     assert(vs.buffers == 2 && look_at(2, &scene) && (p = shown, look_at(2, &scene)) && shown.y != p.y && look_at(2, &scene) && shown.y == p.y);
     /* photos come first: live view gives way to a new table */
-    assert(begin(0) == FX_OK && !look_at(2, &scene) && blocks == 3);
+    assert(begin(0) == FX_OK && !look_at(2, &scene) && !fx_lut_live_on());
+    assert(chunks() == FX_OK && commit() == FX_OK && view(0) == FX_OK);
+    rest();
+    assert(blocks == 2);
+    /* in the middle of a picture, or while the display has it: in a moment, not "no memory" */
+    show_table();
+    during = begin_now;                         /* before the first line of it: the camera's own picture */
+    assert(!look_at(2, &scene) && during_result == FX_BUSY && !fx_lut_live_on() && begin(0) == FX_OK);
     assert(chunks() == FX_OK && commit() == FX_OK);
-    assert(view(0) == FX_OK);
+    show_table();
+    during = begin_now;
+    later = 1;
+    assert(look_at(2, &scene) && during_result == FX_BUSY && !fx_lut_live_on() && begin(0) == FX_OK);
+    assert(chunks() == FX_OK && commit() == FX_OK && view(0) == FX_OK);
+    rest();
+    show_table();
+    assert(look_at(2, &scene));
+    heap_left = 4;
+    assert(begin(0) == FX_BUSY && begin(0) == FX_BUSY && blocks == 4);
+    pass(300);
+    assert(begin(0) == FX_OK && blocks == 3);
+    assert(chunks() == FX_OK && commit() == FX_OK && blocks == 2);
+    heap_left = 2;                              /* there is really none */
+    assert(begin(0) == FX_BUDGET);
     heap_left = 4;
     assert(view(1) == FX_BUDGET && blocks == 2);
     heap_left = 2;
@@ -631,6 +682,8 @@ static void live_view(void) {
 
     /* a request in the middle of a live view picture, live view in the middle of a photo, and the reverse */
     during = ask;
+    assert(look_at(2, &scene) && during_result == FX_OK && vs.on);      /* a question does not wait */
+    during = ask_off;
     assert(look_at(2, &scene) && during_result == FX_BUSY && view(1) == FX_OK && vs.on);
     make(33, 1);
     load(0);
@@ -641,31 +694,51 @@ static void live_view(void) {
     assert(look_at(2, &scene));
     /* leaving in the middle: this picture is finished, then everything is given back */
     during = leave;
-    assert(look_at(2, &scene) && !blocks && !fx_lut_live_on());
+    later = 1;
+    assert(look_at(2, &scene) && blocks == 3 && !fx_lut_live_on());
+    pass(100);
+    assert(!look_at(2, &scene) && !blocks);     /* without a tick: the main switch is off */
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK && !look_at(2, &scene));
     load(0);
     show_table();
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks && !look_at(2, &scene));
     load(0);
     show_table();
+    assert(look_at(2, &scene) && call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && blocks == 3);
+    pass(300);
+    fx_z63_module_services_tick();
+    assert(!blocks);
+    load(0);
+    show_table();
     fx_z63_module_services_stop_all();
     assert(!blocks && !look_at(2, &scene) && dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
 
-    /* too slow for eight pictures in a row: off, and it stays off until there is a new table or the user asks again */
-    for (int again_ = 0; again_ < 2; ++again_) {
-        load(0);
-        show_table();
-        extra_ticks = 24u * 15001u;
-        for (int i = 0; i < 7; ++i) assert(look_at(2, &scene));
-        extra_ticks = 0;
-        assert(look_at(2, &scene) && fx_lut_live_on());
-        extra_ticks = 24u * 15001u;
-        for (int i = 0; i < 8; ++i) assert(look_at(2, &scene));
-        extra_ticks = 0;
-        assert(!look_at(2, &scene) && view(1) == FX_OK && !vs.on && vs.skip == COLOR_LUT_SKIP_SLOW && !look_at(2, &scene));
+    /* A third of the time is fine, for as long as it takes. So is a slow picture now and then, or few pictures. */
+    load(0);
+    show_table();
+    assert(pictures_of(10, 10, 1000) == 1000 && pictures_of(200, 260, 100) == 100);
+    for (int i = 0; i < 200; ++i) assert(pictures_of(i % 20 ? 5 : 60, 20, 1) == 1);
+    /* Too much of it for a second: off, without its memory. It stays off until there is a new table or the user asks again. */
+    static const uint32_t loads[][2] = {{14, 5}, {40, 0}, {7, 1}};
+    for (unsigned i = 0; i < 3; ++i) for (int how = 0; how < 3; ++how) {
+        const uint32_t n = pictures_of(loads[i][0], loads[i][1], 1000);
+        assert(n * (2 * loads[i][0] + loads[i][1]) > 900 && n * (2 * loads[i][0] + loads[i][1]) < 2200);
+        assert(!fx_lut_live_on() && (blocks == 5 || loads[i][0] > 30));
+        pass(100);
+        assert(!look_at(2, &scene) && blocks == 2);
+        for (int again_ = 0; again_ < 3; ++again_)
+            assert(view(1) == FX_OK && !vs.on && !vs.built && !vs.buffers && vs.skip == COLOR_LUT_SKIP_SLOW && blocks == 2 && !look_at(2, &scene));
         photo();
-        if (again_) { assert(view(0) == FX_OK); show_table(); assert(look_at(2, &scene)); }
+        if (how) load(0);
+        else assert(view(0) == FX_OK);
+        show_table();
+        assert(look_at(2, &scene));
     }
+    /* every second picture is slow */
+    uint32_t n = 0;
+    while (n < 1000 && pictures_of(n % 2 ? 40 : 1, 0, 1)) ++n;
+    assert(n > 10 && n < 60 && !fx_lut_live_on());
+    rest();
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
 }
 
@@ -716,11 +789,12 @@ static void *viewer(void *arg) {
     for (uint32_t i = 0; i < sizeof(view_y); ++i) view_y[i] = (uint8_t)(60 + i * 7 % 120);
     for (uint32_t i = 0; i < sizeof(view_uv); ++i) view_uv[i] = (uint8_t)(110 + i * 5 % 36);
     while (!finished) {
-        if (!look_at(2, &scene)) { sched_yield(); continue; }
+        if (!look_at(2, &scene)) { pass(33); sched_yield(); continue; }
         const uint8_t *y = (const uint8_t *)(uintptr_t)shown.y, *uv = (const uint8_t *)(uintptr_t)shown.uv;
         for (uint32_t i = 0; i < VW * VH; i += 3) assert(abs(y[i] - (255 - view_y[i])) <= 2);
         for (uint32_t i = 0; i < VW * VH / 2; i += 3) assert(abs(uv[i] - (256 - view_uv[i])) <= 2);
         ++seen_live;
+        pass(33);
     }
     return 0;
 }
@@ -755,7 +829,10 @@ int main(void) {
     finished = 1;
     for (int i = 0; i < 3; ++i) pthread_join(t[i], 0);
     assert(seen_live > 20 && query() == FX_OK && st.applied > 0 && !st.skipped);
-    assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK && !blocks);
+    assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
+    pass(300);
+    fx_lut_live_tick();
+    assert(!blocks);
     return 0;
 }
 #endif

@@ -41,6 +41,7 @@ extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_highlight_service;
 extern const Z502ModuleService fx_z63_module_memory_service;
 extern const Z502ModuleService fx_z502_color_lut_service;
+extern void fx_lut_live_tick(void);
 extern int fx_z63_port_master_on(void);
 
 /* Add new Z50II services here using the slot reserved in
@@ -53,7 +54,7 @@ static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_POWER_STATUS - 1u]  = { &fx_z63_power_status_service,  0 },
     [Z502_MS_HIGHLIGHT - 1u]     = { &fx_z63_highlight_service,     0 },
     [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
-    [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    0 },
+    [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    fx_lut_live_tick },
 };
 
 static _Atomic uint64_t s_z502_users[Z502_MS_SLOTS];

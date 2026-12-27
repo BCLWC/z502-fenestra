@@ -13,7 +13,7 @@
  * not exactly the same, and only what the screen and the viewfinder show changes.
  *
  * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
- * picture is being processed and nothing was done: repeat the request. After any other error in CHUNK or COMMIT start
+ * picture is being processed, or BEGIN waits for memory of live view: repeat the request. After any other error in CHUNK or COMMIT start
  * again with BEGIN. All messages are little endian, without pointers; reserved fields are zero. */
 #ifndef PORT_COLOR_LUT_H
 #define PORT_COLOR_LUT_H
@@ -28,7 +28,8 @@ enum {
     COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
     COLOR_LUT_RESTORE,          /* no data */
     COLOR_LUT_LIVE              /* ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
-                                   of the table: repeat it until `built` is `total`, also after each COMMIT. FX_STATE: no
+                                   of the table: repeat it until `built` is `total`, also after each COMMIT. After that it
+                                   only asks. BEGIN can end live view when memory is short. FX_STATE: no
                                    table in use, or not installed; FX_BUDGET: no memory. An older Port: FX_ARGUMENT */
 };
 enum { COLOR_LUT_KIND_3D_YCC = 1u };                        /* bits of `kinds` are 1 << kind */
@@ -37,7 +38,8 @@ enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture
 enum { COLOR_LUT_READY = 0u,
        COLOR_LUT_TAKEN,         /* a place holds neither the camera's instruction nor the Port's */
        COLOR_LUT_FAILED };
-/* why the last picture was left alone. SLOW is for live view only, which then stays off until the next COMMIT */
+/* why the last picture was left alone. SLOW is for live view only, which then stays off, without memory, until
+ * the next COMMIT or a LIVE with `on` = 0 */
 enum { COLOR_LUT_SKIP_NONE = 0u, COLOR_LUT_SKIP_UNREADABLE, COLOR_LUT_SKIP_FORMAT, COLOR_LUT_SKIP_SIZE,
        COLOR_LUT_SKIP_MEMORY, COLOR_LUT_SKIP_LOCKED, COLOR_LUT_SKIP_SLOW };
 #define COLOR_LUT_GRID_MIN 2u
@@ -61,7 +63,7 @@ typedef struct {
     uint32_t last_size;                 /* width | height << 16 */
     uint32_t last_us;                   /* time spent on the last applied picture */
 } ColorLutStatus;
-typedef struct { uint32_t on, reserved; } ColorLutLive;                 /* on: 0 or 1. 0 also gives the memory back */
+typedef struct { uint32_t on, reserved; } ColorLutLive;                 /* on: 0 or 1. 0 also gives the memory back, soon */
 typedef struct {
     uint32_t reason;                    /* COLOR_LUT_READY.. of the places for live view */
     uint32_t on;                        /* pictures get the table */

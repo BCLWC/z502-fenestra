@@ -165,7 +165,11 @@ static int live(uint32_t screen, const volatile uint8_t *p, LutFrame *out)
 uint64_t fx_z502_color_lut_show(uint32_t screen, void *post)
 {
     LutFrame f;
-    if (!fx_lut_live_on() || !live(screen, post ? fw_view((uint64_t)(uintptr_t)post, POST_BYTES) : 0, &f)) return show(screen, post);
+    if (!fx_lut_live_on() || !live(screen, post ? fw_view((uint64_t)(uintptr_t)post, POST_BYTES) : 0, &f)) {
+        const uint64_t r = show(screen, post);
+        if (fx_lut_live_leaving() && (screen == SCREEN_MONITOR || screen == SCREEN_FINDER)) fx_lut_live_replaced();
+        return r;
+    }
     volatile uint64_t *y = (volatile uint64_t *)(void *)((uint8_t *)post + POST_Y);
     volatile uint64_t *uv = (volatile uint64_t *)(void *)((uint8_t *)post + POST_UV);
     const uint64_t old_y = *y, old_uv = *uv;
