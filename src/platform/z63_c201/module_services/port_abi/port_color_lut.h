@@ -3,11 +3,14 @@
  *
  * The module reads .cube files, applies its recipe and sends one finished table. The Port puts every pixel of a still
  * picture through that table just before the JPEG encoder gets it. Raw data, the preview inside a raw file, the
- * smallest thumbnail, live view and movies stay as the camera makes them. Nothing is stored: after RESTORE, and when
+ * smallest thumbnail and movies stay as the camera makes them. Nothing is stored: after RESTORE, and when
  * the module stops, faults or closes the binding, the camera encodes its own picture again.
  *
  * A table has grid^3 nodes, red index fastest, then green, then blue. A node is three little endian int16: Y, Cb and Cr
  * of full range BT.601 times 64, Cb and Cr with 128 added first. No value is above COLOR_LUT_VALUE_MAX.
+ *
+ * Live view shows the camera's own colours until LIVE asks for the table there too. Its colours are near the photo's,
+ * not exactly the same, and only what the screen and the viewfinder show changes.
  *
  * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
  * picture is being processed and nothing was done: repeat the request. After any other error in CHUNK or COMMIT start
@@ -18,12 +21,15 @@
 #define COLOR_LUT_NAME "camera.color.lut"
 #define COLOR_LUT_VERSION 1u
 enum {
-    COLOR_LUT_QUERY = 1u,       /* no data. Every operation but CHUNK replies with ColorLutStatus */
+    COLOR_LUT_QUERY = 1u,       /* no data. Every operation but CHUNK and LIVE replies with ColorLutStatus */
     COLOR_LUT_STAGE_BEGIN,      /* ColorLutBegin. FX_CAPABILITY: kind, domain or grid; FX_BUDGET: no memory;
                                    FX_STATE: not installed, see `reason` */
     COLOR_LUT_STAGE_CHUNK,      /* ColorLutChunk, only the bytes in use */
     COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
-    COLOR_LUT_RESTORE           /* no data */
+    COLOR_LUT_RESTORE,          /* no data */
+    COLOR_LUT_LIVE              /* ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
+                                   of the table: repeat it until `built` is `total`, also after each COMMIT. FX_STATE: no
+                                   table in use, or not installed; FX_BUDGET: no memory. An older Port: FX_ARGUMENT */
 };
 enum { COLOR_LUT_KIND_3D_YCC = 1u };                        /* bits of `kinds` are 1 << kind */
 enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u };
@@ -31,9 +37,9 @@ enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture
 enum { COLOR_LUT_READY = 0u,
        COLOR_LUT_TAKEN,         /* a place holds neither the camera's instruction nor the Port's */
        COLOR_LUT_FAILED };
-/* why the last picture was left alone */
+/* why the last picture was left alone. SLOW is for live view only, which then stays off until the next COMMIT */
 enum { COLOR_LUT_SKIP_NONE = 0u, COLOR_LUT_SKIP_UNREADABLE, COLOR_LUT_SKIP_FORMAT, COLOR_LUT_SKIP_SIZE,
-       COLOR_LUT_SKIP_MEMORY, COLOR_LUT_SKIP_LOCKED };
+       COLOR_LUT_SKIP_MEMORY, COLOR_LUT_SKIP_LOCKED, COLOR_LUT_SKIP_SLOW };
 #define COLOR_LUT_GRID_MIN 2u
 #define COLOR_LUT_GRID_MAX 33u
 #define COLOR_LUT_NODE_BYTES 6u
@@ -55,6 +61,17 @@ typedef struct {
     uint32_t last_size;                 /* width | height << 16 */
     uint32_t last_us;                   /* time spent on the last applied picture */
 } ColorLutStatus;
+typedef struct { uint32_t on, reserved; } ColorLutLive;                 /* on: 0 or 1. 0 also gives the memory back */
+typedef struct {
+    uint32_t reason;                    /* COLOR_LUT_READY.. of the places for live view */
+    uint32_t on;                        /* pictures get the table */
+    uint32_t built, total;
+    uint32_t buffers;
+    uint32_t frames, skipped;
+    uint32_t skip;                      /* COLOR_LUT_SKIP_.. of the last picture */
+    uint32_t last_size, last_us;        /* as in ColorLutStatus */
+} ColorLutLiveStatus;
+_Static_assert(sizeof(ColorLutLive) == 8u && sizeof(ColorLutLiveStatus) == 40u, "camera.color.lut v1, live view");
 _Static_assert(sizeof(ColorLutBegin) == 24u && sizeof(ColorLutChunk) == 644u && sizeof(ColorLutCommit) == 8u &&
                sizeof(ColorLutStatus) == 64u, "camera.color.lut v1");
 #endif

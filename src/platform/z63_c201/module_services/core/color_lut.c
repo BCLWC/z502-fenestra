@@ -1,4 +1,5 @@
 #include "color_lut.h"
+#include "lut_live.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -33,6 +34,7 @@ static void drop_stage(void)
 static void stock(void)
 {
     atomic_store(&active, 0u);
+    fx_lut_live_stop();
     if (table) count(&generation);
     give(table);
     give(words);
@@ -57,6 +59,7 @@ static void open_lock(void)
 void fx_color_lut_stop(void)
 {
     atomic_store(&active, 0u);
+    fx_lut_live_stop();
     atomic_store(&drop, 1u);
     if (take_lock()) open_lock();
 }
@@ -85,6 +88,10 @@ static FxResult begin(const FxServiceRequest *q)
     if (b.bytes != size_of(b.grid)) return FX_ARGUMENT;
     if (fx_color_lut_place() != COLOR_LUT_READY) return FX_STATE;
     if (!stage) stage = fx_color_lut_take((uint32_t)sizeof(*stage));
+    if (!stage) {           /* photos matter more than live view */
+        fx_lut_live_stop();
+        stage = fx_color_lut_take((uint32_t)sizeof(*stage));
+    }
     if (!stage) return FX_BUDGET;
     stage->grid = b.grid;
     stage_bytes = b.bytes;
@@ -127,6 +134,7 @@ static FxResult commit(const FxServiceRequest *q)
     if (!stage) return FX_STATE;
     if (get(&staged) != stage_bytes || c.crc32 != stage_crc) { drop_stage(); return FX_INTEGRITY; }
     if (fx_color_lut_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    fx_lut_live_pause();
     give(table);
     table = stage;
     stage = 0;
@@ -147,14 +155,15 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
 {
     (void)owner;
     FxResult r = FX_OK;
-    if (op < COLOR_LUT_QUERY || op > COLOR_LUT_RESTORE) return FX_ARGUMENT;
+    if (op < COLOR_LUT_QUERY || op > COLOR_LUT_LIVE) return FX_ARGUMENT;
     if ((op == COLOR_LUT_QUERY || op == COLOR_LUT_RESTORE) && q->bytes) return FX_ARGUMENT;
     if (!take_lock()) return FX_BUSY;
     if (op == COLOR_LUT_STAGE_BEGIN) r = begin(q);
     else if (op == COLOR_LUT_STAGE_CHUNK) r = chunk(q);
     else if (op == COLOR_LUT_COMMIT) r = commit(q);
     else if (op == COLOR_LUT_RESTORE) { stock(); drop_stage(); }
-    if (r == FX_OK && op != COLOR_LUT_STAGE_CHUNK) {
+    else if (op == COLOR_LUT_LIVE) r = fx_lut_live_call(table, get(&generation), q, a);
+    if (r == FX_OK && op != COLOR_LUT_STAGE_CHUNK && op != COLOR_LUT_LIVE) {
         const ColorLutStatus s = {
             .reason = fx_color_lut_place(), .kinds = 1u << COLOR_LUT_KIND_3D_YCC, .domains = COLOR_LUT_DOMAIN_PHOTO,
             .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = active_crc, .active_grid = table ? table->grid : 0u,

@@ -80,7 +80,8 @@ HOT_CORE_SOURCES = frozenset({
     'src/native_nor_redirect.c',
     'src/scene.c',
 })
-# The same for the Port: every pixel of a picture goes through this one.
+# The same for the Port: every pixel of a picture goes through these.
 HOT_PORT_SOURCES = frozenset({
     'src/platform/z63_c201/module_services/core/lut_table.c',
+    'src/platform/z63_c201/module_services/core/lut_preview.c',
 })

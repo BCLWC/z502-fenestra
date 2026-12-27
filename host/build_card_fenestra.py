@@ -639,27 +639,31 @@ def _z50ii_highlight_defines(spec, original=None):
 
 
 def _z50ii_color_lut_defines(spec, original=None):
-    """Bind the five still JPEG calls of the hardware encoder, each a plain BL to it."""
-    stock = int(spec['color_lut']['stock_encode'], 0)
-    if stock < BASE or stock % 4:
-        raise ValueError('invalid color LUT encoder address')
-    sites = {}
+    """Bind the five still JPEG calls of the hardware encoder and the two calls that show live view, all plain BLs."""
+    stock, show = (int(spec['color_lut'][key], 0) for key in ('stock_encode', 'stock_show'))
+    if any(at < BASE or at % 4 for at in (stock, show)):
+        raise ValueError('invalid color LUT encoder or display address')
+    groups = {'fx_z502_color_lut_encode': (stock, {}, ('lut_main', 'lut_preview', 'lut_medium', 'lut_small', 'lut_main_alt')),
+              'fx_z502_color_lut_show': (show, {}, ('lut_live_again', 'lut_live'))}
     for row in spec['routes']:
-        if row['symbol'] != 'fx_z502_color_lut_encode':
+        if row['symbol'] not in groups:
             continue
+        target, sites, names = groups[row['symbol']]
         name, site, word = row.get('path'), int(row['site'], 0), int(row['before'], 0)
-        if (name not in ('lut_main', 'lut_preview', 'lut_medium', 'lut_small', 'lut_main_alt') or name in sites
+        if (name not in names or name in sites
                 or site in [s for s, _ in sites.values()] or site < BASE or site % 4
                 or row['link'] is not True or row.get('call_gate')
-                or not 0 <= word < 1 << 32 or branch(site, stock, True) != struct.pack('<I', word)):
+                or not 0 <= word < 1 << 32 or branch(site, target, True) != struct.pack('<I', word)):
             raise ValueError(f'invalid color LUT route at {site:#x}')
         if original is not None and original[site - BASE:site - BASE + 4] != struct.pack('<I', word):
             raise ValueError(f'color LUT preimage mismatch at {site:#x}')
         sites[name] = (site, word)
-    if len(sites) != 5:
+    if any(len(sites) != len(names) for _, sites, names in groups.values()):
         raise ValueError('incomplete color LUT routes')
-    places = ','.join(f'{{{site:#x},{word:#x}}}' for site, word in sorted(sites.values()))
-    return [f'Z502_LUT_STOCK_ENCODE={stock:#x}', f'Z502_LUT_PLACES={places}', 'FX_Z502_MS_COLOR_LUT=20u']
+    places, live = (','.join(f'{{{site:#x},{word:#x}}}' for site, word in sorted(sites.values()))
+                    for _, sites, _ in groups.values())
+    return [f'Z502_LUT_STOCK_ENCODE={stock:#x}', f'Z502_LUT_PLACES={places}',
+            f'Z502_LUT_STOCK_SHOW={show:#x}', f'Z502_LUT_LIVE_PLACES={live}', 'FX_Z502_MS_COLOR_LUT=20u']
 
 
 def _z50ii_wav_shutter_defines(spec, original=None):
@@ -1133,6 +1137,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/highlight_metering.c',
         'src/platform/z63_c201/module_services/core/lut_table.c',
         'src/platform/z63_c201/module_services/core/color_lut.c',
+        'src/platform/z63_c201/module_services/core/lut_preview.c',
+        'src/platform/z63_c201/module_services/core/lut_live.c',
         'src/platform/z50ii_c103/z50ii_color_lut.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',

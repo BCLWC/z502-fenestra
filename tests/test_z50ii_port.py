@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 6 + 5)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 33)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 6 + 5 + 2)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 35)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -186,10 +186,12 @@ class Z50IIPortContractTests(unittest.TestCase):
         defs = dict(item.split('=', 1) for item in bcf._z50ii_color_lut_defines(spec))
         self.assertEqual(int(defs['Z502_LUT_STOCK_ENCODE'], 0), 0x40e4b7b8)
         self.assertEqual(defs['Z502_LUT_PLACES'].count('{'), 5)
+        self.assertEqual(int(defs['Z502_LUT_STOCK_SHOW'], 0), 0x402bf29c)
+        self.assertEqual(defs['Z502_LUT_LIVE_PLACES'], '{0x40cda72c,0x97d792dc},{0x40cda7b8,0x97d792b9}')
         # The preview inside a raw file and the smallest thumbnail stay as they are.
         self.assertFalse({0x40e7a7e8, 0x40e7b570} & {int(r['site'], 0) for r in spec['routes']})
         for i, row in enumerate(spec['routes']):
-            if row['symbol'] != 'fx_z502_color_lut_encode':
+            if not row['symbol'].startswith('fx_z502_color_lut_'):
                 continue
             for change in ('missing', 'duplicate', 'link', 'symbol', 'path', 'before', 'call_gate'):
                 bad = copy.deepcopy(spec)
@@ -203,12 +205,13 @@ class Z50IIPortContractTests(unittest.TestCase):
                                              before=hex(int(row['before'], 0) ^ 1), call_gate=True)[change]
                 with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
                     bcf._z50ii_color_lut_defines(bad)
-        bad = copy.deepcopy(spec)
-        bad['color_lut']['stock_encode'] = '0x40e4b7bc'
-        with self.assertRaises(ValueError):
-            bcf._z50ii_color_lut_defines(bad)
+        for key, value in (('stock_encode', '0x40e4b7bc'), ('stock_show', '0x402bf2a0')):
+            bad = copy.deepcopy(spec)
+            bad['color_lut'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_color_lut_defines(bad)
 
-    COLOR_LUT_SOURCES = ['core/color_lut.c', 'core/lut_table.c',
+    COLOR_LUT_SOURCES = ['core/color_lut.c', 'core/lut_table.c', 'core/lut_live.c', 'core/lut_preview.c',
                          '../../z50ii_c103/z50ii_color_lut.c']
 
     def test_color_lut_pictures_and_rollback(self) -> None:
@@ -255,7 +258,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 33)
+        self.assertEqual(len(routes), 35)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -363,7 +366,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[20]['binding'], 'camera.color.lut')
         self.assertEqual(slots[20]['status'], 'in_progress')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 33)
+        self.assertEqual(len(assembled['routes']), 35)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

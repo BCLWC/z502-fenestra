@@ -9,6 +9,8 @@
 #include <string.h>
 #include "services.h"
 #include "color_lut.h"
+#include "lut_live.h"
+#include "lut_preview.h"
 
 const FxZ63ModuleService fx_z63_power_status_service = {0};
 const FxZ63ModuleService fx_z63_language_service = {0};
@@ -20,6 +22,7 @@ const FxZ63ModuleService fx_z502_wav_shutter_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params);
+uint64_t fx_z502_color_lut_show(uint32_t screen, void *post);
 
 /* ---- the camera ---- */
 enum { W = 640, H = 424, STRIDE = 656, SLOT = 20 };
@@ -34,16 +37,29 @@ typedef struct { uint64_t other; const Source *source; } Params;
 
 static const struct { uint32_t site, stock; } places[] = {Z502_LUT_PLACES};
 static uint32_t live[5] = {0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001};
+static const struct { uint32_t site, stock; } show_places[] = {Z502_LUT_LIVE_PLACES};
+static uint32_t show_live[2] = {0x94000001, 0x94000001};
 static const void *unreadable;
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     for (unsigned i = 0; i < 5; ++i)
         if (at == places[i].site) { assert(bytes == 4); return (const uint8_t *)&live[i]; }
+    for (unsigned i = 0; i < 2; ++i)
+        if (at == show_places[i].site) { assert(bytes == 4); return (const uint8_t *)&show_live[i]; }
     return at == (uintptr_t)unreadable ? 0 : (const uint8_t *)(uintptr_t)at;
 }
 
 static _Thread_local uint8_t plane_y[STRIDE * H + 64], plane_uv[STRIDE * H + 64];
 static _Thread_local int uncached;
+/* live view, twice: one picture of each task */
+enum { VW = 1024, VH = 682 };
+#define VIEW_Y UINT64_C(0xa20000000)
+#define VIEW_UV UINT64_C(0xa20100000)
+static _Thread_local uint8_t view_y[VW * 768], view_uv[VW * 384];
 uint8_t *fx_test_cached(uint64_t dma, uint64_t bytes) {
+    if (dma >= VIEW_Y) {
+        assert(bytes <= VW * 768);
+        return uncached ? 0 : dma < VIEW_UV ? view_y : view_uv;
+    }
     assert(bytes == STRIDE * H);
     /* also gives memory for addresses that the adapter has to refuse by itself */
     return uncached ? 0 : dma == DMA_Y || dma > DMA_UV ? plane_y : plane_uv;
@@ -54,6 +70,28 @@ uint64_t fx_test_encode(uint32_t engine, void *params) {
     return ((uint64_t)engine << 32) + (uintptr_t)params % 1000u;
 }
 
+/* what the function that shows a picture gets */
+typedef struct {
+    uint32_t kind, u04, format, u0c, u10;
+    uint8_t has_size, u15;
+    uint16_t size[2], stride[2];
+    uint8_t has_crop, u1f;
+    uint16_t crop[4];
+    uint8_t has_place, u29;
+    uint16_t place[4];
+    uint8_t rest[0x110 - 0x32];
+    uint64_t y, uv;
+} Post;
+_Static_assert(offsetof(Post, size) == 0x16 && offsetof(Post, crop) == 0x20 && offsetof(Post, place) == 0x2a &&
+               offsetof(Post, y) == 0x110 && sizeof(Post) == 0x120, "as in the firmware");
+static _Thread_local Post shown;
+static _Atomic unsigned shows;
+uint64_t fx_test_show(uint32_t screen, void *post) {
+    ++shows;
+    if (post && post != unreadable) memcpy(&shown, post, sizeof(shown));
+    return UINT64_C(77) << 32 | screen;
+}
+
 static _Atomic int blocks, heap_left = 99;
 static _Atomic uint32_t largest_block = UINT32_MAX;
 void *fx_color_lut_take(uint32_t bytes) {
@@ -61,8 +99,14 @@ void *fx_color_lut_take(uint32_t bytes) {
     ++blocks;
     return malloc(bytes);
 }
-void fx_color_lut_give(void *memory) { --blocks; free(memory); }
 #ifdef LUT_THREADS
+/* The screen may still show a picture while its memory is given back. It only reads, and so does the test: keep it a while. */
+void fx_color_lut_give(void *memory) {
+    static _Atomic(void *) late[16];
+    static _Atomic unsigned at;
+    --blocks;
+    free(atomic_exchange(&late[at++ % 16u], memory));
+}
 #include <sched.h>
 #include <time.h>
 int fx_color_lut_wait(void) {
@@ -71,17 +115,25 @@ int fx_color_lut_wait(void) {
     return 1;
 }
 #else
+void fx_color_lut_give(void *memory) { --blocks; free(memory); }
 int fx_color_lut_wait(void) { return 0; }
+#endif
+#ifndef LUT_THREADS
+static uint64_t extra_ticks;
 #endif
 static void (*during)(void);    /* runs while a picture is being processed */
 uint64_t fx_test_ticks(void) {
     static _Atomic uint64_t now;
     if (during) { void (*f)(void) = during; during = 0; f(); }
+#ifndef LUT_THREADS
+    now += extra_ticks;
+#endif
     return now += 24000;
 }
 
 /* ---- the module ---- */
 static ColorLutStatus st;
+static ColorLutLiveStatus vs;
 static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *data, uint32_t n) {
     FxNamedBinding b = {.bytes = SLOT};
     static uint64_t cookie;
@@ -90,13 +142,17 @@ static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *
     q.arg[2] = sub;
     if (n) memcpy(q.data, data, n);
     FxResult r = fx_z63_module_service_resource(0, op, &b, 0, token, &cookie, &q, &a);
-    if (op == FX_RESOURCE_CALL && r == FX_OK && sub != COLOR_LUT_STAGE_CHUNK) {
+    if (op == FX_RESOURCE_CALL && r == FX_OK && sub == COLOR_LUT_LIVE) {
+        assert(a.bytes == sizeof(vs));
+        memcpy(&vs, a.data, sizeof(vs));
+    } else if (op == FX_RESOURCE_CALL && r == FX_OK && sub != COLOR_LUT_STAGE_CHUNK) {
         assert(a.bytes == sizeof(st));
         memcpy(&st, a.data, sizeof(st));
     } else assert(!a.bytes);
     return r;
 }
 static FxResult call(uint32_t sub, const void *data, uint32_t n) { return dispatch(FX_RESOURCE_CALL, 7, sub, data, n); }
+static FxResult view(uint32_t on) { const ColorLutLive c = {on, 0}; return call(COLOR_LUT_LIVE, &c, sizeof(c)); }
 static FxResult query(void) { return call(COLOR_LUT_QUERY, 0, 0); }
 
 static uint8_t wire[33 * 33 * 33 * 6];
@@ -142,6 +198,29 @@ static FxResult chunk(uint32_t at, uint32_t n) {
 static FxResult commit(void) {
     ColorLutCommit c = {crc(), 0};
     return call(COLOR_LUT_COMMIT, &c, sizeof(c));
+}
+
+/* ---- live view ---- */
+static const Post scene = {.format = 4, .has_size = 1, .size = {VW, VH}, .stride = {VW, VW}, .has_crop = 1, .crop = {0, 0, VW, VH},
+                           .has_place = 1, .place = {0, 42, 1024, 724}, .y = VIEW_Y, .uv = VIEW_UV};
+/* returns 1 when another picture was shown in the place of this one */
+static int look_at(uint32_t screen, const Post *what) {
+    Post p = *what;
+    const unsigned n = shows;
+    const uint64_t r = fx_z502_color_lut_show(screen, &p);
+    assert(r == (UINT64_C(77) << 32 | screen) && !memcmp(&p, what, sizeof(p)));      /* the camera finds its addresses again */
+#ifndef LUT_THREADS
+    assert(shows == n + 1);
+#else
+    (void)n;
+#endif
+    Post q = shown;
+    const int other = q.y != p.y;
+    assert(other == (q.uv != p.uv));
+    q.y = p.y;
+    q.uv = p.uv;
+    assert(!memcmp(&q, &p, sizeof(p)));
+    return other;
 }
 
 /* ---- pictures ---- */
@@ -207,7 +286,7 @@ static void protocol(void) {
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == want[field]);
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b) - 4) == FX_ARGUMENT);
     }
-    assert(call(0, 0, 0) == FX_ARGUMENT && call(6, 0, 0) == FX_ARGUMENT && call(COLOR_LUT_QUERY, wire, 4) == FX_ARGUMENT);
+    assert(call(0, 0, 0) == FX_ARGUMENT && call(6, 0, 0) == FX_ARGUMENT && call(7, 0, 0) == FX_ARGUMENT && call(COLOR_LUT_QUERY, wire, 4) == FX_ARGUMENT);
     assert(chunk(0, 6) == FX_STATE && commit() == FX_STATE && !blocks);
     for (unsigned i = 0; i < 5; ++i) {
         uint32_t saved = live[i];
@@ -390,6 +469,206 @@ static void burst(void) {
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
 }
 
+static uint8_t was_y[sizeof(view_y)], was_uv[sizeof(view_uv)];
+static void scenery(void) {
+    for (uint32_t i = 0; i < sizeof(view_y); ++i) { seed = seed * 1103515245u + 12345u; view_y[i] = (uint8_t)(seed >> 16); }
+    for (uint32_t i = 0; i < sizeof(view_uv); ++i) { seed = seed * 1103515245u + 12345u; view_uv[i] = (uint8_t)(seed >> 16); }
+    memcpy(was_y, view_y, sizeof(was_y));
+    memcpy(was_uv, view_uv, sizeof(was_uv));
+}
+static void show_table(void) { do assert(view(1) == FX_OK && vs.total == LUT_PREVIEW_STEPS); while (vs.built < vs.total); assert(vs.on); }
+/* what was shown last is the table on the scenery, by the definition in lut_preview.h, and the camera's picture is as it was */
+static void check_view(const LutTable *t, const Post *p) {
+    const uint8_t *y = (const uint8_t *)(uintptr_t)shown.y, *uv = (const uint8_t *)(uintptr_t)shown.uv;
+    const uint32_t w = p->size[0], h = p->size[1], ys = p->stride[0], us = p->stride[1];
+    assert(!((shown.y | shown.uv) & 63u) && uv >= y + ys * h);
+    for (uint32_t r = 0; r < h; r += 2) for (uint32_t x = 0; x < w; x += 2) {
+        const uint8_t *c = was_uv + r / 2 * us + x;
+        const uint32_t cb = (c[0] + 2u) / 4u, cr = (c[1] + 2u) / 4u, n = r + 1 < h ? 4 : 2;
+        uint32_t sum = 0;
+        for (uint32_t k = 0; k < n; ++k) {
+            const uint32_t at = (r + k / 2) * ys + x + k % 2;
+            sum += was_y[at];
+            assert(y[at] == (lut_sample(t, was_y[at], (cb > 63 ? 63 : cb) * 4, (cr > 63 ? 63 : cr) * 4) & 255u));
+        }
+        const uint32_t level = (sum + 4 * n) / (8 * n) * 8;
+        for (int shift = 8; shift <= 16; shift += 8) {
+            uint32_t s = 32;
+            for (uint32_t j = 0; j < 2; ++j) for (uint32_t i = 0; i < 2; ++i) {
+                const uint32_t b = (c[0] / 8u + i) * 8, d = (c[1] / 8u + j) * 8;
+                s += (lut_sample(t, level > 255 ? 255 : level, b > 255 ? 255 : b, d > 255 ? 255 : d) >> shift & 255u) *
+                     (i ? c[0] % 8u : 8 - c[0] % 8u) * (j ? c[1] % 8u : 8 - c[1] % 8u);
+            }
+            assert(uv[r / 2 * us + x + (shift == 16)] == s / 64);
+        }
+    }
+    assert(!memcmp(view_y, was_y, sizeof(was_y)) && !memcmp(view_uv, was_uv, sizeof(was_uv)));
+}
+static void table_of(LutTable *t) {
+    t->grid = wire_grid;
+    for (uint32_t i = 0; i < wire_grid * wire_grid * wire_grid; ++i)
+        for (int k = 0; k < 3; ++k) t->node[i].v[k] = (int16_t)(wire[6 * i + 2 * k] | wire[6 * i + 2 * k + 1] << 8);
+}
+static FxResult during_result;
+static void ask(void) { during_result = view(1); }
+static void leave(void) { assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK && blocks > 2); }
+static void photo(void) { shoot(); keep(); encode(&good); check_negative(); }
+static void at_photo(void) { scenery(); assert(look_at(2, &scene)); }
+
+static void live_view(void) {
+    static LutTable t;
+    scenery();
+    /* without a table there is nothing to show */
+    assert(view(1) == FX_STATE && !blocks && view(0) == FX_OK && !vs.on && !look_at(2, &scene));
+    make(17, 1);
+    table_of(&t);
+    load(0);
+    assert(!look_at(2, &scene));
+    ColorLutLive c = {2, 0};
+    assert(call(COLOR_LUT_LIVE, &c, sizeof(c)) == FX_ARGUMENT && call(COLOR_LUT_LIVE, &c, 4) == FX_ARGUMENT);
+    c = (ColorLutLive){1, 1};
+    assert(call(COLOR_LUT_LIVE, &c, sizeof(c)) == FX_ARGUMENT && blocks == 2);
+    for (unsigned i = 0; i < 2; ++i) for (int how = 0; how < 2; ++how) {
+        const uint32_t saved = show_live[i];
+        const int had = blocks;
+        show_live[i] = how ? 0 : show_places[i].stock;
+        assert(view(1) == FX_STATE && blocks == had && view(0) == FX_OK && vs.reason == (how ? COLOR_LUT_TAKEN : COLOR_LUT_FAILED));
+        show_live[i] = saved;
+        assert(begin(0) == FX_OK);              /* photos do not depend on it */
+    }
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+    load(0);
+    /* nothing is shown until all of the table is ready */
+    assert(view(1) == FX_OK && vs.built == 256 && !vs.on && vs.buffers == 3 && blocks == 6 && !look_at(2, &scene));
+    show_table();
+    /* the finder and the monitor, but not HDMI; the buffers take turns */
+    assert(look_at(2, &scene));
+    check_view(&t, &scene);
+    const uint64_t first = shown.y;
+    assert(look_at(0, &scene) && shown.y != first);
+    const uint64_t second = shown.y;
+    assert(look_at(2, &scene) && shown.y != first && shown.y != second && look_at(2, &scene) && shown.y == first);
+    assert(!look_at(1, &scene) && !look_at(3, &scene));
+    assert(view(1) == FX_OK && vs.frames == 4 && !vs.skipped && vs.last_size == (VW | VH << 16) && vs.last_us == 1000);
+    /* other sizes: monitor, square, a stride wider than the picture, an odd height */
+    static const uint16_t sizes[][3] = {{720, 480, 736}, {682, 682, 704}, {960, 641, 1024}, {640, 424, 640}};
+    for (unsigned i = 0; i < 4; ++i) {
+        Post p = scene;
+        p.size[0] = sizes[i][0]; p.size[1] = sizes[i][1];
+        p.stride[0] = p.stride[1] = sizes[i][2];
+        p.crop[0] = p.crop[1] = 16; p.crop[2] = p.size[0]; p.crop[3] = p.size[1];
+        scenery();
+        assert(look_at(0, &p));
+        check_view(&t, &p);
+    }
+    Post p = scene;
+    p.has_crop = 0; p.crop[2] = 9999;
+    assert(look_at(2, &p));
+    /* everything else is shown as it is */
+    static const struct { uint32_t why, at, bytes; uint64_t value; } wrong[] = {
+        {COLOR_LUT_SKIP_FORMAT, offsetof(Post, kind), 4, 1}, {COLOR_LUT_SKIP_FORMAT, offsetof(Post, kind), 4, 0x10000},
+        {COLOR_LUT_SKIP_FORMAT, offsetof(Post, format), 4, 5}, {COLOR_LUT_SKIP_FORMAT, offsetof(Post, format), 4, 0x10004},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, has_size), 1, 0}, {COLOR_LUT_SKIP_SIZE, offsetof(Post, size), 2, VW - 1},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, size), 2, 160}, {COLOR_LUT_SKIP_SIZE, offsetof(Post, size), 2, VW + 32},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, size) + 2, 2, 100},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, size) + 2, 2, 768}, {COLOR_LUT_SKIP_SIZE, offsetof(Post, crop) + 4, 2, VW + 2},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, crop) + 6, 2, VH + 2},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, stride), 2, VW - 32}, {COLOR_LUT_SKIP_SIZE, offsetof(Post, stride) + 2, 2, VW - 32},
+        {COLOR_LUT_SKIP_SIZE, offsetof(Post, stride), 2, VW + 8}, {COLOR_LUT_SKIP_SIZE, offsetof(Post, stride) + 2, 2, VW + 8},
+        {COLOR_LUT_SKIP_MEMORY, offsetof(Post, y), 8, 0}, {COLOR_LUT_SKIP_MEMORY, offsetof(Post, uv), 8, 0},
+        {COLOR_LUT_SKIP_MEMORY, offsetof(Post, y), 8, VIEW_Y + 16}, {COLOR_LUT_SKIP_MEMORY, offsetof(Post, uv), 8, VIEW_UV + 16},
+        {COLOR_LUT_SKIP_MEMORY, offsetof(Post, uv), 8, VIEW_Y + VW * VH - 32}, {COLOR_LUT_SKIP_MEMORY, offsetof(Post, y), 8, VIEW_UV + 64},
+        {COLOR_LUT_SKIP_MEMORY, offsetof(Post, y), 8, VIEW_Y | UINT64_C(1) << 40}};
+    assert(view(1) == FX_OK && !vs.skipped);
+    for (unsigned i = 0; i < sizeof(wrong) / sizeof(*wrong); ++i) {
+        p = scene;
+        memcpy((uint8_t *)&p + wrong[i].at, &wrong[i].value, wrong[i].bytes);
+        assert(!look_at(2, &p) && view(1) == FX_OK && vs.skip == wrong[i].why && vs.skipped == i + 1);
+    }
+    p = scene;                                  /* 16:9 looks like a movie; 5:3 is the widest picture */
+    p.size[1] = p.crop[3] = 576;
+    assert(!look_at(2, &p) && view(1) == FX_OK && vs.skip == COLOR_LUT_SKIP_SIZE);
+    p.size[1] = p.crop[3] = 616;
+    assert(look_at(2, &p));
+    uncached = 1;
+    assert(!look_at(2, &scene) && view(1) == FX_OK && vs.skip == COLOR_LUT_SKIP_MEMORY);
+    uncached = 0;
+    p = scene;
+    unreadable = &p;
+    assert(fx_z502_color_lut_show(2, &p) == (UINT64_C(77) << 32 | 2) && fx_z502_color_lut_show(0, 0) == UINT64_C(77) << 32);
+    assert(view(1) == FX_OK && vs.skip == COLOR_LUT_SKIP_UNREADABLE);
+    unreadable = 0;
+    assert(look_at(2, &scene) && view(1) == FX_OK && vs.skip == COLOR_LUT_SKIP_NONE);
+
+    /* another table: the camera's own colours until it is ready here too, never the old table */
+    make(9, 2);
+    table_of(&t);
+    load(0);
+    assert(!look_at(2, &scene) && view(1) == FX_OK && vs.built == 256);
+    show_table();
+    scenery();
+    assert(look_at(2, &scene));
+    check_view(&t, &scene);
+    /* a table that is not accepted changes nothing */
+    assert(begin(0) == FX_OK && call(COLOR_LUT_COMMIT, &(ColorLutCommit){0, 0}, 8) == FX_INTEGRITY && look_at(2, &scene));
+    /* off gives the memory of live view back, and photos keep the table */
+    assert(view(0) == FX_OK && !vs.on && !vs.built && !vs.buffers && blocks == 2 && !look_at(2, &scene));
+
+    /* little memory: two buffers will do, one will not */
+    heap_left = 5;
+    show_table();
+    assert(vs.buffers == 2 && look_at(2, &scene) && (p = shown, look_at(2, &scene)) && shown.y != p.y && look_at(2, &scene) && shown.y == p.y);
+    /* photos come first: live view gives way to a new table */
+    assert(begin(0) == FX_OK && !look_at(2, &scene) && blocks == 3);
+    assert(chunks() == FX_OK && commit() == FX_OK);
+    assert(view(0) == FX_OK);
+    heap_left = 4;
+    assert(view(1) == FX_BUDGET && blocks == 2);
+    heap_left = 2;
+    assert(view(1) == FX_BUDGET && blocks == 2);
+    heap_left = 99;
+    show_table();
+
+    /* a request in the middle of a live view picture, live view in the middle of a photo, and the reverse */
+    during = ask;
+    assert(look_at(2, &scene) && during_result == FX_BUSY && view(1) == FX_OK && vs.on);
+    make(33, 1);
+    load(0);
+    show_table();
+    during = at_photo;
+    photo();
+    during = photo;
+    assert(look_at(2, &scene));
+    /* leaving in the middle: this picture is finished, then everything is given back */
+    during = leave;
+    assert(look_at(2, &scene) && !blocks && !fx_lut_live_on());
+    assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK && !look_at(2, &scene));
+    load(0);
+    show_table();
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks && !look_at(2, &scene));
+    load(0);
+    show_table();
+    fx_z63_module_services_stop_all();
+    assert(!blocks && !look_at(2, &scene) && dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
+
+    /* too slow for eight pictures in a row: off, and it stays off until there is a new table or the user asks again */
+    for (int again_ = 0; again_ < 2; ++again_) {
+        load(0);
+        show_table();
+        extra_ticks = 24u * 15001u;
+        for (int i = 0; i < 7; ++i) assert(look_at(2, &scene));
+        extra_ticks = 0;
+        assert(look_at(2, &scene) && fx_lut_live_on());
+        extra_ticks = 24u * 15001u;
+        for (int i = 0; i < 8; ++i) assert(look_at(2, &scene));
+        extra_ticks = 0;
+        assert(!look_at(2, &scene) && view(1) == FX_OK && !vs.on && vs.skip == COLOR_LUT_SKIP_SLOW && !look_at(2, &scene));
+        photo();
+        if (again_) { assert(view(0) == FX_OK); show_table(); assert(look_at(2, &scene)); }
+    }
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+}
+
 static void rollback(void) {
     for (int how = 0; how < 4; ++how) {
         load(0);
@@ -415,6 +694,7 @@ int main(void) {
     protocol();
     pictures();
     burst();
+    live_view();
     rollback();
     return 0;
 }
@@ -430,20 +710,42 @@ static void *camera(void *arg) {
     }
     return 0;
 }
+static _Atomic unsigned seen_live;
+static void *viewer(void *arg) {
+    (void)arg;
+    for (uint32_t i = 0; i < sizeof(view_y); ++i) view_y[i] = (uint8_t)(60 + i * 7 % 120);
+    for (uint32_t i = 0; i < sizeof(view_uv); ++i) view_uv[i] = (uint8_t)(110 + i * 5 % 36);
+    while (!finished) {
+        if (!look_at(2, &scene)) { sched_yield(); continue; }
+        const uint8_t *y = (const uint8_t *)(uintptr_t)shown.y, *uv = (const uint8_t *)(uintptr_t)shown.uv;
+        for (uint32_t i = 0; i < VW * VH; i += 3) assert(abs(y[i] - (255 - view_y[i])) <= 2);
+        for (uint32_t i = 0; i < VW * VH / 2; i += 3) assert(abs(uv[i] - (256 - view_uv[i])) <= 2);
+        ++seen_live;
+    }
+    return 0;
+}
+static FxResult watch_too(void) { return view(1); }
 static FxResult again(FxResult (*f)(void)) { FxResult r; while ((r = f()) == FX_BUSY) sched_yield(); return r; }
 static FxResult begin0(void) { return begin(0); }
 static FxResult restore(void) { return call(COLOR_LUT_RESTORE, 0, 0); }
 static uint32_t at;
 static FxResult next(void) { return chunk(at, wire_bytes - at < 636 ? wire_bytes - at : 636); }
 int main(void) {
-    pthread_t t[2];
+    pthread_t t[3];
     make(9, 1);
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[i], 0, camera, (void *)(i + 1)));
+    assert(!pthread_create(&t[2], 0, viewer, 0));
     for (int i = 0; i < 40; ++i) {
         assert(again(begin0) == FX_OK);
         for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
         assert(again(commit) == FX_OK && st.active_grid == 9);
+        if (i % 4) {
+            const unsigned had = seen_live;
+            do assert(again(watch_too) == FX_OK); while (vs.built < vs.total);
+            assert(vs.on);
+            if (i % 4 == 1) while (seen_live < had + 3) sched_yield();
+        }
         if (i % 3 == 1) assert(again(restore) == FX_OK);
         if (i % 3 == 2) {
             assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
@@ -451,8 +753,8 @@ int main(void) {
         }
     }
     finished = 1;
-    for (int i = 0; i < 2; ++i) pthread_join(t[i], 0);
-    assert(query() == FX_OK && st.applied > 0 && !st.skipped);
+    for (int i = 0; i < 3; ++i) pthread_join(t[i], 0);
+    assert(seen_live > 20 && query() == FX_OK && st.applied > 0 && !st.skipped);
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK && !blocks);
     return 0;
 }

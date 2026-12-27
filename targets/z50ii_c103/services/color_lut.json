@@ -7,11 +7,14 @@
     {"site": "0x40e7aa68", "before": "0x97ff4354", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_preview"},
     {"site": "0x40e7b0ec", "before": "0x97ff41b3", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_medium"},
     {"site": "0x40e7b380", "before": "0x97ff410e", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_small"},
-    {"site": "0x40e7e1ec", "before": "0x97ff3573", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main_alt"}
+    {"site": "0x40e7e1ec", "before": "0x97ff3573", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main_alt"},
+    {"site": "0x40cda72c", "before": "0x97d792dc", "link": true, "symbol": "fx_z502_color_lut_show", "path": "lut_live_again"},
+    {"site": "0x40cda7b8", "before": "0x97d792b9", "link": true, "symbol": "fx_z502_color_lut_show", "path": "lut_live"}
   ],
   "section": {
     "color_lut": {
-      "stock_encode": "0x40e4b7b8"
+      "stock_encode": "0x40e4b7b8",
+      "stock_show": "0x402bf29c"
     }
   }
 }
