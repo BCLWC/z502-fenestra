@@ -70,13 +70,21 @@ enum {
     FX_Z63_WAV_OP_NATIVE_POLL     = 7u,
     FX_Z63_WAV_OP_PREVIEW         = 8u,
     FX_Z63_WAV_OP_VOLUME_GET      = 9u,  /* no data. Reply: FxZ63WavVolume; FX_STATE if the slot table is absent */
-    FX_Z63_WAV_OP_VOLUME_SET      = 10u  /* FxZ63WavVolume level 1..5. Reply: FxZ63WavVolume. The choice is
+    FX_Z63_WAV_OP_VOLUME_SET      = 10u, /* FxZ63WavVolume level 1..5. Reply: FxZ63WavVolume. The choice is
                                             remembered only for this binding/session; while a sound is active the
                                             live volume changes at once, and CLEAR/detach still restores the stock
                                             enable, type and volume saved before the first publish. */
+    FX_Z63_WAV_OP_SILENT_SOUND_GET = 11u, /* no data. Reply: FxZ502WavSilentSound; FX_STATE if slot table absent */
+    FX_Z63_WAV_OP_SILENT_SOUND_SET = 12u  /* FxZ502WavSilentSound enabled 0..1. Reply: FxZ502WavSilentSound.
+                                            Session-only (default 0). When enabled (1), keeps electronic shutter
+                                            sound enabled even in Silent Mode (Z8-style pure electronic shutter
+                                            with sound) for both custom WAV and stock sound; turning off or
+                                            detaching/stopping restores the saved stock settings. */
 };
 typedef struct { uint32_t level, reserved; } FxZ63WavVolume;
 _Static_assert(sizeof(FxZ63WavVolume) == 8u, "Z50II WAV volume ABI");
+typedef struct { uint32_t enabled, reserved; } FxZ502WavSilentSound;
+_Static_assert(sizeof(FxZ502WavSilentSound) == 8u, "Z50II WAV silent-sound ABI");
 #define WAVS_NATIVE_MAX 13u
 #define WAVS_NAME_MAX   32u
 typedef struct {

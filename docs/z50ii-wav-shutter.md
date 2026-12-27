@@ -16,6 +16,7 @@
 - `CLEAR`：关闭自定义声音并还原原厂状态，保留 ping-pong 内存和会话音量选择。
 - `VOLUME_GET`：无请求数据，回复 `FxZ63WavVolume`。
 - `VOLUME_SET`：请求与回复均为 `FxZ63WavVolume`；`level` 只接受 1..5，`reserved` 必须为零。活动时立即写目标音量；关闭时只记住会话选择。清除/解绑仍还原原厂音量。
+- `SILENT_SOUND_GET` / `SILENT_SOUND_SET`：请求/回复均为 `FxZ502WavSilentSound`（`enabled` 0..1，`reserved` 为零），默认 0（仅本次会话）。开启后在静音模式（纯电子快门）下仍保持 `Z502_WAV_ENABLE_SETTING=1` 与目标音量（同时适用于自定义 WAV 和原厂电子快门声），并在每拍快速复核；关闭或解绑/关机时恢复原厂设置。
 
 ## 插件资源边界
 

@@ -304,5 +304,56 @@ int main(void) {
     assert(!slots[7].ptr && !slots[7].length);
     assert(slots[0].ptr == 0x0A10004000ull && slots[0].length == 0x1800u);
     assert(slots[3].ptr == 0x0A10003000ull && slots[3].length == 0x100u);
+
+    /* Silent-mode electronic shutter sound (Z8-style): default OFF, opt-in ON works for both
+     * stock sound and custom WAV in Silent Mode, recovers fast if firmware resets enable to 0,
+     * and restores stock enable/type/volume on OFF / detach / stop. */
+    assert(dispatch(FX_RESOURCE_ATTACH, 9) == FX_OK);
+    assert(set_volume(5u, 0u) == FX_OK);
+    silent = 1u; enable = 0u; type = 2u; volume = 3u;
+    FxZ502WavSilentSound sc = {0};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_GET, 0, 0) == FX_OK && reply.bytes == sizeof(sc));
+    memcpy(&sc, reply.data, sizeof(sc));
+    assert(sc.enabled == 0u && sc.reserved == 0u);
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_GET, &sc, 4u) == FX_ARGUMENT);
+    sc = (FxZ502WavSilentSound){2u, 0u};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_SET, &sc, sizeof(sc)) == FX_ARGUMENT);
+    sc = (FxZ502WavSilentSound){1u, 1u};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_SET, &sc, sizeof(sc)) == FX_ARGUMENT);
+    /* Turn ON in Silent Mode without any custom WAV: stock sound enabled, stock type kept! */
+    sc = (FxZ502WavSilentSound){1u, 0u};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_SET, &sc, sizeof(sc)) == FX_OK);
+    memcpy(&sc, reply.data, sizeof(sc));
+    assert(sc.enabled == 1u && sc.reserved == 0u);
+    assert(enable == 1u && type == 2u && volume == 5u);
+    assert(slots[0].ptr == 0x0A10004000ull); /* stock slot untouched */
+    /* Fast guard: if Nikon dependency sync clears enable back to 0, next tick restores it! */
+    enable = 0u;
+    tick(1u);
+    assert(enable == 1u);
+    /* Preview works in Silent Mode when silent-sound is ON. */
+    assert(call_op(FX_Z63_WAV_OP_PREVIEW, 0, 0) == FX_OK);
+    /* Publishing custom WAV while silent-sound is ON keeps enable=1 in Silent Mode and sets type=0. */
+    assert(publish(good) == FX_OK);
+    assert(enable == 1u && type == 0u && volume == 5u);
+    assert(slots[0].ptr == pcm_b);
+    /* CLEAR restores stock slots + stock type=2, while keeping enable=1 because silent-sound is still ON! */
+    assert(call_op(FX_Z63_WAV_OP_CLEAR, 0, 0) == FX_OK);
+    assert(slots[0].ptr == 0x0A10004000ull && enable == 1u && type == 2u && volume == 5u);
+    /* Turning silent-sound OFF restores saved stock enable=0, type=2, volume=3. */
+    sc = (FxZ502WavSilentSound){0u, 0u};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_SET, &sc, sizeof(sc)) == FX_OK);
+    assert(enable == 0u && type == 2u && volume == 3u);
+    /* Turning ON again and detaching resets silent-sound to 0 and restores stock settings. */
+    sc = (FxZ502WavSilentSound){1u, 0u};
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_SET, &sc, sizeof(sc)) == FX_OK);
+    assert(enable == 1u);
+    assert(dispatch(FX_RESOURCE_DETACH, 9) == FX_OK);
+    assert(enable == 0u && type == 2u && volume == 3u);
+    assert(dispatch(FX_RESOURCE_ATTACH, 9) == FX_OK);
+    assert(call_op(FX_Z63_WAV_OP_SILENT_SOUND_GET, 0, 0) == FX_OK);
+    memcpy(&sc, reply.data, sizeof(sc));
+    assert(sc.enabled == 0u);
+    assert(dispatch(FX_RESOURCE_DETACH, 9) == FX_OK);
     return 0;
 }

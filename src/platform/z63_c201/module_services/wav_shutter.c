@@ -38,6 +38,7 @@ typedef struct { uint64_t ptr; uint32_t length, reserved; } WavSlot;
 
 static _Atomic uint32_t s_on, s_lock;
 static _Atomic uint32_t s_volume = FX_Z502_WAV_VOLUME_DEFAULT;
+static _Atomic uint32_t s_silent_sound;
 static struct {
     uint8_t *pcm[WAV_BUFFERS];    /* WAV_CAP bytes each, 64-byte aligned, kept until power off */
     uint32_t cur;                 /* buffer the slots point at; 1 at boot so the first goes to 0 */
@@ -107,21 +108,39 @@ static int wav_mine(uint64_t ptr) {
            (s.pcm[1] && ptr == (uint64_t)(uintptr_t)s.pcm[1]);
 }
 
-/* Keep the stock shutter settings usable while the module's sound is bound. Silent photography
- * wins over the enable word, as in the firmware's own sound path. */
+static void wav_save_settings_if_needed(void) {
+    if (s.saved_valid) return;
+    volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 0);
+    volatile uint32_t *type = wav_word(Z502_WAV_TYPE_SETTING, 0);
+    volatile uint32_t *vol = wav_word(Z502_WAV_VOLUME_ADDR, 0);
+    if (en && type && vol) {
+        s.saved_enable = *en;
+        s.saved_type = *type;
+        s.saved_volume = *vol;
+        s.saved_valid = 1u;
+    }
+}
+
+/* Keep the stock shutter settings usable while the module's sound or silent-mode electronic
+ * shutter sound is active. By default (s_silent_sound == 0), silent photography wins over the
+ * enable word; when s_silent_sound == 1 (explicit opt-in, session-only), keep electronic shutter
+ * sound enabled even in Silent Mode (Z8-style pure electronic shutter with sound). */
 static void wav_sync_settings(void) {
+    const uint32_t custom_on = atomic_load_explicit(&s_on, memory_order_acquire);
+    const uint32_t allow_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
+    if (!custom_on && !allow_silent) return;
     volatile uint32_t *silent = wav_word(Z502_WAV_SILENT_SETTING, 0);
     volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 1);
     volatile uint32_t *type = wav_word(Z502_WAV_TYPE_SETTING, 1);
     volatile uint32_t *vol = wav_word(Z502_WAV_VOLUME_ADDR, 1);
     if (!silent || !en || !type || !vol) return;
-    if (*silent == 1u) {
+    if (*silent == 1u && !allow_silent) {
         if (*en != 0u) *en = 0u;
         wav_barrier();
         return;
     }
     if (*en != 1u) *en = 1u;
-    if (*type != 0u) *type = 0u;
+    if (custom_on && *type != 0u) *type = 0u;
     uint32_t target = atomic_load_explicit(&s_volume, memory_order_acquire);
     if (target < FX_Z502_WAV_VOLUME_MIN || target > FX_Z502_WAV_VOLUME_MAX)
         target = FX_Z502_WAV_VOLUME_DEFAULT;
@@ -152,17 +171,7 @@ static void wav_save_stock(volatile WavSlot *hw) {
         }
     }
     s.saved_mask = mask;
-    if (!s.saved_valid) {
-        volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 0);
-        volatile uint32_t *type = wav_word(Z502_WAV_TYPE_SETTING, 0);
-        volatile uint32_t *vol = wav_word(Z502_WAV_VOLUME_ADDR, 0);
-        if (en && type && vol) {
-            s.saved_enable = *en;
-            s.saved_type = *type;
-            s.saved_volume = *vol;
-            s.saved_valid = 1u;
-        }
-    }
+    wav_save_settings_if_needed();
 }
 
 static void wav_redirect(volatile WavSlot *hw) {
@@ -185,7 +194,7 @@ static void wav_apply(void) {
     ++s.applies;
 }
 
-static void wav_restore(void) {
+static void wav_restore_slots(void) {
     volatile WavSlot *hw = wav_slots(1);
     if (hw && s.redirected) {
         for (uint32_t i = 0u; i < WAV_SLOTS; ++i) {
@@ -200,6 +209,11 @@ static void wav_restore(void) {
         wav_barrier();
         fw_flush(Z502_WAV_SLOT_BASE, WAV_BYTES);
     }
+    s.saved_mask = 0u;
+    s.redirected = 0u;
+}
+
+static void wav_restore_settings(void) {
     if (s.saved_valid) {
         volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 1);
         volatile uint32_t *type = wav_word(Z502_WAV_TYPE_SETTING, 1);
@@ -210,8 +224,11 @@ static void wav_restore(void) {
         wav_barrier();
         s.saved_valid = 0u;
     }
-    s.saved_mask = 0u;
-    s.redirected = 0u;
+}
+
+static void wav_restore(void) {
+    wav_restore_slots();
+    wav_restore_settings();
 }
 
 static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q) {
@@ -237,50 +254,100 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q) {
     s.play = p.reserved;
     s.play_len = play_len;
     ++s.publishes;
-    wav_apply();
     atomic_store_explicit(&s_on, 1u, memory_order_release);
+    wav_apply();
     wav_unlock();
+    return FX_OK;
+}
+
+static FxResult volume_op(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63WavVolume v;
+    if (op == FX_Z63_WAV_OP_VOLUME_SET) {
+        if (q->bytes != sizeof(v)) return FX_ARGUMENT;
+        memcpy(&v, q->data, sizeof(v));
+        if (v.reserved || v.level < FX_Z502_WAV_VOLUME_MIN || v.level > FX_Z502_WAV_VOLUME_MAX)
+            return FX_ARGUMENT;
+    } else if (q->bytes) {
+        return FX_ARGUMENT;
+    }
+    if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
+    wav_lock();
+    if (op == FX_Z63_WAV_OP_VOLUME_SET) {
+        atomic_store_explicit(&s_volume, v.level, memory_order_release);
+        if (atomic_load_explicit(&s_on, memory_order_acquire) ||
+            atomic_load_explicit(&s_silent_sound, memory_order_acquire))
+            wav_sync_settings();
+    }
+    v.level = atomic_load_explicit(&s_volume, memory_order_acquire);
+    v.reserved = 0u;
+    wav_unlock();
+    memcpy(a->data, &v, sizeof(v));
+    a->bytes = (uint32_t)sizeof(v);
+    return FX_OK;
+}
+
+static FxResult silent_sound_op(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ502WavSilentSound cfg;
+    if (op == FX_Z63_WAV_OP_SILENT_SOUND_SET) {
+        if (q->bytes != sizeof(cfg)) return FX_ARGUMENT;
+        memcpy(&cfg, q->data, sizeof(cfg));
+        if (cfg.reserved || cfg.enabled > 1u) return FX_ARGUMENT;
+    } else if (q->bytes) {
+        return FX_ARGUMENT;
+    }
+    if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
+    wav_lock();
+    if (op == FX_Z63_WAV_OP_SILENT_SOUND_SET) {
+        if (cfg.enabled) {
+            wav_save_settings_if_needed();
+            atomic_store_explicit(&s_silent_sound, 1u, memory_order_release);
+            wav_sync_settings();
+        } else {
+            atomic_store_explicit(&s_silent_sound, 0u, memory_order_release);
+            if (atomic_load_explicit(&s_on, memory_order_acquire))
+                wav_sync_settings();
+            else
+                wav_restore_settings();
+        }
+    }
+    cfg.enabled = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
+    cfg.reserved = 0u;
+    wav_unlock();
+    memcpy(a->data, &cfg, sizeof(cfg));
+    a->bytes = (uint32_t)sizeof(cfg);
     return FX_OK;
 }
 
 FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a) return FX_ARGUMENT;
     if (op == FX_Z63_WAV_OP_PUBLISH) return publish(owner, q);
-    if (op == FX_Z63_WAV_OP_VOLUME_GET || op == FX_Z63_WAV_OP_VOLUME_SET) {
-        FxZ63WavVolume v;
-        if (op == FX_Z63_WAV_OP_VOLUME_SET) {
-            if (q->bytes != sizeof(v)) return FX_ARGUMENT;
-            memcpy(&v, q->data, sizeof(v));
-            if (v.reserved || v.level < FX_Z502_WAV_VOLUME_MIN || v.level > FX_Z502_WAV_VOLUME_MAX)
-                return FX_ARGUMENT;
-        } else if (q->bytes) {
-            return FX_ARGUMENT;
-        }
-        if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
-        wav_lock();
-        if (op == FX_Z63_WAV_OP_VOLUME_SET) {
-            atomic_store_explicit(&s_volume, v.level, memory_order_release);
-            if (atomic_load_explicit(&s_on, memory_order_acquire)) wav_sync_settings();
-        }
-        v.level = atomic_load_explicit(&s_volume, memory_order_acquire);
-        v.reserved = 0u;
-        wav_unlock();
-        memcpy(a->data, &v, sizeof(v));
-        a->bytes = (uint32_t)sizeof(v);
-        return FX_OK;
-    }
+    if (op == FX_Z63_WAV_OP_VOLUME_GET || op == FX_Z63_WAV_OP_VOLUME_SET)
+        return volume_op(op, q, a);
+    if (op == FX_Z63_WAV_OP_SILENT_SOUND_GET || op == FX_Z63_WAV_OP_SILENT_SOUND_SET)
+        return silent_sound_op(op, q, a);
     if (q->bytes) return FX_ARGUMENT;
     if (op == FX_Z63_WAV_OP_CLEAR) {
         wav_lock();
         atomic_store_explicit(&s_on, 0u, memory_order_release);
-        wav_restore();
+        wav_restore_slots();
+        if (atomic_load_explicit(&s_silent_sound, memory_order_acquire)) {
+            if (s.saved_valid) {
+                volatile uint32_t *type = wav_word(Z502_WAV_TYPE_SETTING, 1);
+                if (type) *type = s.saved_type;
+            }
+            wav_sync_settings();
+        } else {
+            wav_restore_settings();
+        }
         wav_unlock();
         return FX_OK;
     }
     if (op == FX_Z63_WAV_OP_PREVIEW) {
-        if (atomic_load_explicit(&s_on, memory_order_acquire)) {
+        const uint32_t custom_on = atomic_load_explicit(&s_on, memory_order_acquire);
+        const uint32_t allow_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
+        if (custom_on || allow_silent) {
             volatile uint32_t *silent = wav_word(Z502_WAV_SILENT_SETTING, 0);
-            if (!silent || *silent != 1u) {
+            if (!silent || *silent != 1u || allow_silent) {
                 ++s.previews;
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
                 (void)((uint32_t (*)(uint32_t, void *))(uintptr_t)Z502_WAV_PLAY_FN)(WAV_PREVIEW_SOUND, 0);
@@ -317,25 +384,44 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
 void fx_z502_wav_shutter_stop(void) {
     wav_lock();
     atomic_store_explicit(&s_on, 0u, memory_order_release);
+    atomic_store_explicit(&s_silent_sound, 0u, memory_order_release);
     wav_restore();
     wav_unlock();
 }
 
 void fx_z502_wav_shutter_tick(void) {
-    if (!atomic_load_explicit(&s_on, memory_order_acquire)) return;
+    const uint32_t custom_on = atomic_load_explicit(&s_on, memory_order_acquire);
+    const uint32_t allow_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
+    if (!custom_on && !allow_silent) return;
+    /* Fast guard: if Silent Mode is active and Nikon's property dependency engine clears
+     * Z502_WAV_ENABLE_SETTING back to 0, re-assert it on the next tick instead of waiting 50 ticks. */
+    if (allow_silent) {
+        volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 0);
+        if (en && *en != 1u) {
+            wav_lock();
+            wav_sync_settings();
+            wav_unlock();
+        }
+    }
     if (++s.verify_div < (uint32_t)WAV_VERIFY_DIV) return;
     s.verify_div = 0u;
     wav_lock();
-    if (!atomic_load_explicit(&s_on, memory_order_acquire)) { wav_unlock(); return; }
-    volatile WavSlot *hw = wav_slots(1);
-    const uint64_t mine = (uint64_t)(uintptr_t)s.pcm[s.cur];
-    uint32_t stale = hw ? 0u : 1u;
-    if (hw) {
-        for (uint32_t i = 0u; i < WAV_SLOTS; ++i)
-            if (hw[i].ptr != mine || hw[i].length != s.play_len) { stale = 1u; break; }
+    const uint32_t locked_on = atomic_load_explicit(&s_on, memory_order_acquire);
+    const uint32_t locked_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
+    if (!locked_on && !locked_silent) { wav_unlock(); return; }
+    if (locked_on) {
+        volatile WavSlot *hw = wav_slots(1);
+        const uint64_t mine = (uint64_t)(uintptr_t)s.pcm[s.cur];
+        uint32_t stale = hw ? 0u : 1u;
+        if (hw) {
+            for (uint32_t i = 0u; i < WAV_SLOTS; ++i)
+                if (hw[i].ptr != mine || hw[i].length != s.play_len) { stale = 1u; break; }
+        }
+        if (stale) wav_apply();
+        else wav_sync_settings();
+    } else {
+        wav_sync_settings();
     }
-    if (stale) wav_apply();
-    else wav_sync_settings();
     wav_unlock();
 }
 
