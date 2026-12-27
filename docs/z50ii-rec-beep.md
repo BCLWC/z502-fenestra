@@ -11,7 +11,7 @@ Stock Z50II firmware (`0x40e2f618`) unconditionally rejects built-in beep IDs `8
 - **4 direct link routes**: `0x40f6ea48` (`StartMovieRec -> cmd=4`) plus the three non-loop PCM lookup calls `0x40e2f73c`, `0x40e2f7f8`, `0x40e2f80c`.
 - **Built-in integer PCM synth**: Generates `CLASSIC`, `DOUBLE`, and `SINGLE` chimes in pure integer 48 kHz 16-bit stereo PCM (`-mgeneral-regs-only` safe, lazy ~64 KB allocation).
 - **Custom WAV support**: `FX_Z502_REC_BEEP_OP_PUBLISH_WAV` / `CLEAR_WAV` accept up to `196608` bytes (1.024 s at 48 kHz stereo 16-bit) per slot (`0` = start, `1` = stop). Unset slots fall back to the built-in chime.
-- **Zero audio bleed on start**: Plays synchronously before `cmd=4` opens the movie microphone pipeline, waiting for completion + 15 ms settle.
+- **Start timing**: Wait for the start callback without holding the service lock. Allow 15 ms to settle after completion. A timeout counts as skipped and still forwards the movie command. Check audio bleed on hardware.
 - **Reliable stop chime**: Waits until both movie recording state (`0xa03ce8210`) and movie audio capture state (`0xa03a20ed8`) return to `0`.
 - **Session-only, default OFF**: Volume (`1..5`) is saved before enqueueing and restored immediately; `CLEAR`, detach, panic, and shutdown disable it.
 
