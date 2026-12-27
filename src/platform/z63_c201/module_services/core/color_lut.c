@@ -2,7 +2,7 @@
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
-enum { CACHE_BITS = 5u, SEEN = 4u, WAITS = 2000u, SAMPLES = 8u };
+enum { CACHE_BITS = 5u, SEEN = 16u, WAITS = 2000u, SAMPLES = 8u };
 
 /* Everything without _Atomic belongs to whoever holds `lock`: a request, or the task that encodes a picture.
  * Requests never wait for it (FX_BUSY). stop() may not fail, so it leaves `drop` for the next holder. */
@@ -12,9 +12,9 @@ static uint32_t *words;
 static LutCache cache;
 static uint32_t flags, active_crc;
 static uint32_t stage_bytes, stage_flags, stage_crc;
-typedef struct { uint64_t id, sum; uint32_t size, hash, whole; } Seen;
+typedef struct { uint64_t id, sum; uint32_t size, hash, whole, used; } Seen;
 static Seen seen[SEEN];
-static uint32_t seen_next;
+static uint32_t seen_time;
 static _Atomic uint32_t staged, generation, applied, repeated, skipped, last_skip, last_format, last_size, last_us;
 
 static void set(_Atomic uint32_t *at, uint32_t value) { atomic_store_explicit(at, value, memory_order_relaxed); }
@@ -198,6 +198,17 @@ static uint32_t look(const LutFrame *f, int sync)
     return h;
 }
 
+/* One place for each buffer: a new picture in it means that the old one is gone. Else the one not used for longest. */
+static Seen *place_for(uint64_t id)
+{
+    Seen *s = seen;
+    for (uint32_t i = 0; i < SEEN; ++i) {
+        if (seen[i].id == id) return seen + i;
+        if (seen[i].used < s->used) s = seen + i;
+    }
+    return s;
+}
+
 static uint32_t chroma_rows(const LutFrame *f) { return f->flags & LUT_FRAME_420 ? (f->height + 1u) / 2u : f->height; }
 
 static uint64_t sum_plane(uint64_t h, const uint8_t *at, uint32_t stride, uint32_t width, uint32_t rows)
@@ -243,13 +254,14 @@ void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
     /* The camera encodes one picture several times: for the file size it aims at, and for a preview that shares the
      * buffer. No table may be used on it a second time, also not a new one, so COMMIT and RESTORE keep `seen`. */
     for (uint32_t i = 0; i < SEEN && !done; ++i) {
-        const Seen *s = seen + i;
+        Seen *s = seen + i;
         if (s->id != id || s->size != size || s->hash != before) continue;
         if (s->whole) {
             if (!synced) sync(&f);
             synced = 1;
             if (sum(&f) != s->sum) continue;
         }
+        s->used = ++seen_time;
         done = 1;
     }
     if (done) {
@@ -259,8 +271,9 @@ void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
         if (!synced) sync(&f);
         if (flags & COLOR_LUT_SWAP_CHROMA) f.flags |= LUT_FRAME_CRCB;
         if (lut_apply_rows(table, words ? &cache : 0, &f, 0, f.height) == LUT_OK) {
-            Seen *s = seen + seen_next++ % SEEN;
+            Seen *s = place_for(id);
             s->id = id;
+            s->used = ++seen_time;
             s->size = size;
             s->hash = look(&f, 0);
             /* The table left all samples as they were, a night sky for instance: the next picture can look the same

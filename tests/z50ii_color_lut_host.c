@@ -355,6 +355,39 @@ static void pictures(void) {
     largest_block = UINT32_MAX;
 }
 
+/* A picture that is encoded again much later, after others in other buffers, still has its one table. */
+static uint8_t first_y[sizeof(plane_y)], first_uv[sizeof(plane_uv)];
+static const LutFrame whole = {.y = 0, .y_stride = STRIDE, .uv_stride = STRIDE, .width = W, .height = H};
+static void in_buffer(uint64_t id) {
+    LutFrame f = whole;
+    f.y = plane_y;
+    f.uv = plane_uv;
+    fx_color_lut_picture(&f, id, 1);
+}
+static void others(uint64_t from, uint32_t n, uint32_t step_) {
+    for (uint32_t i = 0; i < n; ++i) { shoot(); keep(); in_buffer(from + i * step_); check_negative(); }
+}
+static void first_again(void) {
+    memcpy(plane_y, first_y, sizeof(first_y));
+    memcpy(plane_uv, first_uv, sizeof(first_uv));
+    keep(); in_buffer(1);
+    assert(same());
+}
+static void burst(void) {
+    make(33, 1);
+    load(0);
+    shoot(); in_buffer(1);
+    memcpy(first_y, plane_y, sizeof(first_y));
+    memcpy(first_uv, plane_uv, sizeof(first_uv));
+    others(100, 15, 1);
+    first_again();
+    others(200, 15, 1);     /* the buffers that were not used for longest are forgotten, not this one */
+    first_again();
+    others(300, 40, 0);     /* one buffer takes one place, however often it is used */
+    first_again();
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
+}
+
 static void rollback(void) {
     for (int how = 0; how < 4; ++how) {
         load(0);
@@ -379,6 +412,7 @@ int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, 8, 0, 0, 0) == FX_BUSY && dispatch(FX_RESOURCE_CALL, 8, COLOR_LUT_QUERY, 0, 0) == FX_STALE);
     protocol();
     pictures();
+    burst();
     rollback();
     return 0;
 }
