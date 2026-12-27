@@ -15,6 +15,7 @@ enum {
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_HIGHLIGHT = 6u,
     Z502_MS_MODULE_MEMORY = 16u,
+    Z502_MS_DISPLAY_SCENE = 17u,
     Z502_MS_SLOTS = 32u,
     Z502_MS_END = Z502_MS_SLOTS + 1u
 };
@@ -39,11 +40,14 @@ extern const Z502ModuleService fx_z63_orientation_service;
 extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_highlight_service;
 extern const Z502ModuleService fx_z63_module_memory_service;
+extern const Z502ModuleService fx_z63_display_scene_service;
+extern void fx_z63_display_scene_stop_all(void);
 extern int fx_z63_port_master_on(void);
 
 /* Add new Z50II services here using the slot reserved in
  * targets/z50ii-c103-service-registry.json. Optional .tick runs each frame tick. */
 static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
+    [Z502_MS_DISPLAY_SCENE - 1u] = { &fx_z63_display_scene_service, 0 },
     [Z502_MS_LANGUAGE - 1u]      = { &fx_z63_language_service,      0 },
     [Z502_MS_GRID - 1u]          = { &fx_z63_grid_service,          0 },
     [Z502_MS_WAV_SHUTTER - 1u]   = { &fx_z502_wav_shutter_service,  fx_z502_wav_shutter_tick },
@@ -65,6 +69,8 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     uint32_t idx = sid - 1u;
     const Z502ModuleService *svc = k_z502_slots[idx].service;
     if (!svc) return FX_CAPABILITY;
+    if (svc->shared && op != FX_RESOURCE_ATTACH && *cookie != token) return FX_STALE;
+    if (svc->shared && op == FX_RESOURCE_ATTACH && *cookie) return FX_BUSY;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (svc->shared) {
             FxResult r = svc->shared(op, owner, token, 0, 0);
@@ -103,6 +109,7 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
 }
 
 void fx_z63_module_services_stop_all(void) {
+    fx_z63_display_scene_stop_all();
     for (uint32_t i = 0u; i < Z502_MS_SLOTS; ++i) {
         const Z502ModuleService *svc = k_z502_slots[i].service;
         if (!svc) continue;

@@ -721,6 +721,54 @@ def _z50ii_wav_shutter_defines(spec, original=None):
     return defines
 
 
+def _z50ii_display_scene_defines(spec, original=None):
+    """Only C1.03 has been characterized. Pin both the parameter set and its stock evidence."""
+    ds = spec.get('display_scene', {})
+    route = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_layer_switch')]
+    if route != [{'site': '0x402b5b04', 'before': '0xf9400408', 'link': False,
+                  'symbol': 'fx_z63_layer_switch_gate'}] or route[0]['link'] is not False:
+        raise ValueError('invalid display scene gate')
+    values = {
+        'rear': 0x15484000, 'front': 0x15480000, 'bus': 0x400000000,
+        'dram_min': 0xa00000000, 'dram_max': 0xa40000000, 'control': 0x1280,
+        'width': 1024, 'height': 768, 'colour_stride': 2048, 'alpha_stride': 1024, 'format': 6,
+        'shooting_screen': 0xa03400044, 'pipe_state': 0xa03400010, 'lv_window': 0xa03365d50,
+        'windows': 0x448c24d8, 'shapes': 5, 'outputs': 3, 'lcd': 1,
+    }
+    if set(ds) != set(values) or any(type(v) not in (int, str) or int(str(v), 0) != values[k]
+                                      for k, v in ds.items()):
+        raise ValueError('invalid Z50II display scene profile')
+    # Fingerprint complete instruction sequences and table entries, including unused shapes.
+    evidence = (
+        (0x402b5b04, 72, '9916f1afc8a3f432fe4d34be5d2dfa0925f4da449e3d8b429d458de4d80e4dad'),  # x0 descriptor, w1 layer selector, switch requests at +3684/+2684
+        (0x402cb964, 12, '214de0c52b66a558d7904f863ac3593d891df3ea40969e83ef877e553fed3c38'),  # rear caller
+        (0x402d9b84, 12, 'd1bfb3ff03d9c52b1b5add964f83790370e821326400b784141ce971064001f4'),  # second caller
+        (0x402b36a4, 64, 'b70394ca4bc43a7cef3ab6a736c76d13c3d3372f5a62217700fbafdba540ecf9'),  # 36-bit slot address read
+        (0x402b29dc, 24, '579a841a94bb34f31121355d5564ae68ef3c0acfe5c74ae3f39938391b9f21c1'),  # output control at +1280
+        (0x449b6440, 8, '7a4e80cfa054e8e2ed005b55ea3006ada6cdabfee04f7f71819726f6371042b6'),  # front controller
+        (0x449b6478, 8, '7acd7ee178db5a6a1a24f3eb10d50476cb8516b34cd73ed483f945235fe5bd30'),  # rear controller
+        (0x41150614, 48, '470727f031ead3c0e9d5305232e676c87b9a2b93a013504e9229a5480cd4d7ba'),  # CPU to DMA and DMA to CPU (+/- 16 GiB)
+        (0x402b56bc, 100, '10fa16d1775e5097195027f15982ac83d1d76f0977eac6b3b3a961fb2e6592c8'),  # slot size, A8 address, colour and alpha strides
+        (0x402b5c38, 12, '0c05beadaf0935eb7c8fbc1144a1c5354aabefefded25809feec2e3ac7947e2d'),  # format and canvas size writes
+        (0x40cc11e4, 20, 'b2970b0274c6555cc1181d41eec36bf4fb532debf63fc22dc5bde43186e6d219'),  # DDR base getter
+        (0x403f9d3c, 52, '7b51cfb26f2917960924e608c668cdd439fedc654658bb0150aa39200f5aa1a7'),  # shooting surface selector
+        (0x403fc7d0, 32, '0bf115cc4dce41a00a789773cdf460907979bc2a4dc07dbfb507b7618a27ce61'),  # display state
+        (0x40385774, 20, 'd551f6e1850317943164d5a4a1d8348058af9888512a941b2076d88533d5d352'),  # rear layout object
+        (0x40385ad4, 16, '1c58d0bfd40c98cd971dc9a50014d0508d41386e91a227135764ff9fa4f38c55'),  # layout copy including picture at +16
+        (0x41151edc, 88, '846b8017262b0aba99312eb4f75577704c796dd49267b4359e0f4953bcb7b407'),  # window selection, 40 bytes per output, 8 per shape
+        (0x448c24d8, 120, '89685f3e6d32df0e23c1cce8b6c74e1ffb6d23a0e885fefd7fd29d4a377733ae'),  # three output groups, including LCD and reduced view
+    )
+    if original is not None:
+        for address, length, digest in evidence:
+            data = original[address - BASE:address - BASE + length]
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f'display scene preimage mismatch at {address:#x}')
+    site = int(route[0]['site'], 0)
+    return [f'Z63_DS_{k.upper()}={v:#x}' for k, v in values.items()] + [
+        f'Z63_LAYER_SWITCH_SITE={site:#x}', f'Z63_LAYER_SWITCH_RESUME={site + 4:#x}',
+        'Z63_LAYER_SWITCH_STOCK=' + route[0]['before'], 'DS_CLIENTS=4', 'DS_NO_STABILIZER=1']
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -741,6 +789,7 @@ def _load_module_service_routes(target, original):
         _z50ii_orientation_defines(spec, original)
         _z50ii_highlight_defines(spec, original)
         _z50ii_wav_shutter_defines(spec, original)
+        _z50ii_display_scene_defines(spec, original)
     return out
 
 
@@ -978,6 +1027,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend(_z50ii_highlight_defines(spec, original))
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
+        port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1106,6 +1156,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/highlight_metering.c',
         'src/platform/z63_c201/module_services/core/highlight_metering.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
+        'src/platform/z63_c201/module_services/display_scene.c',
+        'src/platform/z63_c201/module_services/core/display_scene.c',
+        'src/platform/z63_c201/module_services/display_scene_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()

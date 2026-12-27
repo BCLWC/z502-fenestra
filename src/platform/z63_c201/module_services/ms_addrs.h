@@ -278,6 +278,7 @@
 #define Z63_PHOTO_KEY_RELEASE     MS_U32(0x00002026)
 
 /* --- camera.display.scene --- */
+#ifndef Z63_DS_REAR
 #define Z63_DS_REAR               MS_U64(0x15484000)
 #define Z63_DS_FRONT              MS_U64(0x15480000)
 #define Z63_DS_BUS                MS_U64(0x400000000)
@@ -290,6 +291,17 @@
 #define Z63_DS_PIPE_STATE         MS_U64(0xa03d42100)
 #define Z63_DS_LV_WINDOW          MS_U64(0xa03d75e78)
 #define Z63_DS_WINDOWS            MS_U64(0x44b18bdc)
+
+#define Z63_DS_WIDTH 1024
+#define Z63_DS_HEIGHT 682
+#define Z63_DS_COLOUR_STRIDE 2048
+#define Z63_DS_ALPHA_STRIDE 1024
+#define Z63_DS_FORMAT 6
+#define Z63_DS_CONTROL 0x1200
+#define Z63_DS_SHAPES 5
+#define Z63_DS_OUTPUTS 3
+#define Z63_DS_LCD 0
+#endif
 
 /* --- camera.stabilizer.guide --- */
 #define Z63_SG_REPORT_SITE        MS_U64(0x40e9dc04)

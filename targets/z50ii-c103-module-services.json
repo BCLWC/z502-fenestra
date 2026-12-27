@@ -172,6 +172,12 @@
       "link": true,
       "symbol": "fx_z63_highlight_program_gate",
       "path": "prog"
+    },
+    {
+      "site": "0x402b5b04",
+      "before": "0xf9400408",
+      "link": false,
+      "symbol": "fx_z63_layer_switch_gate"
     }
   ],
   "grid": {
@@ -291,5 +297,25 @@
       "property": "0x07000f27",
       "setting": "0xa03e6a234"
     }
+  },
+  "display_scene": {
+    "rear": "0x15484000",
+    "front": "0x15480000",
+    "bus": "0x400000000",
+    "dram_min": "0xa00000000",
+    "dram_max": "0xa40000000",
+    "width": 1024,
+    "height": 768,
+    "colour_stride": 2048,
+    "alpha_stride": 1024,
+    "format": 6,
+    "control": "0x1280",
+    "shooting_screen": "0xa03400044",
+    "pipe_state": "0xa03400010",
+    "lv_window": "0xa03365d50",
+    "windows": "0x448c24d8",
+    "shapes": 5,
+    "outputs": 3,
+    "lcd": 1
   }
 }

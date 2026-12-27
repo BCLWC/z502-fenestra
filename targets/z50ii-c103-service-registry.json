@@ -145,7 +145,8 @@
       "version": 1,
       "symbol": "fx_z63_display_scene_resource",
       "header": "port_scene_view.h",
-      "status": "reserved"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/display_scene.json"
     },
     {
       "slot": 18,
