@@ -3,11 +3,16 @@
  * It takes global scenes of filled rectangles on a transparent background, and paints them into the buffer of the
  * camera's own overlay layer when the camera shows it. Only places the camera left fully transparent are painted, so
  * a scene is always under the camera's own icons, menus and messages, and what is painted can be taken out again
- * without a copy. A Port adds the binding, a call at its layer switch and the functions of the first section. */
+ * with a bounded undo log. A Port adds the binding, a call at its layer switch and the functions of the first section. */
 #ifndef FENESTRA_DISPLAY_SCENE_H
 #define FENESTRA_DISPLAY_SCENE_H
 #include "fenestra_platform.h"
 #include "port_scene_view.h"
+
+#ifndef DS_CLIENTS
+#define DS_CLIENTS 1u
+#endif
+void ds_stop_all(void);
 
 enum {
     DS_COMMANDS = 32u,          /* of one scene, the clear included */

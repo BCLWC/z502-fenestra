@@ -33,7 +33,7 @@ fx_z63_layer_switch_gate:
     ldp x16, x17, [sp, #128]
     ldp x18, x30, [sp, #144]
     add sp, sp, #176
-    ldr x8, [x0, #8]
+    .inst Z63_LAYER_SWITCH_STOCK /* ldr x8, [x0, #8] */
     ldr x16, 99f
     br x16
     .balign 8

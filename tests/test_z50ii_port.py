@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 7)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 29)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 30)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -109,7 +109,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
-                                         'fx_z502_rec_beep_')):
+                                         'fx_z63_layer_switch_', 'fx_z502_rec_beep_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -256,7 +256,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 29)
+        self.assertEqual(len(routes), 30)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -358,6 +358,42 @@ class Z50IIPortContractTests(unittest.TestCase):
                     bcf._load_module_service_routes('z50ii-c103', changed)
                 changed[addr - BASE] ^= 1
 
+    def test_scene_profile_and_route(self):
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_display_scene_defines(spec))
+        self.assertEqual(int(defs['Z63_LAYER_SWITCH_RESUME'], 0), 0x402b5b08)
+        self.assertEqual(int(defs['Z63_DS_HEIGHT'], 0), 768)
+        for key in spec['display_scene']:
+            bad = copy.deepcopy(spec)
+            bad['display_scene'][key] = 0
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_display_scene_defines(bad)
+        for field, value in (('link', True), ('call_gate', True), ('site', '0x402b5b08'),
+                             ('before', '0x0'), ('symbol', 'wrong')):
+            bad = copy.deepcopy(spec)
+            next(r for r in bad['routes'] if r['symbol'] == 'fx_z63_layer_switch_gate')[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                bcf._z50ii_display_scene_defines(bad)
+
+    def test_scene_preimages(self):
+        fw = _z50ii_fw_path()
+        if not fw:
+            self.skipTest('Z50II stock EG required')
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        data = bytearray(load('z50ii-c103', fw)[1])
+        bcf._z50ii_display_scene_defines(spec, data)
+        for at in (0x402b5b04, 0x402b5b08, 0x402b5b40, 0x402cb96c, 0x402d9b8c, 0x402b36a8,
+                   0x41150614, 0x4115062c, 0x402b56bc, 0x402b56f8, 0x402b5710, 0x402b571c,
+                   0x402b5c38, 0x402b5c40, 0x402b29e0, 0x449b6440, 0x449b6478, 0x40cc11ec, 0x403f9d40, 0x403fc7d4,
+                   0x40385778, 0x40385ae0, 0x41151f00, *range(0x448c24d8, 0x448c2550, 4)):
+            data[at - BASE] ^= 1
+            with self.subTest(at=hex(at)), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                bcf._z50ii_display_scene_defines(spec, data)
+            data[at - BASE] ^= 1
+
+    def test_scene_dispatch(self):
+        self._run_service('display_scene', bcf._z50ii_display_scene_defines, ['core/display_scene.c'])
+
     def test_grid_session_dispatch_and_rollback(self) -> None:
         self._run_service('grid', bcf._z50ii_grid_defines, ['core/grid.c'])
 
@@ -377,12 +413,15 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[4]['binding'], 'camera.video.orientation')
         self.assertEqual(slots[6]['binding'], 'camera.exposure.highlight')
         self.assertEqual(slots[16]['binding'], 'module.memory')
+        self.assertEqual(slots[17]['binding'], 'camera.display.scene')
+        self.assertEqual(slots[17]['status'], 'active')
+        self.assertEqual(slots[17]['spec'], 'targets/z50ii_c103/services/display_scene.json')
         self.assertEqual(slots[20]['binding'], 'camera.color.lut')
         self.assertEqual(slots[20]['status'], 'reserved')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 29)
+        self.assertEqual(len(assembled['routes']), 30)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
@@ -426,6 +465,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
                 '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
                 *['-D' + item for item in defines(spec)],
+                *([] if name == 'display_scene' else ['tests/z50ii_scene_stub.c']),
                 f'tests/z50ii_{name}_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
                 *(ms / f for f in sources), 'src/memory.c', '-o', exe,
             ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
