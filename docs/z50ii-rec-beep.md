@@ -23,3 +23,9 @@ Stock Z50II firmware (`0x40e2f618`) unconditionally rejects built-in beep IDs `8
 | `DOUBLE` (1) | 1.4 kHz → 2 kHz | 2 kHz → 1.4 kHz |
 | `SINGLE` (2) | 2 kHz (55 ms) | 1.4 kHz (55 ms) |
 | `CUSTOM` (3) | Published slot 0 WAV (fallback: Classic) | Published slot 1 WAV (fallback: Classic) |
+
+## Test build status
+
+The host tests cover start completion, timeout and stop dispatch. In a single-plugin QEMU run, the audio player started with IDs 10 and 11 on separate previews. The captured stereo PCM lasted 55 ms and 130 ms. These checks do not establish speaker output or audio bleed.
+
+On a physical Z50II, the combined card showed no loaded plugins. Rebuilding the directory is still awaiting a camera retest. In one QEMU run with the rebuilt ten-plugin layout, nine workers ran and the battery worker timed out. Keep a backup of the existing card directory and restore it if loading fails.
