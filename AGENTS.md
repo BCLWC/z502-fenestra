@@ -1,109 +1,79 @@
-# AGENTS.md — fenestra-z6iii
+# AGENTS.md — z502-fenestra (Nikon Z50II C 1.03)
 
-本文件对本仓库所有目录生效。中文为主；提交说明用英文（方便提上游）。
+本文件适用于 `BCLWC/z502-fenestra` 仓库全部目录。中文沟通为主；Git 提交说明使用英文 `<type>(<scope>): <imperative summary>`。
 
-## 仓库用途
+## 仓库定位与生态分工
 
-Nikon Z6III（固件 C2.01）的 Fenestra 移植源码：通用 Core/SDK、C2.01 Port、`.wlm` EL0 模块、宿主工具与测试。只有 `src/platform/z63_c201/` 是现行开发与验收入口；若见到 `z63_c202` 目录，那只是历史结构对照，不要在里面改东西。
+本项目将 Fenestra（冻结 Core + 轻薄 Z50II Port + 独立 SDK）移植到 **Nikon Z50II（固件 C 1.03）**，实现卡侧可恢复、默认关闭、仅本次会话生效的 EL0 插件生态。
 
-## 目录结构
+| 仓库 | 职责 |
+|---|---|
+| `BCLWC/z502-fenestra`（本仓） | 通用 Core、Z50II C 1.03 Port、模块服务（EL1）、独立 SDK 导出、宿主测试与架构门禁 |
+| `BCLWC/z502-plugins` | 面向 Z50II 的独立 EL0 `.wlm` 插件源码、宿主测试与离线打包（仅依赖本仓导出的 SDK，不需固件） |
+| `BCLWC/z502-loader` | 一次性 NOR 引导加载器（已冻结，禁止随意改动） |
+| `BCLWC/z50ii-qemu` | 离线全系统 QEMU 模拟器与虚拟 FAT32 SD 卡启动脚本 |
+
+> 注意：`z502` 指 **Nikon Z50II**；参考资料中的 `z52` 指 Nikon Z5II，`z63` 指 Nikon Z6III，切勿混用机型地址或结构体布局。
+
+## 核心目录结构
 
 | 目录 | 内容 |
 |---|---|
-| `src/platform/z63_c201/` | C2.01 Port、菜单、RAW/N-RAW、原生视频菜单、3D LUT、调试桥、照片工具 |
-| `include/`、`core/`、`adapters/`、`src/` | SDK、扩展门禁、绑定、卡调试 FS、平台适配 |
-| `wlm-src/`、`modules/` | EL0 模块源码与构建脚本 |
-| `host/`、`tools/` | 构建入口、出包、验收、读卡 devtools、静态检查 |
-| `tests/` | 宿主回归、编译夹具、前像检查 |
-| `docs/`、`skills/` | 架构、模块开发、调试桥、Agent 工作流 |
+| `src/platform/z50ii_c103/` | Z50II 轻薄平台层（HAL/RTOS/显示/UI 分发/服务分发槽表 `z50ii_ms_stubs.c` 与路由门） |
+| `src/platform/z63_c201/module_services/` | 共享模块服务实现与公开无指针线协议头 `port_abi/port_*.h` |
+| `targets/z50ii-c103-service-registry.json` | **Z50II 服务槽位总登记表**（槽位 1–32，新增任何服务前必须先在此占位） |
+| `targets/z50ii_c103/services/*.json` | 按服务拆分的 Z50II 路由与地址片段（避免多人修改同一大 JSON 产生合并冲突） |
+| `host/` | 构建器（`build_card_fenestra.py`、`export_sdk.py`、`z50ii_service_specs.py`、`toolchain.py`）与架构检查 |
+| `scripts/doctor.py` | 跨平台环境与服务配置一键体检 |
+| `tests/` | 宿主 C 单测、架构 12 条边界门禁、SDK 独立性校验与固件前像检查 |
 
-## 本机工具
+## 本机环境变量契约（不写入仓库）
 
-本机路径不写进仓库。工具位置全部来自环境变量，缺哪个脚本会直接报错并停下：
+本机路径与私钥一律放在 gitignore 的 `AGENTS.host.md` 或 shell 环境中，禁止提交进仓库：
 
-| 变量 | 含义 |
-|---|---|
-| `FENESTRA_LLVM_BIN` | 交叉编译器 bin 目录（`clang`、`ld.lld`、`llvm-nm`、`llvm-objcopy`） |
-| `FENESTRA_Z63_ORIGINAL` | 本地保存的原厂固件镜像，仅供 `card-port` 校验前像；不要提交、不要外传 |
-| `FENESTRA_QEMU_FIXTURES` | QEMU 夹具根目录（`scripts\fenestra_flow.py` 与 `fixtures\fenestra-c201\`），二进制不入库 |
-| `FENESTRA_QEMU` | `qemu-system-aarch64.exe` 路径 |
-| `FENESTRA_QEMU_LOCK` | QEMU 互斥锁文件，默认 `%TEMP%\fenestra-qemu.lock` |
-| `ZFLASHCORE_HOST` | ZFlashCore 的 `mksappatch.py` |
-| `FENESTRA_W1_HIF` | 中文界面字体 `ZH_CN.HIF`，不入库 |
+| 变量 | 用途 | 是否必需 |
+|---|---|---|
+| `FENESTRA_HOST_CC` | 宿主 C 测试编译器（macOS 默认自动优先 `/usr/bin/clang`，避免被交叉 LLVM 遮蔽 `<assert.h>`） | 可选 |
+| `FENESTRA_LLVM_BIN` | AArch64 交叉编译 LLVM `bin` 目录（含 `clang`、`ld.lld`、`llvm-nm`、`llvm-objcopy`） | 构建 Core/Port/WLM 时必需 |
+| `FENESTRA_CLANG` / `FENESTRA_LLD` | 单独覆盖交叉编译器或链接器路径 | 可选 |
+| `FENESTRA_TEST_Z50II_FW`（或 `Z50II_STOCK_EG_103`） | 本机合法持有的 Z50II C 1.03 原厂 EG 固件镜像路径，仅用于前像校验与 Port 构建 | 仅 Port 构建与固件前像测试必需；导出 SDK 与普通宿主测试不需要 |
 
-本机这些变量的实际取值写在 `AGENTS.host.md`（已 gitignore，不会进公开仓）。没有这个文件就向主管要。
+## 常用命令（macOS / Linux / WSL）
 
-## 常用命令
+```sh
+# 1. 环境与服务配置一键体检
+make doctor
 
-在仓库根目录、PowerShell 下执行：
+# 2. 导出独立 SDK（供 z502-plugins 开发，不需要原厂固件）
+make sdk
 
-```powershell
-# 出包：card-core + card-port + 15 个 WLM → <package-dir>\FENESTRA
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 -Worktree . -Out <package-dir>
+# 3. 修改 targets/z50ii_c103/services/*.json 后同步汇总清单并校验
+make sync-specs
+python3 -B host/z50ii_service_specs.py --check
 
-# 统一验收：6 步（含一次 QEMU 冷启）；没有 QEMU 时加 -SkipQemu
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\w1-verify.ps1 -Worktree .
+# 4. 运行核心门禁与宿主回归（macOS 下不会因 LLVM 遮蔽 <assert.h>）
+python3 -B -m unittest -v tests.test_architecture_boundaries tests.test_z50ii_port tests.test_sdk_port_headers
 
-# 中文界面文案与字形检查（独立运行，不在出包流程里）
-python -B tools\menu-lint.py --package <package-dir>\FENESTRA --source . --hif <ZH_CN.HIF>
-
-# 公开闸门：每次提交前必须 0 违规
-python -B tools\check_public_export.py
+# 5. 公开仓库脱敏检查（每次提交前必须 0 违规）
+make check
 ```
 
-`tools\qemu-coldboot.ps1`（QEMU 冷启夹具）正在由另一条工作线编写，落在个人仓 `Z63-Ultra\tools\`，定稿后同步到本仓 `tools\`。在此之前用 `w1-verify.ps1` 的 QEMU 步骤。
+## 硬红线（不可违背）
 
-## 硬约束
+1. **绝不写相机 Flash / NOR / NAND / NVM，不刷机。** 所有功能必须为卡侧内存态（RAM-only），关机或拔卡即恢复原厂。
+2. **新功能默认关闭（default-off）。** 模块冷启动仅注册菜单，显式操作后才绑定服务；关闭、解绑、异常（`DETACH`/`PANIC`）或关机时由 Port 自动完整回滚原厂状态。
+3. **开机 `APP_READY` 之前禁止任何存储卡 I/O。** 开机不自动扫描、不自动加载用户素材（WAV / LUT / 模型）。
+4. **保持 Frozen Card Loader 与 12 条架构边界全绿。** 禁止修改 `host/architecture_baseline.json` 中登记的冻结 Loader 文件或扩大 god-file 复杂度。
+5. **严守证据边界。** 宿主测试、合成 QEMU、标准 QEMU、物理真机四级证据必须分开表述；未在物理 Z50II 上实测的禁止声称真机通过。
+6. **公开仓库零泄漏。** 每次提交前必须通过 `python3 -B tools/check_public_export.py`（0 违规）：禁止提交原厂固件、密钥、本机绝对路径、邮箱、二进制产物、私有日志或临时输出目录。
+7. **分支与推送纪律。** 从 `main` 切主题分支 `<topic>-<yyyymmdd>` 开发，小步独立提交；不直接 push `main`，不强推他人分支，合并由维护者验收后执行。
 
-1. **绝不写相机 Flash/NOR/NAND/NVM，不刷固件。** 任何会向机身内部存储写入的代码、命令、实验都不做，包括"只试一次"。
-2. **不写卡。** 实体卡（`E` 盘）只由主管写。worker 只出包并报包路径；`tools\write-card.ps1` 不要调用。
-3. **新功能默认关。** 新开关在 `core/extension_gate/z63_feature_catalog.c` 里必须带 `Z63_EXT_FLAG_DEFAULT_OFF`（未就绪的用 `HIDDEN`），不得默认开启。
-4. **开机早期禁止卡 I/O。** `APP_READY` 之前不得有卡读写；这条是死规定，没有例外。
-5. **改开机流程必须 QEMU 冷启通过才能出包。** 没有冷启结果就出包，等于没验证。
-6. **不自行 push。** 本地提交可以，推送由主管统筹；公开仓推出去收不回。
-7. **提交前过 `tools/check_public_export.py`。** 本机路径、固件文件名/哈希、`out/` 报告、日志、二进制一律不进仓库。
+## 多人协作新增服务流程
 
-## 提交规范
+1. 先在 `targets/z50ii-c103-service-registry.json` 确认或登记独占槽位号（例如 Slot 20 已预留给 `camera.color.lut`）。
+2. 在 `targets/z50ii_c103/services/<feature>.json` 新增独立路由/地址片段并执行 `make sync-specs`。
+3. 在 `src/platform/z63_c201/module_services/port_abi/port_<feature>.h` 定义无指针纯标量线协议头，并加入 `host/export_sdk.py` 的 `PUBLIC_PORT_HEADERS`。
+4. 在 `src/platform/z50ii_c103/z50ii_ms_stubs.c` 的 `k_z502_slots[]` 声明表登记槽位（以及可选的 `tick` 回调）。
+5. 补齐宿主 C 夹具、前像校验测试、`tests.test_architecture_boundaries`、`tests.test_sdk_port_headers` 与 `make check`。
 
-- 提交小而独立，一个提交只做一件事。
-- 通用 Core/SDK 改动与 Z63 专有改动分开提交，方便把通用部分提上游。
-- 汇报写明：commit、包路径、验证结果（哪一步跑了、哪一步没跑）。没验证的不要写成已验证。
-
-## 已知边界
-
-- 中文文案：`menu-lint.py` 目前在主线上有未清的缺字形项（`烧`、`項` 等），这是全线已知状态；改文案时不要新增缺字形，也不要把 lint 结果写成已通过。
-- `debug_bridge` 在当前 catalog 里是 `default-on`，与"新功能默认关"不一致，是历史遗留，改动前先问主管。
-
-
-## 固件解析参考
-
-开发或修复任何相机功能前，先查组织私有仓 `Make-Z63-Great-Again/Z-Firmware-Analysis` 的 `docs/`，其中收录 ZR、Z6III 等 EXPEED 7 固件解析成果。公开仓只引用文档名，不复制解析产物、密钥、固件镜像或文档原文。
-
-入口文档按用途使用：
-
-- `README`：解析仓总览、范围和证据边界。
-- `FEATURE_MAP`、`FUNCTION_CATALOG`：功能与函数索引。
-- `DIFF_Z63_ZR`：Z63 与 ZR 的差异。
-- `PORTING_ZR_TO_Z63`、`PORTING_PLAN`、`PORTING_GAPS`：移植路径、计划和缺口。
-- `MENU_ENABLE`、`MENU_PORTING`：菜单启用与移植参考。
-
-按主题查阅：
-
-- 色彩：`LOG3G10_CURVE`、`COLOR_LUT_PORT`、`LUT_CONSUMERS`、`DSP_PIPELINE`。
-- 视频格式/R3D：`R3D_PAYLOAD`、`FORMAT_WRITER`、`FORMAT_RECORD_FILL`、`MOVIE_CONTAINERS`、`CODEC_MATRIX`。
-- 照片：`EG_PHOTO_PIPELINE`、`HEVC_STILL_*`、`STILL_CODEC_TASKS`。
-- 陀螺仪：`VR_*`、`EG_VR_VIDEO_METADATA`。
-- 系统：`EG_SYSTEM_RUNTIME`、`STORAGE_PLAYBACK`。
-
-使用文档中已核实的地址前，仍需对目标固件版本重新核对。解析产物、密钥、固件镜像和文档原文不得复制进公开仓，公开仓只引用文档名。
-
-## Collaboration rules
-
-- Use a branch named `<topic>-<yyyymmdd>` from the current `main` or the explicitly documented dependency branch. Keep one theme per pull request.
-- PR descriptions must include background, changed files and behavior, validation (QEMU and/or real camera), and known limitations.
-- Run `tools/check_public_export.py` or this repository's documented public sanitization check before pushing, and require zero findings. Never include `out/`, logs, local absolute paths, private keys, or factory images.
-- Never push `main`, force-push another developer's branch, or merge a pull request. Maintainers decide review and merge.
-- Commit messages use `<type>(<scope>): <imperative summary>`, for example `fix(port): bound APP_READY retry`.
-- Safety rules are mandatory: never write camera Flash, NOR, NAND, or NVM. No card I/O before APP_READY. New features default off. QEMU and host evidence must be labeled separately from real-camera acceptance.
-- Repository roles are separate. `fenestra-z6iii` contains source, Port, Core, and WLM modules. `fenestra-devtools` contains the host debug bridge and deployment tooling. `qemu-z63` contains the offline emulator and fixtures. `Z63-Ultra` contains the public project portal and status documents.
-- Machine-specific paths and credentials belong in the gitignored `AGENTS.host.md`, never in tracked files.
+完整协作指南见 [CONTRIBUTING.md](CONTRIBUTING.md)；面向色彩 LUT / 自定义 Picture Control 的专项架构设计见 [docs/z50ii-lut-architecture.md](docs/z50ii-lut-architecture.md)。

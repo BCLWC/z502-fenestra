@@ -1,0 +1,77 @@
+# Z50II C 1.03 色彩 LUT 与自定义 Picture Control 协作架构指南
+
+本文档面向参与 **Nikon Z50II (C 1.03)** **照片/视频机内直出色彩 LUT / 自定义 Picture Control（`.NP3` / 实时调色）** 开发的协作者与 Port 维护者，明确 EL1（Port）与 EL0（插件）的职责边界、已就绪底层能力、预留服务槽位以及安全红线，让“固件逆向挂载”与“LUT 解析/调色/菜单插件”可以完全并行推进。
+
+---
+
+## 1. 架构分层：谁做什么
+
+Fenestra 严禁 EL0 插件直接访问固件地址或写机身存储。所有 LUT 功能按两层解耦：
+
+| 层级 | 所在仓库 | 负责内容 | 不负责内容 |
+|---|---|---|---|
+| **EL0 插件层**（`lut.wlm`） | `BCLWC/z502-plugins` | SD 卡受限读取（`.cube` / `.np3` / 清单）、格式解析、3D LUT / 1D 曲线 / Picture Control 参数校验与转换、Fenestra 菜单展示、切档/关闭与状态回读、宿主模拟全覆盖测试 | 不包含任何 Z50II 固件地址、不做内存打补丁、不碰硬件寄存器 |
+| **EL1 Port 服务层**（`camera.color.lut`） | `BCLWC/z502-fenestra` | 接收并校验插件暂存的参数/表数据、双缓冲提交到本次会话的运行时色彩/Picture Control 槽位、执行拍摄/录像忙态互锁、在关闭/解绑/异常/关机时自动恢复原厂状态 | 不在 EL1 解析文本 `.cube`、不在开机自动扫卡、不写机身 NVM/Flash |
+
+---
+
+## 2. Z50II 当前已就绪的底层能力
+
+协作者今天即可直接复用以下已验证的基础设施：
+
+1. **菜单系统（`z63.menu` v1 / v2）**：已在 Z50II Port 与 6 个独立插件中跑通，支持分类菜单（Photo / Video / Shooting Assist / System）、选项列表与确认后刷新。
+2. **受限卡侧只读文件访问（`z63.file`）**：
+   - Z50II 轮廓已验证底层 `CARD_OPEN` / `CARD_READ` / `CARD_CLOSE` / `CARD_DIR_OPEN` / `CARD_DIR_NEXT` / `CARD_DIR_CLOSE` / `camera.card.seek64` 接口。
+   - 插件可在 `APP_READY` 之后，以只读方式访问 `A:\FENESTRA\<subdir>\` 下的用户资产（例如 `A:\FENESTRA\LUTS\` 或 `A:\FENESTRA\NP3\`）。
+   - 禁止开机自动扫卡；必须等待用户打开菜单或显式触发后再枚举/读取。
+3. **服务槽位已预留**：
+   - `targets/z50ii-c103-service-registry.json` 已将 **Slot 20** 正式预留给 **`camera.color.lut` v1**（头文件 `port_color_lut.h`）；
+   - Z6III 同源槽位 **Slot 11（`camera.photo.finish`）** 与 **Slot 12（`camera.photo.log`）** 也保持预留，互不冲突。
+   - `src/platform/z50ii_c103/z50ii_ms_stubs.c` 已扩展到 32 槽并支持声明式 `tick` 登记。
+4. **独立 SDK 与宿主 Mock 测试**：
+   - 运行 `make sdk` 即可导出零固件依赖的独立 SDK；插件侧可在不依赖固件镜像的情况下编译宿主测试并验证全部交互与回滚路径。
+
+---
+
+## 3. 两种 EXPEED 7 实现路径与参考基线
+
+同仓库已收录 Z6III 的两套色彩相关研究，可作为 Z50II 逆向与 ABI 设计的直接参考（注意：所有地址必须在 Z50II C 1.03 上独立重核，严禁照抄 Z6III 地址）：
+
+1. **Picture Control / 照片色彩与预设路径**（参考 `docs/z63-c201-photo-color.md`、`src/platform/z63_c201/module_services/photo_finish.c`）：
+   - 关注点：Picture Control 设置键、自定义 Picture Control / `.NP3` 运行时载入槽（RAM 缓存而非写入 NVM 永久槽）、照片与视频共享/独立 Picture Control 键的上下文切换。
+   - 关键约束：绝不覆写机身 NVM 中的原厂/用户永久 Picture Control 槽；所有替换只在 RAM 会话缓冲中生效，并确保选回 Off 或重启后完全还原。
+2. **事务型色彩/曲线/View Assist 通道**（参考 `docs/z63-sdk-services.md` 中的 `camera.video.color` v2、`docs/z63-log-view-assist.md`）：
+   - 采用单一所有者的事务壳模型：**暂存（STAGE）→ 原子提交（COMMIT）→ 一键还原（RESTORE）**，配合双缓冲 RW 缓存和提交前快照。
+   - 当格式/色彩模式不匹配（如非支持的 Tone 模式）、主开关关闭、录像/拍照忙态或任何校验失败时，严格 **fail-closed** 回退原厂路径。
+
+---
+
+## 4. `camera.color.lut` v1 推荐线协议草案（供双方对齐）
+
+Fenestra 单条服务消息上限为 **768 字节**（`FX_SERVICE_BYTES`）。3D LUT（例如 17³ 或 33³）与完整 `.NP3` 块都大于 768 字节，因此建议 `port_color_lut.h` 从第一版起就采用**分片暂存 + 事务提交**协议（零指针、纯定长标量结构）：
+
+| Opcode | 方向 | 语义 |
+|---|---|---|
+| `COLOR_LUT_QUERY` | Plugin → Port | 查询 Port 支持的载荷类型（`1D_CURVE` / `MATRIX_3X3` / `LUT_3D_17` / `NP3_BLOB`）、最大字节数、当前状态、活动 generation 与回滚原因码 |
+| `COLOR_LUT_STAGE_BEGIN` | Plugin → Port | 声明本次载荷类型、总字节数、CRC-32/SHA-256 摘要与目标域（Photo / Video / Both），申请写入后台非活动缓冲 |
+| `COLOR_LUT_STAGE_CHUNK` | Plugin → Port | 按 `(offset, length, bytes[<=640])` 顺序写入分片；越界、乱序或超限立即拒绝 |
+| `COLOR_LUT_COMMIT` | Plugin → Port | 校验完整摘要与忙态互锁（拍照/录像/连拍/AF 忙时返回 `FX_BUSY`），保存原厂快照后原子切换活动指针/参数 |
+| `COLOR_LUT_RESTORE` | Plugin → Port | 立即撤回会话覆盖并恢复提交前原厂快照，释放所有暂存态 |
+
+> 如果后续需要高频实时流式更新（例如每帧动态调色），可在不破坏控制面协议的前提下结合 `core.streams` 共享环缓冲扩展。
+
+---
+
+## 5. 安全红线与验收阶梯
+
+1. **红线**：
+   - 默认 Off，不修改机身 NVM / Flash / 永久 Picture Control 槽。
+   - 任意错误（文件损坏、`.cube` 维度超限、校验失败、服务 `FX_BUSY`）必须保持原厂画面或回到上一次已验证状态，不得让 ISP/DSP 读到半成品缓冲（必须双缓冲 + 校验通过后再切换）。
+   - `DETACH`、`PANIC`、关机回调必须自动执行 `RESTORE`。
+   - `.cube`、`.np3` 测试素材与原厂固件镜像严禁提交到公开仓库（`tools/check_public_export.py` 已拦截 `.cube` 等二进制后缀）。
+2. **建议并行推进顺序**：
+   - **Step 1（对齐 ABI）**：双方定稿 `port_abi/port_color_lut.h`，先在 `z502-fenestra` 合入纯标量头文件 + 双缓冲事务壳（宿主可测，硬件写入钩子可先留 stub 返回 `FX_CAPABILITY` 或 mock 模式）。
+   - **Step 2（并行开发）**：
+     - 协作者在 `z502-plugins` 用独立 SDK 开发 `lut` 插件（`.cube`/`.np3` 解析、数值量化、菜单选单、分片发送、异常回滚），跑通宿主 100% 单元测试。
+     - Port 维护者在 Z50II C 1.03 固件中定位 Picture Control / 色彩管线运行时表与安全互锁位点，写入 `targets/z50ii_c103/services/color_lut.json` 并补齐前像校验。
+   - **Step 3（仿真与真机分级验收）**：先在 `z50ii-qemu` 验证冷启、菜单切换、内存槽位写入与回滚（不代表实拍色彩），最后再单独在物理 Z50II 上验收直出 JPG/NEF/视频色彩与断电恢复。
