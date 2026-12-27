@@ -73,7 +73,11 @@ def new_output(path, *, overwrite=False):
 
 
 def run(command, *args, timeout=180):
-    executable = resolve_cross_tool(str(command))
+    cmd_str = str(command)
+    if cmd_str == sys.executable or (Path(cmd_str).is_absolute() and Path(cmd_str).is_file()):
+        executable = cmd_str
+    else:
+        executable = resolve_cross_tool(cmd_str)
     if not executable:
         raise RuntimeError(f'{command} is required (install LLVM or set FENESTRA_LLVM_BIN)')
     return subprocess.check_output([executable, *map(str, args)], cwd=ROOT, text=True, timeout=timeout)
@@ -658,6 +662,89 @@ def _z50ii_color_lut_defines(spec, original=None):
     return [f'Z502_LUT_STOCK_ENCODE={stock:#x}', f'Z502_LUT_PLACES={places}', 'FX_Z502_MS_COLOR_LUT=20u']
 
 
+def _z50ii_wav_shutter_defines(spec, original=None):
+    """Bind the sound slot table and stock sound settings from firmware tables and code."""
+    wav = spec['wav_shutter']
+    slots, stride = wav['slot_count'], wav['slot_stride']
+    max_pcm, align = wav['max_pcm_bytes'], wav['dma_align']
+    if (slots, stride, max_pcm, align) != (8, 16, 196608, 192):
+        raise ValueError('unexpected wav shutter layout')
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    base, volume = int(wav['slot_base'], 0), int(wav['volume'], 0)
+    if not (lo <= base <= hi - slots * stride and base % 32 == 0 and
+            lo <= volume <= hi - 4 and volume % 4 == 0):
+        raise ValueError('invalid wav shutter slot or volume address')
+    accessor, vacc, play = (int(wav[k], 0) for k in ('slot_accessor', 'volume_accessor', 'play_fn'))
+    if not all(BASE <= at and at % 4 == 0 for at in (accessor, vacc, play)):
+        raise ValueError('invalid wav shutter code address')
+    defines = [
+        f'Z502_WAV_SLOT_BASE={base:#x}', f'Z502_WAV_SLOT_COUNT={slots}',
+        f'Z502_WAV_SLOT_STRIDE={stride}', f'Z502_WAV_VOLUME_ADDR={volume:#x}',
+        f'Z502_WAV_MAX_PCM={max_pcm}', f'Z502_WAV_DMA_ALIGN={align}',
+        f'Z502_WAV_SLOT_ACCESSOR={accessor:#x}', f'Z502_WAV_VOLUME_ACCESSOR={vacc:#x}',
+        f'Z502_WAV_PLAY_FN={play:#x}',
+    ]
+    settings = {}
+    for role, macro in (('enable', 'ENABLE'), ('type', 'TYPE'), ('silent', 'SILENT')):
+        meta = wav[role]
+        setting, pid = int(meta['setting'], 0), int(meta['property'], 0)
+        if not (lo <= setting <= hi - 4 and setting % 4 == 0 and 0 < pid < 1 << 28):
+            raise ValueError(f'invalid wav shutter {role} property')
+        settings[role] = (setting, pid)
+        defines.append(f'Z502_WAV_{macro}_SETTING={setting:#x}')
+
+    if original is not None:
+        def read(at, size):
+            if at < BASE or at + size > BASE + len(original):
+                raise ValueError(f'wav shutter preimage mismatch at {at:#x}')
+            return original[at - BASE:at - BASE + size]
+
+        def check(at, *words):
+            for i, word in enumerate(words):
+                addr = at + 4 * i
+                if read(addr, 4) != struct.pack('<I', word):
+                    raise ValueError(f'wav shutter preimage mismatch at {addr:#x}')
+
+        # Each setting: DSID property number -> group -> 24-byte record holding the RAM word.
+        for setting, pid in settings.values():
+            group = int(wav['property_groups'], 0) + ((pid >> 8) & 255) * 48
+            first, count = struct.unpack('<HH', read(group + 24, 4))
+            if (pid & 255) >= count:
+                raise ValueError(f'wav shutter group preimage mismatch at {group + 24:#x}')
+            entry = int(wav['property_entries'], 0) + (first + (pid & 255)) * 24
+            check(entry, 9, 4, setting & 0xffffffff, setting >> 32)
+        # Sound id -> slot descriptor getter: movz/movk of the slot base and of every slot,
+        # sixteen bytes apart, then ldr x0,[x8]; ret. Each slot is the one the Port redirects.
+        check(accessor, 0x7100681f, 0x54000148, 0xd2875609, 0xf2a87d49, 0xf2c00009, 0x2a0003e8,
+              0xf2e00009, 0xaa1f03e0, 0xf8687928, 0xd61f0100, 0xd65f03c0)
+        # The jump table reaches the slots in this order; together they are all eight.
+        order = (0, 1, 2, 3, 4, 5, 7, 6)
+        if sorted(order) != list(range(slots)):
+            raise ValueError('wav shutter slot order')
+        for i, slot in enumerate(order):
+            addr = base + slot * stride
+            words = [0xd2800008 | ((addr >> 0) & 0xffff) << 5,
+                     0xf2a00008 | ((addr >> 16) & 0xffff) << 5,
+                     0xf2c00008 | ((addr >> 32) & 0xffff) << 5,
+                     0xf2e00008 | ((addr >> 48) & 0xffff) << 5]
+            if i + 1 < slots:
+                words.append(0x14000023 - 5 * i)
+            check(accessor + 0x2c + 0x14 * i, *words)
+        check(accessor + 0x2c + 0x14 * (slots - 1) + 16, 0xf9400100, 0xd65f03c0)
+        # Shutter volume getter: movz/movk of the volume word, ldr w0,[x8]; ret.
+        check(vacc, 0xd2800008 | ((volume >> 0) & 0xffff) << 5,
+              0xf2a00008 | ((volume >> 16) & 0xffff) << 5,
+              0xf2c00008 | ((volume >> 32) & 0xffff) << 5,
+              0xf2e00008 | ((volume >> 48) & 0xffff) << 5, 0xb9400100, 0xd65f03c0)
+        # Sound preview entry: two 16/24-byte heap allocations and the 0x04100051 submit.
+        check(play, 0xf81d0ff6, 0xa90153f5, 0xa9027bf3, 0xaa0103f4, 0x2a0003f5, 0x321d07e0,
+              0x2a1f03e1, 0x97fc1140, 0xaa0003f3, 0xb4000333, 0x321c03e0, 0x2a1f03e1,
+              0x97fc113b, 0xaa0003f6, 0xb4000236, 0xd298ed88, 0xb90002d5, 0xf2a81c48,
+              0xf90006d4, 0xf2c00008, 0x52800a20, 0xf2e00008, 0x72a08200, 0xaa1303e1,
+              0xa9002276, 0x940004cf, 0x36000060, 0x320003e0, 0x14000006, 0xaa1603e0)
+    return defines
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -678,6 +765,7 @@ def _load_module_service_routes(target, original):
         _z50ii_orientation_defines(spec, original)
         _z50ii_highlight_defines(spec, original)
         _z50ii_color_lut_defines(spec, original)
+        _z50ii_wav_shutter_defines(spec, original)
     return out
 
 
@@ -915,6 +1003,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend(_z50ii_highlight_defines(spec, original))
         port_defines.extend(_z50ii_color_lut_defines(spec, original))
+        port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1045,6 +1134,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/lut_table.c',
         'src/platform/z63_c201/module_services/core/color_lut.c',
         'src/platform/z50ii_c103/z50ii_color_lut.c',
+        'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()

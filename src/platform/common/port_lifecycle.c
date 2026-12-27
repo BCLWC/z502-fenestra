@@ -170,6 +170,8 @@ static void loader(void *context) {
             hal->features->on_loader_tick(s);
         uint32_t cur_sd_ep = atomic_load_explicit(&startup->shutdown_epoch, memory_order_acquire);
         if (!fx_startup_service_shutting_down(startup)) {
+            if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire))
+                try_install_menu_if_alive();
             if (cur_sd_ep != last_sd_ep) {
                 /* R96-97: close any shutdown_stop-vs-cancel race on Module Manager. */
                 FxNativeModules *m = atomic_load_explicit(&s->management, memory_order_acquire);
@@ -255,6 +257,7 @@ FxResult fx_port_card_port_attach(void) {
     FxPortState *s = fx_port_ensure_early_state();
     if (!s) return FX_BUDGET;
     fx_port_ensure_loader_started(s);
+    try_install_menu_if_alive();
     FxResult r = wait_boot_ready();
     try_install_menu_if_alive();
     return r;

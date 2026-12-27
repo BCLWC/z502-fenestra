@@ -62,10 +62,10 @@ def resolve_cross_tool(name: str, *, env: dict[str, str] | None = None) -> str |
         for exe in _exe_names(name):
             cand = directory / exe
             if cand.is_file():
-                return str(cand.resolve())
+                return os.path.abspath(cand)
 
     hit = shutil.which(name, path=source.get("PATH"))
-    return str(Path(hit).resolve()) if hit else None
+    return os.path.abspath(hit) if hit else None
 
 
 def resolve_host_cc(*, env: dict[str, str] | None = None) -> str | None:

@@ -28,8 +28,8 @@
       "version": 2,
       "symbol": "fx_z502_wav_shutter_service",
       "header": "port_wav_shutter.h",
-      "status": "in_progress",
-      "owner_branch": "z50ii-wav-shutter-20261227"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/wav_shutter.json"
     },
     {
       "slot": 4,

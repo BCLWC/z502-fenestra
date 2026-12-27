@@ -173,6 +173,20 @@
 #define Z63_HL_VIDEO_SETTING     MS_U64(0xa03f0ef64)
 #endif
 
+/* --- camera.photo.wav_shutter (Z50II slot table) --- */
+#ifndef Z502_WAV_SLOT_BASE
+#define Z502_WAV_SLOT_BASE          MS_U64(0xa03a20360)
+#define Z502_WAV_SLOT_COUNT         MS_U32(8)
+#define Z502_WAV_SLOT_STRIDE        MS_U32(16)
+#define Z502_WAV_VOLUME_ADDR        MS_U64(0xa03a20254)
+#define Z502_WAV_ENABLE_SETTING     MS_U64(0xa03e7cd88)
+#define Z502_WAV_TYPE_SETTING       MS_U64(0xa03e70d28)
+#define Z502_WAV_SILENT_SETTING     MS_U64(0xa03e70d08)
+#define Z502_WAV_PLAY_FN            MS_U64(0x40e2cc14)
+#define Z502_WAV_MAX_PCM            MS_U32(196608)
+#define Z502_WAV_DMA_ALIGN          MS_U32(192)
+#endif
+
 /* --- camera.af.subjects --- */
 #define Z63_AF_TABLE_ADDR        MS_U64(0xa03d927e0)
 #define Z63_AF_RING_ADDR         MS_U64(0xa03d927e8)

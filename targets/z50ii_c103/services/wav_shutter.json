@@ -1,0 +1,26 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "wav_shutter",
+  "routes": [],
+  "section": {
+    "wav_shutter": {
+      "slot_base": "0xa03a20360",
+      "slot_count": 8,
+      "slot_stride": 16,
+      "slot_accessor": "0x40e30064",
+      "volume": "0xa03a20254",
+      "volume_accessor": "0x40e2dc58",
+      "play_fn": "0x40e2cc14",
+      "max_pcm_bytes": 196608,
+      "dma_align": 192,
+      "dsid_names": "0x44b469a8",
+      "dsid_properties": "0x44b488f8",
+      "property_groups": "0x43ecd518",
+      "property_entries": "0x43eb1180",
+      "enable": {"property": "0x220a", "setting": "0xa03e7cd88"},
+      "type": {"property": "0x02001bba", "setting": "0xa03e70d28"},
+      "silent": {"property": "0x06001bb2", "setting": "0xa03e70d08"}
+    }
+  }
+}

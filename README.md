@@ -14,7 +14,7 @@
 
 > 本仓同时保留上游已有目标描述（`zr-c110`、`zr-c200`、`z9-c532`、`z9-c533`、`z63-c201`）与完整边界测试；Z50II C 1.03 为本仓默认目标（`TARGET=z50ii-c103`）。
 
-## Z50II C 1.03 移植特性（`v0.3.3-p4`）
+## Z50II C 1.03 移植特性（`v0.3.4-p5`）
 
 - **声明式目标描述与极薄 HAL 端口**：
   - [`targets/z50ii-c103.json`](targets/z50ii-c103.json)：完整 `fenestra.target-profile/v1` 符号与前像描述（`firmware_tag = 824B1C`，`bytes = 80,017,781`，单 SD 槽 `boot_drive = "A"`）。
@@ -30,6 +30,7 @@
   - `camera.display.grid` v1：默认关闭。`GRID_SET` 可独立设置照片和视频的会话构图线；`GRID_OFF` 表示跟随原厂设置。`GRID_SET_UNLOCK` 显式启用时，将两份原厂菜单从 5 / 7 行临时扩展到 9 行。菜单选择仅在本次会话生效；关闭解锁或释放服务后恢复原菜单和原厂属性读取。
   - `camera.video.orientation` v1 默认关闭。显式选择顺时针 90°、逆时针 90°、180° 或 Auto 后，服务按写入器锁定首帧方向，仅替换视频轨 `tkhd` 的单位显示矩阵，保留原始图像数据。Auto 无有效姿态时沿用原厂矩阵。关闭、解绑或插件故障清理后恢复原厂处理。
   - `camera.exposure.highlight` v1：高光重点测光微调，默认 0。以 1/6 EV 为单位，额外范围 ±2 EV，正常范围内的合计值限制在 ±3 EV。只处理计算副本，不切换测光模式、不保存设置。关闭、解绑或故障清理后恢复原厂微调。
+  - `camera.photo.wav_shutter` v2：自定义快门声（本次会话；独立插件可选最多 8 个实名 WAV 与 1–5 档音量）。Port 把 Z50II 的 8 个动态音效槽描述符临时指向双缓冲 PCM，并临时启用原厂快门声（Type 0、会话音量档位 1–5，默认 5）；静音摄影仍静默，取消静音后恢复目标档位。`CLEAR`、解绑、故障或关机时还原原厂槽位、启用、类型与音量。详见 [`docs/z50ii-wav-shutter.md`](docs/z50ii-wav-shutter.md)。
   - `camera.power.status` v1：读取电源类型、可用的电量百分比及模块的临时阈值。外接电源不返回电池百分比。
   - `module.memory` v1：查询 General 池扣除保留量后的可借空间和最大连续块。当前 EL0 模块不支持实际借用，`BORROW` 返回 `FX_CAPABILITY`；未移植的业务服务也返回 `FX_CAPABILITY`。
   - Z50II 服务路由由 [`targets/z50ii-c103-module-services.json`](targets/z50ii-c103-module-services.json) 声明，并在出包时逐条校验原厂指令前像。
@@ -47,6 +48,7 @@
 - **Boot 2**（复用已持久化 `STARTUP.CFG` 的 SD 卡重启）：Fenestra 自动激活（`activation=1, phase=2, err=0`），EL0 便携模块 `HELLO.WLM` 自动加载并就绪。
 - **Milestone 2B（独立 QEMU 夹具）**：只在虚拟卡上加载测试插件；该多服务启动夹具以 `--budget-ms 2000` 构建，Port 的生产默认超时不变。QMP 确认 module worker 保持 ACTIVE，`menu2.slots` 三行均启用，页面切换后 RAM 解锁仍生效；实际画面显示 Fenestra → Photo 的 Language / Power / Memory 三条状态、About 中的 `Port: v0.3.0-m2b` 以及 `SETUP MENU → Language` 语言列表。以版本 1 打开 `z63.menu`，以 `(2u << 8) | FX_Z63_MENU2_REGISTER` 注册 v2 状态行；插件行不随 Port 默认安装。
 - **高光重点测光**：宿主测试检查服务参数、边界和回收；全系统 QEMU 检查界面、绑定与内存状态。实际曝光效果须用物理相机单独验收。
+- **自定义快门声（`camera.photo.wav_shutter` v2）**：宿主测试检查状态机/ping-pong/静音/音量回读与恢复；`z50ii-qemu` 全系统真实菜单路径验收通过；物理 Z50II 实机试听声音效果验收通过。
 - **尚未验证项**：物理 Z50II 实机刷写与真机冷启/关机恢复、真实 USB/PTP 联机调试会话、Linux Bridge（Z50II 暂未启用 `FX_PTP_LINUX_BRIDGE`）。
 
 ## 从源码构建

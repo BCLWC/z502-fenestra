@@ -11,6 +11,8 @@ const FxZ63ModuleService fx_z63_grid_service = {0};
 const FxZ63ModuleService fx_z63_orientation_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
 const FxZ63ModuleService fx_z502_color_lut_service = {0};
+const FxZ63ModuleService fx_z502_wav_shutter_service = {0};
+void fx_z502_wav_shutter_tick(void) {}
 static int master = 1;
 int fx_z63_port_master_on(void) { return master; }
 
