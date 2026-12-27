@@ -4,6 +4,9 @@
 
 本仓负责共享相机无关 Core（`FENESTRA/BOOT.BIN`）、Z50II C 1.03 平台 Port（`FENESTRA/PORTS/P_824B1C.BIN`）、便携 `.wlm` 模块 SDK、离线宿主构建/校验工具与单元测试。
 
+> [!TIP]
+> **普通用户请直接看 [安装与使用教程](docs/INSTALL-zh.md)**，在 [Releases](https://github.com/BCLWC/z502-fenestra/releases) 下载打包好的卡文件和 Loader，无需自己编译。
+
 ## 三仓协作架构
 
 | 仓库 | 职责 |
