@@ -35,6 +35,8 @@ const FxZ63ModuleService fx_z63_language_service = {0};
 const FxZ63ModuleService fx_z63_orientation_service = {0};
 const FxZ63ModuleService fx_z63_highlight_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
+const FxZ63ModuleService fx_z502_wav_shutter_service = {0};
+void fx_z502_wav_shutter_tick(void) {}
 int fx_z63_port_master_on(void) { return (int)master; }
 void *fx_port_allocate(uint32_t bytes) { return calloc(1, bytes); }
 const volatile uint8_t *fx_test_view(uint64_t addr, uint64_t bytes) {

@@ -10,6 +10,7 @@
 enum {
     Z502_MS_LANGUAGE = 1u,
     Z502_MS_GRID = 2u,
+    Z502_MS_WAV_SHUTTER = 3u,
     Z502_MS_ORIENTATION = 4u,
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_HIGHLIGHT = 6u,
@@ -32,6 +33,8 @@ typedef struct {
 
 extern const Z502ModuleService fx_z63_language_service;
 extern const Z502ModuleService fx_z63_grid_service;
+extern const Z502ModuleService fx_z502_wav_shutter_service;
+extern void fx_z502_wav_shutter_tick(void);
 extern const Z502ModuleService fx_z63_orientation_service;
 extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_highlight_service;
@@ -43,6 +46,7 @@ extern int fx_z63_port_master_on(void);
 static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_LANGUAGE - 1u]      = { &fx_z63_language_service,      0 },
     [Z502_MS_GRID - 1u]          = { &fx_z63_grid_service,          0 },
+    [Z502_MS_WAV_SHUTTER - 1u]   = { &fx_z502_wav_shutter_service,  fx_z502_wav_shutter_tick },
     [Z502_MS_ORIENTATION - 1u]   = { &fx_z63_orientation_service,   0 },
     [Z502_MS_POWER_STATUS - 1u]  = { &fx_z63_power_status_service,  0 },
     [Z502_MS_HIGHLIGHT - 1u]     = { &fx_z63_highlight_service,     0 },

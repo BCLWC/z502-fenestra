@@ -2,53 +2,178 @@
   "schema": "fenestra.module-services-routes/v1",
   "target": "z50ii-c103",
   "routes": [
-    {"site": "0x405af65c", "before": "0x340000a0", "link": false, "symbol": "fx_z502_lang_menu_gate"},
-    {"site": "0x410b621c", "before": "0x54001360", "link": false, "symbol": "fx_z502_lang_allow_gate"},
-    {"site": "0x410b6bec", "before": "0x540000e1", "link": false, "symbol": "fx_z502_lang_init_gate"},
-    {"site": "0x40ce6514", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
-    {"site": "0x40cf1e7c", "before": "0x97ffd0df", "link": true, "symbol": "fx_z63_orientation_copy_gate"},
-    {"site": "0x40cf10f8", "before": "0x94000d69", "link": true, "symbol": "fx_z63_orientation_close"},
-    {"site": "0x40d7e408", "before": "0x97fbe964", "link": true, "symbol": "fx_z63_highlight_rescale", "path": "live"},
-    {"site": "0x40d82ff8", "before": "0x97fbd668", "link": true, "symbol": "fx_z63_highlight_rescale", "path": "shot"},
-    {"site": "0x40d7bea0", "before": "0x97fbf2be", "link": true, "symbol": "fx_z63_highlight_program_gate", "path": "prog"},
-    {"site": "0x4047790c", "before": "0x97fdf611", "link": true, "symbol": "fx_z63_grid_property"},
-    {"site": "0x40477dd8", "before": "0x97fdf4de", "link": true, "symbol": "fx_z63_grid_property"},
-    {"site": "0x405387c4", "before": "0x17faf264", "link": false, "symbol": "fx_z63_grid_write"},
-    {"site": "0x4053e4e4", "before": "0x17fadb1c", "link": false, "symbol": "fx_z63_grid_write"},
-    {"site": "0x40529934", "before": "0x97f99a36", "link": true, "symbol": "fx_z63_grid_photo_parent"},
-    {"site": "0x4052c39c", "before": "0x97f98f9c", "link": true, "symbol": "fx_z63_grid_video_parent"},
-    {"site": "0x405357d8", "before": "0x97f9a8da", "link": true, "symbol": "fx_z63_grid_video_row"},
-    {"site": "0x405300e4", "before": "0x94000006", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x40535868", "before": "0x97ffea25", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x40538850", "before": "0x97ffde2b", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x4053bda4", "before": "0x97ffd0d6", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x4053bf0c", "before": "0x97ffd07c", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x4053e570", "before": "0x97ffc6e3", "link": true, "symbol": "fx_z63_grid_image"},
-    {"site": "0x405300f8", "before": "0x1400001f", "link": false, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4053587c", "before": "0x17ffea3e", "link": false, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4053885c", "before": "0x97ffde46", "link": true, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4053bdb0", "before": "0x97ffd0f1", "link": true, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4053bf18", "before": "0x97ffd097", "link": true, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4053e57c", "before": "0x97ffc6fe", "link": true, "symbol": "fx_z63_grid_title"}
+    {
+      "site": "0x405af65c",
+      "before": "0x340000a0",
+      "link": false,
+      "symbol": "fx_z502_lang_menu_gate"
+    },
+    {
+      "site": "0x410b621c",
+      "before": "0x54001360",
+      "link": false,
+      "symbol": "fx_z502_lang_allow_gate"
+    },
+    {
+      "site": "0x410b6bec",
+      "before": "0x540000e1",
+      "link": false,
+      "symbol": "fx_z502_lang_init_gate"
+    },
+    {
+      "site": "0x4047790c",
+      "before": "0x97fdf611",
+      "link": true,
+      "symbol": "fx_z63_grid_property"
+    },
+    {
+      "site": "0x40477dd8",
+      "before": "0x97fdf4de",
+      "link": true,
+      "symbol": "fx_z63_grid_property"
+    },
+    {
+      "site": "0x405387c4",
+      "before": "0x17faf264",
+      "link": false,
+      "symbol": "fx_z63_grid_write"
+    },
+    {
+      "site": "0x4053e4e4",
+      "before": "0x17fadb1c",
+      "link": false,
+      "symbol": "fx_z63_grid_write"
+    },
+    {
+      "site": "0x40529934",
+      "before": "0x97f99a36",
+      "link": true,
+      "symbol": "fx_z63_grid_photo_parent"
+    },
+    {
+      "site": "0x4052c39c",
+      "before": "0x97f98f9c",
+      "link": true,
+      "symbol": "fx_z63_grid_video_parent"
+    },
+    {
+      "site": "0x405357d8",
+      "before": "0x97f9a8da",
+      "link": true,
+      "symbol": "fx_z63_grid_video_row"
+    },
+    {
+      "site": "0x405300e4",
+      "before": "0x94000006",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x40535868",
+      "before": "0x97ffea25",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x40538850",
+      "before": "0x97ffde2b",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4053bda4",
+      "before": "0x97ffd0d6",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4053bf0c",
+      "before": "0x97ffd07c",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4053e570",
+      "before": "0x97ffc6e3",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x405300f8",
+      "before": "0x1400001f",
+      "link": false,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4053587c",
+      "before": "0x17ffea3e",
+      "link": false,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4053885c",
+      "before": "0x97ffde46",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4053bdb0",
+      "before": "0x97ffd0f1",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4053bf18",
+      "before": "0x97ffd097",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4053e57c",
+      "before": "0x97ffc6fe",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x40ce6514",
+      "before": "0xb9455e88",
+      "link": false,
+      "symbol": "fx_z63_orientation_sample_gate"
+    },
+    {
+      "site": "0x40cf1e7c",
+      "before": "0x97ffd0df",
+      "link": true,
+      "symbol": "fx_z63_orientation_copy_gate"
+    },
+    {
+      "site": "0x40cf10f8",
+      "before": "0x94000d69",
+      "link": true,
+      "symbol": "fx_z63_orientation_close"
+    },
+    {
+      "site": "0x40d7e408",
+      "before": "0x97fbe964",
+      "link": true,
+      "symbol": "fx_z63_highlight_rescale",
+      "path": "live"
+    },
+    {
+      "site": "0x40d82ff8",
+      "before": "0x97fbd668",
+      "link": true,
+      "symbol": "fx_z63_highlight_rescale",
+      "path": "shot"
+    },
+    {
+      "site": "0x40d7bea0",
+      "before": "0x97fbf2be",
+      "link": true,
+      "symbol": "fx_z63_highlight_program_gate",
+      "path": "prog"
+    }
   ],
-  "highlight": {
-    "stock_rescale": "0x40c78998",
-    "program_register": "x23",
-    "metering_offset": "0x1bf0",
-    "dsid_names": "0x44b469a8",
-    "dsid_properties": "0x44b488f8",
-    "property_groups": "0x43ecd518",
-    "property_entries": "0x43eb1180",
-    "photo": {"index": 69, "property": "0x0700052f", "setting": "0xa03e64efc"},
-    "video": {"index": 235, "property": "0x07000f27", "setting": "0xa03e6a234"}
-  },
-  "orientation": {
-    "stock_copy": "0x40ce61f8",
-    "stock_close": "0x40cf469c",
-    "posture_get_id": "0x40c8bc4c",
-    "posture_valid": "0xa02f5fdc8",
-    "posture_word": "0xa02f5fe70"
-  },
   "grid": {
     "mode_addr": "0xa03413bd8",
     "stock_menu": "0x403e2d44",
@@ -80,8 +205,91 @@
     "preview_widget": "0x8dd",
     "photo_title_widget": "0x8d3",
     "video_title_widget": "0x8d4",
-    "preview_res": ["0x12e7", "0x12e9", "0x12e4", "0x12e2", "0x12e6", "0x12e5", "0x12e3", "0x12e8", "0x12ea"],
-    "video_preview_res": ["0x1357", "0x1356", "0x12e4", "0x12e2", "0x12e6", "0x12e5", "0x1358", "0x12e8", "0x12ea"],
-    "title_res": ["0x6d2", "0x6d3", "0x70b", "0x70c", "0x6d4", "0x70d", "0x6d5", "0x6d6", "0x70e"]
+    "preview_res": [
+      "0x12e7",
+      "0x12e9",
+      "0x12e4",
+      "0x12e2",
+      "0x12e6",
+      "0x12e5",
+      "0x12e3",
+      "0x12e8",
+      "0x12ea"
+    ],
+    "video_preview_res": [
+      "0x1357",
+      "0x1356",
+      "0x12e4",
+      "0x12e2",
+      "0x12e6",
+      "0x12e5",
+      "0x1358",
+      "0x12e8",
+      "0x12ea"
+    ],
+    "title_res": [
+      "0x6d2",
+      "0x6d3",
+      "0x70b",
+      "0x70c",
+      "0x6d4",
+      "0x70d",
+      "0x6d5",
+      "0x6d6",
+      "0x70e"
+    ]
+  },
+  "wav_shutter": {
+    "slot_base": "0xa03a20360",
+    "slot_count": 8,
+    "slot_stride": 16,
+    "slot_accessor": "0x40e30064",
+    "volume": "0xa03a20254",
+    "volume_accessor": "0x40e2dc58",
+    "play_fn": "0x40e2cc14",
+    "max_pcm_bytes": 196608,
+    "dma_align": 192,
+    "dsid_names": "0x44b469a8",
+    "dsid_properties": "0x44b488f8",
+    "property_groups": "0x43ecd518",
+    "property_entries": "0x43eb1180",
+    "enable": {
+      "property": "0x220a",
+      "setting": "0xa03e7cd88"
+    },
+    "type": {
+      "property": "0x02001bba",
+      "setting": "0xa03e70d28"
+    },
+    "silent": {
+      "property": "0x06001bb2",
+      "setting": "0xa03e70d08"
+    }
+  },
+  "orientation": {
+    "stock_copy": "0x40ce61f8",
+    "stock_close": "0x40cf469c",
+    "posture_get_id": "0x40c8bc4c",
+    "posture_valid": "0xa02f5fdc8",
+    "posture_word": "0xa02f5fe70"
+  },
+  "highlight": {
+    "stock_rescale": "0x40c78998",
+    "program_register": "x23",
+    "metering_offset": "0x1bf0",
+    "dsid_names": "0x44b469a8",
+    "dsid_properties": "0x44b488f8",
+    "property_groups": "0x43ecd518",
+    "property_entries": "0x43eb1180",
+    "photo": {
+      "index": 69,
+      "property": "0x0700052f",
+      "setting": "0xa03e64efc"
+    },
+    "video": {
+      "index": 235,
+      "property": "0x07000f27",
+      "setting": "0xa03e6a234"
+    }
   }
 }

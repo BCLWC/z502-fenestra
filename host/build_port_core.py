@@ -163,7 +163,8 @@ def _byte_array(value: bytes) -> str:
 
 
 def _llvm_tools() -> tuple[str, str, str, str]:
-    tools = tuple(shutil.which(n) for n in ('clang', 'ld.lld', 'llvm-objcopy', 'llvm-nm'))
+    from toolchain import resolve_cross_tool
+    tools = tuple(resolve_cross_tool(n) for n in ('clang', 'ld.lld', 'llvm-objcopy', 'llvm-nm'))
     if not all(tools):
         raise RuntimeError('LLVM compiler/linker/binutils required')
     return tools  # type: ignore[return-value]

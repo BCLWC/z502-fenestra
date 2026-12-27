@@ -97,10 +97,11 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
             bad = copy.deepcopy(spec)
+            grid_idx = next(i for i, r in enumerate(bad['routes']) if r['symbol'].startswith('fx_z63_grid_'))
             if change == 'missing':
-                bad['routes'].pop()
+                bad['routes'].pop(grid_idx)
             elif change == 'link':
-                bad['routes'][-1]['link'] = not bad['routes'][-1]['link']
+                bad['routes'][grid_idx]['link'] = not bad['routes'][grid_idx]['link']
             else:
                 bad['grid']['stock_property'] = bad['grid']['stock_write']
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -180,6 +181,36 @@ class Z50IIPortContractTests(unittest.TestCase):
         self._run_service('highlight', bcf._z50ii_highlight_defines,
                           ['highlight_metering.c', 'core/highlight_metering.c'])
 
+    def test_wav_shutter_route_contract(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_wav_shutter_defines(spec))
+        self.assertEqual(int(defs['Z502_WAV_SLOT_BASE'], 0), 0xa03a20360)
+        self.assertEqual(int(defs['Z502_WAV_VOLUME_ADDR'], 0), 0xa03a20254)
+        for role, setting in (('enable', 0xa03e7cd88), ('type', 0xa03e70d28), ('silent', 0xa03e70d08)):
+            self.assertEqual(int(spec['wav_shutter'][role]['setting'], 0), setting)
+            self.assertEqual(int(defs['Z502_WAV_' + role.upper() + '_SETTING'], 0), setting)
+        self.assertEqual(int(defs['Z502_WAV_MAX_PCM'], 0), 196608)
+        self.assertEqual(int(defs['Z502_WAV_DMA_ALIGN'], 0), 192)
+        wav = spec['wav_shutter']
+        for key, val in [('slot_count', 7), ('slot_stride', 8), ('max_pcm_bytes', 2048), ('dma_align', 64),
+                         ('slot_base', hex(int(wav['slot_base'], 0) + 4)),
+                         ('volume', hex(int(wav['volume'], 0) + 2)),
+                         ('slot_accessor', hex(int(wav['slot_accessor'], 0) + 2)),
+                         ('volume_accessor', '0x40000000'), ('play_fn', '0x40000000')]:
+            bad = copy.deepcopy(spec)
+            bad['wav_shutter'][key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_wav_shutter_defines(bad)
+        for role in ('enable', 'type', 'silent'):
+            for key, val in (('property', '0x0'), ('setting', hex(int(wav[role]['setting'], 0) + 2))):
+                bad = copy.deepcopy(spec)
+                bad['wav_shutter'][role][key] = val
+                with self.subTest(role=role, key=key), self.assertRaises(ValueError):
+                    bcf._z50ii_wav_shutter_defines(bad)
+
+    def test_wav_shutter_dispatch_and_rollback(self) -> None:
+        self._run_service('wav_shutter', bcf._z50ii_wav_shutter_defines, ['wav_shutter.c'])
+
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
@@ -241,6 +272,37 @@ class Z50IIPortContractTests(unittest.TestCase):
                     bcf._load_module_service_routes('z50ii-c103', changed)
                 changed[addr - BASE] ^= 1
 
+        wav = spec['wav_shutter']
+        wav_words = []
+        for role in ('enable', 'type', 'silent'):
+            pid = int(wav[role]['property'], 0)
+            group = int(wav['property_groups'], 0) + ((pid >> 8) & 255) * 48
+            first = struct.unpack_from('<H', data, group + 24 - BASE)[0]
+            entry = int(wav['property_entries'], 0) + (first + (pid & 255)) * 24
+            wav_words.extend((group + 24, entry, entry + 4, entry + 8, entry + 12))
+        acc, vacc, play = (int(wav[k], 0) for k in ('slot_accessor', 'volume_accessor', 'play_fn'))
+        wav_words.extend(range(acc, acc + 0xd0, 4))
+        wav_words.extend(range(vacc, vacc + 24, 4))
+        wav_words.extend(range(play, play + 120, 4))
+        for role in ('enable', 'type', 'silent'):
+            for key in ('property', 'setting'):
+                bad = copy.deepcopy(spec)
+                bad['wav_shutter'][role][key] = wav['type' if role == 'enable' else 'enable'][key]
+                with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                    bcf._z50ii_wav_shutter_defines(bad, data)
+        for key, delta in (('slot_base', 0x20), ('volume', 4), ('slot_accessor', 4),
+                           ('volume_accessor', 4), ('play_fn', 4)):
+            bad = copy.deepcopy(spec)
+            bad['wav_shutter'][key] = hex(int(wav[key], 0) + delta)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                bcf._z50ii_wav_shutter_defines(bad, data)
+        for addr in wav_words:
+            with self.subTest(wav_shutter=hex(addr)):
+                changed[addr - BASE] ^= 1
+                with self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                    bcf._load_module_service_routes('z50ii-c103', changed)
+                changed[addr - BASE] ^= 1
+
     def test_grid_session_dispatch_and_rollback(self) -> None:
         self._run_service('grid', bcf._z50ii_grid_defines, ['core/grid.c'])
 
@@ -255,6 +317,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         slots = {entry['slot']: entry for entry in reg['services']}
         self.assertEqual(slots[1]['binding'], 'camera.system.language')
         self.assertEqual(slots[2]['binding'], 'camera.display.grid')
+        self.assertEqual(slots[3]['binding'], 'camera.photo.wav_shutter')
+        self.assertEqual(slots[3]['status'], 'active')
         self.assertEqual(slots[4]['binding'], 'camera.video.orientation')
         self.assertEqual(slots[6]['binding'], 'camera.exposure.highlight')
         self.assertEqual(slots[16]['binding'], 'module.memory')
@@ -289,8 +353,8 @@ class Z50IIPortContractTests(unittest.TestCase):
             fake_host.write_text('#!/bin/sh\nexit 0\n', encoding='ascii')
             fake_host.chmod(0o755)
             env = {'FENESTRA_LLVM_BIN': str(fake_bin), 'FENESTRA_HOST_CC': str(fake_host), 'PATH': ''}
-            self.assertEqual(toolchain.resolve_cross_tool('ld.lld', env=env), str(fake_bin.resolve() / 'ld.lld'))
-            self.assertEqual(toolchain.resolve_cross_tool('llvm-nm', env=env), str(fake_bin.resolve() / 'llvm-nm'))
+            self.assertEqual(toolchain.resolve_cross_tool('ld.lld', env=env), os.path.abspath(fake_bin / 'ld.lld'))
+            self.assertEqual(toolchain.resolve_cross_tool('llvm-nm', env=env), os.path.abspath(fake_bin / 'llvm-nm'))
             self.assertEqual(toolchain.resolve_host_cc(env=env), str(fake_host.resolve()))
 
     def _run_service(self, name, defines, sources) -> None:
@@ -353,6 +417,26 @@ class Z50IIPortContractTests(unittest.TestCase):
                 actions = ptr(events + i * 8)
                 self.assertIn(int(grid[mode + '_select'], 0),
                               [ptr(actions + j * 32 + 8) for j in range(16)])
+
+    def test_port_lifecycle_menu_attach_retry_contract(self) -> None:
+        src = (ROOT / 'src/platform/common/port_lifecycle.c').read_text(encoding='utf-8')
+        # 1) Early attach before wait_boot_ready() and post-settle retry after it.
+        attach_pos = src.index('FxResult fx_port_card_port_attach(void)')
+        attach_body = src[attach_pos:src.index('#endif', attach_pos)]
+        first_try = attach_body.index('try_install_menu_if_alive();')
+        wait_pos = attach_body.index('wait_boot_ready();')
+        second_try = attach_body.index('try_install_menu_if_alive();', wait_pos)
+        self.assertLess(first_try, wait_pos)
+        self.assertGreater(second_try, wait_pos)
+        # 2) Periodic retry in loader() while menu_attached == 0, strictly inside !shutting_down guard.
+        loader_pos = src.index('static void loader(void *context)')
+        loader_end = src.index('void fx_port_ensure_loader_started(', loader_pos)
+        loader_body = src[loader_pos:loader_end]
+        sd_guard = loader_body.index('if (!fx_startup_service_shutting_down(startup))')
+        retry_pos = loader_body.index('try_install_menu_if_alive();', sd_guard)
+        self.assertIn('menu_attached', loader_body[sd_guard:retry_pos])
+        # 3) try_install_menu_if_alive() remains gated by !fx_card_port_boot_aborted().
+        self.assertIn('if (!fx_card_port_boot_aborted()) fx_port_try_install_menu();', src)
 
     def test_inspectors_pass_and_reject_corrupted_z50ii_firmware(self) -> None:
         fw_path = _z50ii_fw_path()

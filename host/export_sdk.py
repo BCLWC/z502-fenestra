@@ -129,6 +129,8 @@ def export(output,*,overwrite=False):
         'Keep orientation Off until the user chooses a direction. '
         'Port v0.3.3-p4 adds `camera.exposure.highlight` v1 via `port_highlight_metering.h`. '
         'Only add a session offset on explicit opt-in; the stock metering mode is unchanged. '
+        'Port v0.3.4-p5 adds `camera.photo.wav_shutter` v2 via `port_wav_shutter.h` on Z50II C 1.03. '
+        'It accepts 48 kHz stereo 16-bit PCM up to 1.024 s, is session only and restores the stock sound on stop. '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'
