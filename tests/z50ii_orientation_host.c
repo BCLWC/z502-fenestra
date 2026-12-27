@@ -8,6 +8,7 @@
 const FxZ63ModuleService fx_z63_power_status_service = {0};
 const FxZ63ModuleService fx_z63_language_service = {0};
 const FxZ63ModuleService fx_z63_grid_service = {0};
+const FxZ63ModuleService fx_z63_highlight_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
 static int master = 1;
 int fx_z63_port_master_on(void) { return master; }

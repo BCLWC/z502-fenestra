@@ -484,7 +484,7 @@ def _z50ii_orientation_defines(spec, original=None):
                'fx_z63_orientation_copy_gate': 'copy',
                'fx_z63_orientation_close': 'close'}
     sites = {}
-    defines = ['FX_ORIENTATION_GATES_ONLY=1']
+    defines = ['FX_ORIENTATION_HIGHLIGHT_GATES_ONLY=1']
     for row in spec['routes']:
         symbol = row['symbol']
         if not symbol.startswith('fx_z63_orientation_'):
@@ -547,6 +547,91 @@ def _z50ii_orientation_defines(spec, original=None):
     return defines
 
 
+def _z50ii_highlight_defines(spec, original=None):
+    """Bind only the two fourth-slot copies and the mode-selected program copy."""
+    hl = spec['highlight']
+    base_reg, offset = hl['program_register'], int(hl['metering_offset'], 0)
+    if (base_reg, offset) != ('x23', 0x1bf0):
+        raise ValueError('unexpected highlight program layout')
+    defines = [f'Z63_HL_PROG_BASE={base_reg}', f'Z63_HL_METER_OFFSET={offset:#x}']
+    rescale = int(hl['stock_rescale'], 0)
+    defines.append(f'Z63_HL_STOCK_RESCALE={rescale:#x}')
+    sites = {}
+    for row in spec['routes']:
+        if not row['symbol'].startswith('fx_z63_highlight_'):
+            continue
+        name = row.get('path')
+        site, word = int(row['site'], 0), int(row['before'], 0)
+        target = 'program_gate' if name == 'prog' else 'rescale'
+        if (name not in ('live', 'shot', 'prog') or name in sites or site in sites.values()
+                or site < BASE or site % 4 or rescale < BASE or rescale % 4
+                or row['symbol'] != 'fx_z63_highlight_' + target
+                or row['link'] is not True or row.get('call_gate')
+                or not 0 <= word < 1 << 32 or branch(site, rescale, True) != struct.pack('<I', word)):
+            raise ValueError(f'invalid highlight route at {site:#x}')
+        sites[name] = site
+        defines.extend((f'Z63_HL_{name.upper()}_SITE={site:#x}', f'Z63_HL_{name.upper()}_STOCK={word:#x}'))
+    if len(sites) != 3:
+        raise ValueError('incomplete highlight routes')
+
+    def read(at, size):
+        if at < BASE or at + size > BASE + len(original):
+            raise ValueError(f'highlight preimage mismatch at {at:#x}')
+        return original[at - BASE:at - BASE + size]
+
+    def check(at, *words):
+        for i, word in enumerate(words):
+            addr = at + 4 * i
+            if read(addr, 4) != struct.pack('<I', word):
+                raise ValueError(f'highlight preimage mismatch at {addr:#x}')
+
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    for kind, suffix in (('photo', b''), ('video', b'Movie')):
+        meta = hl[kind]
+        setting, pid = int(meta['setting'], 0), int(meta['property'], 0)
+        if not (lo <= setting <= hi - 4 and setting % 4 == 0 and pid >> 16 == 0x0700):
+            raise ValueError(f'invalid highlight {kind} property')
+        defines.append(f'Z63_HL_{kind.upper()}_SETTING={setting:#x}')
+        if original is not None:
+            # Resolve the DSID name and numeric property in parallel tables, then
+            # follow the firmware's group / 24-byte record lookup to the RAM word.
+            idx = meta['index']
+            name = b'eDSID_Setting_MeasureMode' + suffix + b'\0'
+            label = int.from_bytes(read(int(hl['dsid_names'], 0) + 8 * idx, 8), 'little')
+            if read(label, len(name)) != name:
+                raise ValueError(f'highlight name preimage mismatch at {label:#x}')
+            check(int(hl['dsid_properties'], 0) + idx * 4, pid)
+            group = int(hl['property_groups'], 0) + ((pid >> 8) & 255) * 48
+            first, count = struct.unpack('<HH', read(group + 24, 4))
+            if (pid & 255) >= count:
+                raise ValueError(f'highlight group preimage mismatch at {group + 24:#x}')
+            entry = int(hl['property_entries'], 0) + (first + (pid & 255)) * 24
+            check(entry, 9, 4, setting & 0xffffffff, setting >> 32)
+
+    if original is not None:
+        # Both tables: fourth fraction (+0x1e68/6c), unit 192, destination
+        # at table+0x4c. Each call preimage must also target the stock scaler.
+        for row in spec['routes']:
+            if row['symbol'].startswith('fx_z63_highlight_'):
+                check(int(row['site'], 0), int(row['before'], 0))
+        check(sites['live'] - 20, 0xb95e6aa8, 0x910062c1, 0xb95e6ea9, 0x321a07e0, 0x290326c8)
+        check(sites['shot'] - 24, 0xf94002c8, 0x910132a1, 0x321a07e0, 0xb95e6909, 0xb95e6d08, 0x2909a2a9)
+        # Program: [x23] -> mode. Only enum 3 selects the fourth fraction.
+        # Verify all paths through the join, including the writeback to x20+24.
+        check(sites['prog'] - 108,
+              0xf94002e8, 0x321f03eb, 0xb95e090a, 0xb9400109 | (offset // 4 << 10),
+              0x7100155f, 0x1a8b314a, 0x71000d3f, 0xb9035aaa, 0x540000e0,
+              0x7100093f, 0x54000100, 0x35000149, 0xb95e5509, 0xb95e5108,
+              0x14000009, 0xb95e6d09, 0xb95e6908, 0x14000006, 0xb95e6509,
+              0xb95e6108, 0x14000003, 0xb95e5d09, 0xb95e5908, 0xaa1403e1,
+              0x321a07e0, 0xb3607d28, 0xf8018c28)
+        check(rescale, 0x2a0003e8, 0x2a1f03e0, 0x7110011f, 0x5400024c, 0x3100051f,
+              0x54000200, 0xb9400029, 0x2a1f03e0, 0x3100053f, 0x54000180, 0x7110013f,
+              0x5400014c, 0x6b08013f, 0x54000061, 0x320003e0, 0xd65f03c0,
+              0xb940042a, 0x320003e0, 0x1b087d4a, 0x1ac90d49, 0x29002428, 0xd65f03c0)
+    return defines
+
+
 def _load_module_service_routes(target, original):
     spec_path = ROOT / f'targets/{target}-module-services.json'
     spec = json.loads(spec_path.read_text(encoding='utf-8'))
@@ -562,6 +647,7 @@ def _load_module_service_routes(target, original):
         out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex(), call_gate=bool(row.get('call_gate', False))))
     if target == 'z50ii-c103':
         _z50ii_orientation_defines(spec, original)
+        _z50ii_highlight_defines(spec, original)
     return out
 
 
@@ -797,6 +883,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text(encoding='utf-8'))
         port_defines.extend(_z50ii_grid_defines(spec))
         port_defines.extend(_z50ii_orientation_defines(spec))
+        port_defines.extend(_z50ii_highlight_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -922,6 +1009,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/orientation.c',
         'src/platform/z63_c201/module_services/core/video_orientation.c',
         'src/platform/z63_c201/module_services/gates.S',
+        'src/platform/z63_c201/module_services/highlight_metering.c',
+        'src/platform/z63_c201/module_services/core/highlight_metering.c',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()

@@ -11,7 +11,7 @@
 99: .quad \target
 .endm
 
-#ifndef FX_ORIENTATION_GATES_ONLY
+#ifndef FX_ORIENTATION_HIGHLIGHT_GATES_ONLY
 .macro ENTRY_GATE name, service, next, first:vararg
 .p2align 2
 .global \name
@@ -99,7 +99,7 @@ fx_z63_orientation_copy_gate:
     b fx_z63_orientation_copy
 .size fx_z63_orientation_copy_gate, .-fx_z63_orientation_copy_gate
 
-#ifndef FX_ORIENTATION_GATES_ONLY
+#ifndef FX_ORIENTATION_HIGHLIGHT_GATES_ONLY
 .p2align 2
 .global fx_z63_lang_menu_gate
 .type fx_z63_lang_menu_gate,%function
@@ -149,16 +149,18 @@ fx_z63_lang_init_gate:
 1:  ldp x0, x1, [sp], #16
 2:  PIE_JUMP Z63_LANG_INIT_RESUME
 .size fx_z63_lang_init_gate, .-fx_z63_lang_init_gate
+#endif
 
 .p2align 2
 .global fx_z63_highlight_program_gate
 .type fx_z63_highlight_program_gate,%function
 fx_z63_highlight_program_gate:
-    ldr x2, [x24]
-    ldr w2, [x2, #0x1c10]
+    ldr x2, [Z63_HL_PROG_BASE]
+    ldr w2, [x2, #Z63_HL_METER_OFFSET]
     b fx_z63_highlight_program
 .size fx_z63_highlight_program_gate, .-fx_z63_highlight_program_gate
 
+#ifndef FX_ORIENTATION_HIGHLIGHT_GATES_ONLY
 /* === Milestone 3A PIE-safe gates === */
 
 .p2align 2

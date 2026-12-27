@@ -89,8 +89,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 3)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 25)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 6)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 28)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -105,7 +105,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bcf._z50ii_grid_defines(bad)
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
-            if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_')):
+            if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -147,13 +147,44 @@ class Z50IIPortContractTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 bcf._z50ii_orientation_defines(bad)
 
+    def test_highlight_route_contract(self) -> None:
+        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_highlight_defines(spec))
+        self.assertEqual(defs['Z63_HL_PROG_BASE'], 'x23')
+        self.assertEqual(int(defs['Z63_HL_METER_OFFSET'], 0), 0x1bf0)
+        for i, row in enumerate(spec['routes']):
+            if not row['symbol'].startswith('fx_z63_highlight_'):
+                continue
+            for change in ('missing', 'duplicate', 'link', 'symbol', 'path', 'before', 'call_gate'):
+                bad = copy.deepcopy(spec)
+                routes = bad['routes']
+                if change == 'missing':
+                    routes.pop(i)
+                elif change == 'duplicate':
+                    routes.append(row)
+                else:
+                    routes[i][change] = dict(link=False, symbol='fx_z63_highlight_wrong', path='none',
+                                             before=hex(int(row['before'], 0) ^ 1), call_gate=True)[change]
+                with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
+                    bcf._z50ii_highlight_defines(bad)
+        for key, val in [('program_register', 'x24'), ('metering_offset', '0x1c10'),
+                         ('stock_rescale', hex(int(spec['highlight']['stock_rescale'], 0) + 4))]:
+            bad = copy.deepcopy(spec)
+            bad['highlight'][key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_highlight_defines(bad)
+
+    def test_highlight_dispatch_and_rollback(self) -> None:
+        self._run_service('highlight', bcf._z50ii_highlight_defines,
+                          ['highlight_metering.c', 'core/highlight_metering.c'])
+
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 25)
+        self.assertEqual(len(routes), 28)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -180,6 +211,33 @@ class Z50IIPortContractTests(unittest.TestCase):
             bad['orientation'][key] = hex(int(spec['orientation'][key], 0) + 4)
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
                 bcf._z50ii_orientation_defines(bad, data)
+
+        hl = spec['highlight']
+        sites = {r['path']: int(r['site'], 0) for r in spec['routes'] if 'path' in r}
+        scaler = int(hl['stock_rescale'], 0)
+        words = list(range(scaler, scaler + 88, 4))
+        for role, size in (('prog', 108), ('live', 20), ('shot', 24)):
+            words.extend(range(sites[role] - size, sites[role], 4))
+        for role in ('photo', 'video'):
+            prop = hl[role]
+            pid = int(prop['property'], 0)
+            group = int(hl['property_groups'], 0) + ((pid >> 8) & 255) * 48
+            first = struct.unpack_from('<H', data, group + 24 - BASE)[0]
+            entry = int(hl['property_entries'], 0) + (first + (pid & 255)) * 24
+            words.extend((int(hl['dsid_names'], 0) + prop['index'] * 8,
+                          int(hl['dsid_properties'], 0) + prop['index'] * 4, group + 24,
+                          entry, entry + 4, entry + 8, entry + 12))
+            for key in ('index', 'property', 'setting'):
+                bad = copy.deepcopy(spec)
+                bad['highlight'][role][key] = hl['video' if role == 'photo' else 'photo'][key]
+                with self.subTest(role=role, key=key), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                    bcf._z50ii_highlight_defines(bad, data)
+        for addr in words:
+            with self.subTest(highlight=hex(addr)):
+                changed[addr - BASE] ^= 1
+                with self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                    bcf._load_module_service_routes('z50ii-c103', changed)
+                changed[addr - BASE] ^= 1
 
     def test_grid_session_dispatch_and_rollback(self) -> None:
         self._run_service('grid', bcf._z50ii_grid_defines, ['core/grid.c'])

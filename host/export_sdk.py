@@ -127,6 +127,8 @@ def export(output,*,overwrite=False):
         '`port_grid.h`, `port_language.h`, `port_power_status.h` and `port_module_memory.h` (query only). '
         'Port v0.3.2-p3 adds `camera.video.orientation` v1 via `port_orientation.h`. '
         'Keep orientation Off until the user chooses a direction. '
+        'Port v0.3.3-p4 adds `camera.exposure.highlight` v1 via `port_highlight_metering.h`. '
+        'Only add a session offset on explicit opt-in; the stock metering mode is unchanged. '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'

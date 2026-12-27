@@ -8,6 +8,9 @@
     {"site": "0x40ce6514", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
     {"site": "0x40cf1e7c", "before": "0x97ffd0df", "link": true, "symbol": "fx_z63_orientation_copy_gate"},
     {"site": "0x40cf10f8", "before": "0x94000d69", "link": true, "symbol": "fx_z63_orientation_close"},
+    {"site": "0x40d7e408", "before": "0x97fbe964", "link": true, "symbol": "fx_z63_highlight_rescale", "path": "live"},
+    {"site": "0x40d82ff8", "before": "0x97fbd668", "link": true, "symbol": "fx_z63_highlight_rescale", "path": "shot"},
+    {"site": "0x40d7bea0", "before": "0x97fbf2be", "link": true, "symbol": "fx_z63_highlight_program_gate", "path": "prog"},
     {"site": "0x4047790c", "before": "0x97fdf611", "link": true, "symbol": "fx_z63_grid_property"},
     {"site": "0x40477dd8", "before": "0x97fdf4de", "link": true, "symbol": "fx_z63_grid_property"},
     {"site": "0x405387c4", "before": "0x17faf264", "link": false, "symbol": "fx_z63_grid_write"},
@@ -28,6 +31,17 @@
     {"site": "0x4053bf18", "before": "0x97ffd097", "link": true, "symbol": "fx_z63_grid_title"},
     {"site": "0x4053e57c", "before": "0x97ffc6fe", "link": true, "symbol": "fx_z63_grid_title"}
   ],
+  "highlight": {
+    "stock_rescale": "0x40c78998",
+    "program_register": "x23",
+    "metering_offset": "0x1bf0",
+    "dsid_names": "0x44b469a8",
+    "dsid_properties": "0x44b488f8",
+    "property_groups": "0x43ecd518",
+    "property_entries": "0x43eb1180",
+    "photo": {"index": 69, "property": "0x0700052f", "setting": "0xa03e64efc"},
+    "video": {"index": 235, "property": "0x07000f27", "setting": "0xa03e6a234"}
+  },
   "orientation": {
     "stock_copy": "0x40ce61f8",
     "stock_close": "0x40cf469c",

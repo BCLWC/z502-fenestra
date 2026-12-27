@@ -159,6 +159,9 @@
 #endif
 
 /* --- camera.exposure.highlight --- */
+#ifndef Z63_HL_LIVE_SITE
+#define Z63_HL_PROG_BASE         x24
+#define Z63_HL_METER_OFFSET      0x1c10
 #define Z63_HL_LIVE_SITE         MS_U64(0x40d82ddc)
 #define Z63_HL_LIVE_STOCK        MS_U32(0x97fbce00)
 #define Z63_HL_SHOT_SITE         MS_U64(0x40d88578)
@@ -168,6 +171,7 @@
 #define Z63_HL_STOCK_RESCALE     MS_U64(0x40c765dc)
 #define Z63_HL_PHOTO_SETTING     MS_U64(0xa03f09dac)
 #define Z63_HL_VIDEO_SETTING     MS_U64(0xa03f0ef64)
+#endif
 
 /* --- camera.af.subjects --- */
 #define Z63_AF_TABLE_ADDR        MS_U64(0xa03d927e0)
