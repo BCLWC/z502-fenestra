@@ -98,6 +98,7 @@ PUBLIC_PORT_HEADERS = (
     'port_orientation.h',
     'port_photo_finish.h',
     'port_power_status.h',
+    'port_rec_beep.h',
     'port_record_sound.h',
     'port_scene_view.h',
     'port_stabilizer_guide.h',
@@ -131,6 +132,8 @@ def export(output,*,overwrite=False):
         'Only add a session offset on explicit opt-in; the stock metering mode is unchanged. '
         'Port v0.3.4-p5 adds `camera.photo.wav_shutter` v2 via `port_wav_shutter.h` on Z50II C 1.03. '
         'It accepts 48 kHz stereo 16-bit PCM up to 1.024 s, is session only and restores the stock sound on stop. '
+        'Slot 21 adds `camera.video.rec_beep` v1 via `port_rec_beep.h` on Z50II C 1.03 for session-only '
+        'video recording start/stop chimes using the camera built-in beep sounds (default Off). '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'

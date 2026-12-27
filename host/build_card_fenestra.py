@@ -721,6 +721,94 @@ def _z50ii_wav_shutter_defines(spec, original=None):
     return defines
 
 
+def _z50ii_rec_beep_defines(spec, original=None):
+    """Bind the StartMovieRec call hook, recording state words, and direct beep player."""
+    rb = spec['rec_beep']
+    routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_rec_beep_start_cmd']
+    if len(routes) != 1:
+        raise ValueError('unexpected rec_beep route count')
+    row = routes[0]
+    site, before = int(row['site'], 0), int(row['before'], 0)
+    if not row.get('link') or row.get('call_gate'):
+        raise ValueError('rec_beep route must be a direct link call')
+    cmd_fn = int(rb['movie_cmd_fn'], 0)
+    expected_bl = 0x94000000 | (((cmd_fn - site) >> 2) & 0x03ffffff)
+    if before != expected_bl or site % 4 != 0 or cmd_fn < BASE or cmd_fn % 4 != 0:
+        raise ValueError('invalid rec_beep start route or movie_cmd_fn')
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    mv_state = int(rb['movie_rec_state'], 0)
+    au_state = int(rb['audio_rec_state'], 0)
+    busy_state = int(rb['audio_busy_state'], 0)
+    vol_addr = int(rb['beep_volume'], 0)
+    for addr in (mv_state, au_state, busy_state, vol_addr):
+        if not (lo <= addr <= hi - 4 and addr % 4 == 0):
+            raise ValueError(f'invalid rec_beep RAM address {addr:#x}')
+    mv_acc = int(rb['movie_rec_accessor'], 0)
+    au_acc = int(rb['audio_rec_accessor'], 0)
+    busy_chk = int(rb['audio_busy_check'], 0)
+    vol_acc = int(rb['beep_volume_accessor'], 0)
+    play_fn = int(rb['play_fn'], 0)
+    delay_fn = int(rb['task_delay_fn'], 0)
+    for addr in (mv_acc, au_acc, busy_chk, vol_acc, play_fn, delay_fn):
+        if addr < BASE or addr % 4 != 0:
+            raise ValueError(f'invalid rec_beep code address {addr:#x}')
+    if delay_fn != int(TARGETS['z50ii-c103']['port']['TASK_DELAY']):
+        raise ValueError('rec_beep task_delay_fn does not match Z50II TASK_DELAY')
+
+    defines = [
+        f'Z502_RECBEEP_START_SITE={site:#x}',
+        f'Z502_RECBEEP_START_STOCK={before:#x}',
+        f'Z502_RECBEEP_MOVIE_CMD={cmd_fn:#x}',
+        f'Z502_RECBEEP_MOVIE_STATE={mv_state:#x}',
+        f'Z502_RECBEEP_AUDIO_REC_STATE={au_state:#x}',
+        f'Z502_RECBEEP_AUDIO_BUSY_STATE={busy_state:#x}',
+        f'Z502_RECBEEP_VOLUME_ADDR={vol_addr:#x}',
+        f'Z502_RECBEEP_PLAY_FN={play_fn:#x}',
+        f'Z502_RECBEEP_TASK_DELAY={delay_fn:#x}',
+    ]
+
+    if original is not None:
+        def read(at, size):
+            if at < BASE or at + size > BASE + len(original):
+                raise ValueError(f'rec_beep preimage mismatch at {at:#x}')
+            return original[at - BASE:at - BASE + size]
+
+        def check(at, *words):
+            for i, word in enumerate(words):
+                addr = at + 4 * i
+                if read(addr, 4) != struct.pack('<I', word):
+                    raise ValueError(f'rec_beep preimage mismatch at {addr:#x}')
+
+        def mov64(rd, val):
+            return (
+                0xd2800000 | rd | (((val >> 0) & 0xffff) << 5),
+                0xf2a00000 | rd | (((val >> 16) & 0xffff) << 5),
+                0xf2c00000 | rd | (((val >> 32) & 0xffff) << 5),
+                0xf2e00000 | rd | (((val >> 48) & 0xffff) << 5),
+            )
+
+        # StartMovieRec: store 1 -> movie_rec_state, unlock mutex, w0=4, x1=0, bl movie_cmd_fn, mov w21, w0.
+        check(site - 0x2c, *mov64(23, mv_state), 0x320003e8, 0xb90002e8, 0x36000060,
+              0xaa1403e0, 0x97f70a53, 0x321e03e0, 0xaa1f03e1, before, 0x2a0003f5)
+        # MovieRec state getter loads [movie_rec_state].
+        check(mv_acc, 0xf81e0ff4, 0xa9017bf3, 0xd2900993, 0xf2a079d3, 0xf2c00153, 0xf2e00013,
+              0xaa1303e0, 0x97f70a18, *mov64(8, mv_state), 0xb9400114, 0x36000060)
+        # Audio movie-recording state getter loads [audio_rec_state].
+        check(au_acc, *mov64(8, au_state), 0xb9400100, 0xd65f03c0)
+        # Beep volume getter loads [beep_volume].
+        check(vol_acc, *mov64(8, vol_addr), 0xb9400100, 0xd65f03c0)
+        # Audio task checks [audio_busy_state] == 0 and calls audio_rec_accessor() == 0.
+        au_bl = 0x94000000 | (((au_acc - (busy_chk + 0x20)) >> 2) & 0x03ffffff)
+        b0, b1, b2, b3 = mov64(21, busy_state)
+        check(busy_chk, b0, 0xf9401408, b1, b2, b3, 0xf9400114, 0xb94002a9, 0x35000069, au_bl, 0x34000240)
+        # Direct sound player (play_A): sound_id <= 25, table lookup, msg 0x04100030 submit.
+        check(play_fn, 0xaa0103e8, 0x7100641f, 0x54000248, 0xf81f0ffe, 0xd286a809, 0xf2a87d49,
+              0xf2c00009, 0xf2e00009, 0xaa0803e2, 0xb860d921, 0x9400000c, 0xf84107fe, 0x36000100,
+              0xd2804028, 0xf2a07448, 0xf2c00148, 0xf2e00008, 0x320003e0, 0x39000100, 0xd65f03c0,
+              0x2a1f03e0, 0xd65f03c0)
+    return defines
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -741,6 +829,7 @@ def _load_module_service_routes(target, original):
         _z50ii_orientation_defines(spec, original)
         _z50ii_highlight_defines(spec, original)
         _z50ii_wav_shutter_defines(spec, original)
+        _z50ii_rec_beep_defines(spec, original)
     return out
 
 
@@ -978,6 +1067,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend(_z50ii_highlight_defines(spec, original))
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
+        port_defines.extend(_z50ii_rec_beep_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1106,6 +1196,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/highlight_metering.c',
         'src/platform/z63_c201/module_services/core/highlight_metering.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
+        'src/platform/z63_c201/module_services/rec_beep.c',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()

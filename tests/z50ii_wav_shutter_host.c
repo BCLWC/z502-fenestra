@@ -16,6 +16,8 @@ const FxZ63ModuleService fx_z63_grid_service = {0};
 const FxZ63ModuleService fx_z63_orientation_service = {0};
 const FxZ63ModuleService fx_z63_highlight_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
+const FxZ63ModuleService fx_z502_rec_beep_service = {0};
+void fx_z502_rec_beep_tick(void) {}
 int fx_z63_port_master_on(void) { return master; }
 
 static uint8_t module_pcm[Z502_WAV_MAX_PCM + 8];

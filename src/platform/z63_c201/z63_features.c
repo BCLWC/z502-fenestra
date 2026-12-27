@@ -33,7 +33,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 23u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 24u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
@@ -104,6 +104,18 @@ static int z63_on_state_init(FxPortState *s) {
         };
         merge_binding(fs->bindings, &n, &entry);
     }
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    {
+        FxNamedBinding entry = {
+            .name = "camera.video.rec_beep", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = 1u, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING,
+            .bytes = FX_Z502_MS_REC_BEEP,
+            .address = (uintptr_t)fx_z63_module_service_resource,
+        };
+        merge_binding(fs->bindings, &n, &entry);
+    }
+#endif
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
     fs->platform.count = n;
