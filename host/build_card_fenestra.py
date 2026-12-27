@@ -24,6 +24,8 @@ from platform_profiles import (
     port_target_tag,
     target_build_descriptor,
 )
+from toolchain import resolve_cross_tool
+from z50ii_service_specs import load_z50ii_module_services_spec
 
 PAGE = 4096
 PORT_MAGIC = 0x31504e46
@@ -71,9 +73,9 @@ def new_output(path, *, overwrite=False):
 
 
 def run(command, *args, timeout=180):
-    executable = shutil.which(str(command))
+    executable = resolve_cross_tool(str(command))
     if not executable:
-        raise RuntimeError(f'{command} is required')
+        raise RuntimeError(f'{command} is required (install LLVM or set FENESTRA_LLVM_BIN)')
     return subprocess.check_output([executable, *map(str, args)], cwd=ROOT, text=True, timeout=timeout)
 
 
@@ -633,8 +635,11 @@ def _z50ii_highlight_defines(spec, original=None):
 
 
 def _load_module_service_routes(target, original):
-    spec_path = ROOT / f'targets/{target}-module-services.json'
-    spec = json.loads(spec_path.read_text(encoding='utf-8'))
+    if target == 'z50ii-c103':
+        spec = load_z50ii_module_services_spec(ROOT)
+    else:
+        spec_path = ROOT / f'targets/{target}-module-services.json'
+        spec = json.loads(spec_path.read_text(encoding='utf-8'))
     if spec['target'] != target or not spec['routes']:
         raise ValueError(f'{target} module_service target mismatch or empty routes')
     out = []
@@ -880,7 +885,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if target in ('z63-c201', 'z50ii-c103'):
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if target == 'z50ii-c103':
-        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text(encoding='utf-8'))
+        spec = load_z50ii_module_services_spec(ROOT)
         port_defines.extend(_z50ii_grid_defines(spec))
         port_defines.extend(_z50ii_orientation_defines(spec))
         port_defines.extend(_z50ii_highlight_defines(spec, original))

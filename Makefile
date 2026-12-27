@@ -24,8 +24,14 @@ ifneq ($(strip $(FONT)),)
 CARD_ARGS += --font "$(FONT)"
 endif
 
-.PHONY: all boot port card release-zip sdk check test clean
+.PHONY: all boot port card release-zip sdk check doctor sync-specs test clean
 all: card
+
+doctor:
+	$(PYTHON) -B scripts/doctor.py
+
+sync-specs:
+	$(PYTHON) -B host/z50ii_service_specs.py --sync
 
 boot:
 	$(PYTHON) -B tools/make_card_file.py --boot-only --version "$(PORT_VERSION)" --build-dir "$(BUILD)"

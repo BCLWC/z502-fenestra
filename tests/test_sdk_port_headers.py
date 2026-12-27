@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 import export_sdk
+import toolchain
 
 
 class StandalonePortTests(unittest.TestCase):
@@ -44,17 +45,18 @@ class StandalonePortTests(unittest.TestCase):
         self.assertFalse((self.sdk / 'src/platform').exists())
         self.assertFalse(any('addrs.h' in f or 'z63_ext_abi.h' in f for f in files))
 
-    @unittest.skipUnless(shutil.which('clang'), 'LLVM clang required')
+    @unittest.skipUnless(toolchain.resolve_cross_tool('clang'), 'LLVM clang required')
     def test_c_and_cpp_service_headers(self):
+        clang = toolchain.resolve_cross_tool('clang')
         includes = ''.join(f'#include "{name}"\n' for name in export_sdk.PUBLIC_PORT_HEADERS)
         for lang, standard in (('c', 'c11'), ('c++', 'c++17')):
             with self.subTest(lang=lang):
-                subprocess.run(['clang', '--target=aarch64-none-elf', '-ffreestanding',
+                subprocess.run([clang, '--target=aarch64-none-elf', '-ffreestanding',
                                 '-Wall', '-Wextra', '-Werror', '-fsyntax-only', '-x', lang,
                                 '-std=' + standard, '-I', str(self.sdk / 'include'), '-'],
                                input=includes, text=True, cwd=self.path, env=self.env, check=True)
 
-    @unittest.skipUnless(shutil.which('clang') and shutil.which('ld.lld'), 'LLVM required')
+    @unittest.skipUnless(toolchain.resolve_cross_tool('clang') and toolchain.resolve_cross_tool('ld.lld'), 'LLVM required')
     def test_external_grid_build(self):
         source = self.path / 'module.c'
         shutil.copyfile(ROOT / 'tests/z50ii_grid_smoke.c', source)

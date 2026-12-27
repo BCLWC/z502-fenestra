@@ -14,16 +14,15 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "host"))
+import toolchain  # noqa: E402
+
 LLVM_TOOLS = ("clang", "ld.lld", "llvm-nm", "llvm-objcopy", "llvm-readelf")
-SEARCH_DIRS = (
-    Path("/opt/homebrew/opt/llvm/bin"),
-    Path("/opt/homebrew/bin"),
-    Path("/usr/local/opt/llvm/bin"),
-    Path("/usr/local/bin"),
-)
+SEARCH_DIRS = toolchain.CROSS_SEARCH_DIRS
 DEFAULT_TESTS = (
     "tests.test_architecture_boundaries",
     "tests.test_z50ii_port",
+    "tests.test_sdk_port_headers",
     "tests.test_z63_milestone2_host",
     "tests.test_z63_milestone2b_host",
     "tests.test_z63_port",
@@ -47,14 +46,19 @@ def _find_tool(name: str, extra_dirs: list[Path]) -> Path | None:
     return None
 
 
-def resolve_llvm_env(build_dir: Path, hook_manifests: str | None) -> dict[str, str]:
-    env = dict(os.environ)
+def resolve_llvm_env(build_dir: Path, hook_manifests: str | None, *, require_cross: bool = True) -> dict[str, str]:
+    env = toolchain.host_compile_env()
     env["PYTHONUTF8"] = "1"
     env.setdefault("PYTHONIOENCODING", "utf-8")
     if hook_manifests:
         env["FENESTRA_Z63_HOOK_MANIFESTS"] = hook_manifests
     else:
         env.pop("FENESTRA_Z63_HOOK_MANIFESTS", None)
+
+    host_cc = toolchain.resolve_host_cc(env=env)
+    if host_cc:
+        env.setdefault("FENESTRA_HOST_CC", host_cc)
+        env.setdefault("CC", host_cc)
 
     configured = env.get("FENESTRA_LLVM_BIN", "").strip()
     extra_dirs: list[Path] = []
@@ -70,10 +74,12 @@ def resolve_llvm_env(build_dir: Path, hook_manifests: str | None) -> dict[str, s
 
     missing_required = [t for t in ("clang", "ld.lld", "llvm-nm", "llvm-objcopy") if t not in found]
     if missing_required:
-        raise RuntimeError(
-            "Missing LLVM tools: " + ", ".join(missing_required)
-            + ". Install LLVM or set FENESTRA_LLVM_BIN."
-        )
+        if require_cross:
+            raise RuntimeError(
+                "Missing LLVM tools: " + ", ".join(missing_required)
+                + ". Install LLVM or set FENESTRA_LLVM_BIN."
+            )
+        return env
 
     parents = {p.parent for p in found.values()}
     if len(parents) == 1:
@@ -93,8 +99,8 @@ def resolve_llvm_env(build_dir: Path, hook_manifests: str | None) -> dict[str, s
             except OSError:
                 shutil.copy2(target, link)
 
+    # Expose cross toolchain via FENESTRA_LLVM_BIN without shadowing host /usr/bin/clang on PATH.
     env["FENESTRA_LLVM_BIN"] = str(llvm_bin)
-    env["PATH"] = str(llvm_bin) + os.pathsep + env.get("PATH", "")
     return env
 
 
@@ -185,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
 
     build_dir = args.build_dir.resolve()
     build_dir.mkdir(parents=True, exist_ok=True)
-    env = resolve_llvm_env(build_dir, args.hook_manifests)
+    env = resolve_llvm_env(build_dir, args.hook_manifests, require_cross=not args.run_tests)
 
     fw_raw = (
         args.firmware

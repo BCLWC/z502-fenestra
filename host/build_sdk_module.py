@@ -148,12 +148,22 @@ def main(argv=None):
         not 0 <= args.required <= 0xffffffff or
         not 0 <= args.optional <= 0xffffffffffffffff):
         raise ValueError('invalid module identity/capabilities')
-    clang_req = args.clang or os.environ.get('FENESTRA_CLANG') or 'clang'
-    lld_req = args.lld or os.environ.get('FENESTRA_LLD') or 'ld.lld'
-    clang = str(Path(clang_req).resolve()) if Path(clang_req).is_file() else shutil.which(clang_req)
-    linker = str(Path(lld_req).resolve()) if Path(lld_req).is_file() else shutil.which(lld_req)
+    def _resolve_llvm(explicit, env_var, default_name):
+        req = explicit or os.environ.get(env_var)
+        if req:
+            return str(Path(req).resolve()) if Path(req).is_file() else shutil.which(req)
+        llvm_bin = os.environ.get('FENESTRA_LLVM_BIN', '').strip()
+        if llvm_bin:
+            for cand_name in ((default_name, default_name + '.exe') if os.name == 'nt' else (default_name,)):
+                cand = Path(llvm_bin) / cand_name
+                if cand.is_file():
+                    return str(cand.resolve())
+        return shutil.which(default_name)
+
+    clang = _resolve_llvm(args.clang, 'FENESTRA_CLANG', 'clang')
+    linker = _resolve_llvm(args.lld, 'FENESTRA_LLD', 'ld.lld')
     if not clang or not linker:
-        raise RuntimeError('LLVM required')
+        raise RuntimeError('LLVM required (install LLVM or set FENESTRA_LLVM_BIN / FENESTRA_CLANG / FENESTRA_LLD)')
     warn_flags = ['-Wall', '-Wextra', '-Wconversion', '-Wshadow']
     if not args.no_werror:
         warn_flags.insert(2, '-Werror')

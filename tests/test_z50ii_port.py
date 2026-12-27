@@ -25,6 +25,8 @@ import inspect_nvm_guard as ing  # noqa: E402
 import native_font_sites as nfs  # noqa: E402
 import native_ui_dispatch_sites as uid  # noqa: E402
 from platform_profiles import BASE, PROFILES, firmware_tag, load, validate_target_descriptors  # noqa: E402
+import toolchain  # noqa: E402
+import z50ii_service_specs as z502_specs  # noqa: E402
 
 
 def _z50ii_fw_path() -> Path | None:
@@ -246,11 +248,56 @@ class Z50IIPortContractTests(unittest.TestCase):
         self._run_service('orientation', bcf._z50ii_orientation_defines,
                           ['orientation.c', 'core/video_orientation.c'])
 
+    def test_service_registry_and_modular_specs_sync(self) -> None:
+        z502_specs.check_sync(ROOT)
+        reg = z502_specs.load_z50ii_service_registry(ROOT)
+        self.assertEqual(reg['max_slots'], 32)
+        slots = {entry['slot']: entry for entry in reg['services']}
+        self.assertEqual(slots[1]['binding'], 'camera.system.language')
+        self.assertEqual(slots[2]['binding'], 'camera.display.grid')
+        self.assertEqual(slots[4]['binding'], 'camera.video.orientation')
+        self.assertEqual(slots[6]['binding'], 'camera.exposure.highlight')
+        self.assertEqual(slots[16]['binding'], 'module.memory')
+        self.assertEqual(slots[20]['binding'], 'camera.color.lut')
+        self.assertEqual(slots[20]['status'], 'reserved')
+        assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
+        self.assertEqual(len(assembled['routes']), 28)
+
+        # Negative test: conflicting route site across fragments must fail.
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = Path(td)
+            shutil.copytree(ROOT / 'targets', tmp_root / 'targets')
+            dup = tmp_root / 'targets/z50ii_c103/services/conflict.json'
+            dup.write_text(json.dumps({
+                'schema': z502_specs.FRAGMENT_SCHEMA,
+                'target': 'z50ii-c103',
+                'service': 'conflict',
+                'routes': [{'site': '0x405af65c', 'before': '0x340000a0', 'link': False, 'symbol': 'fx_dup'}],
+            }), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'route site conflict'):
+                z502_specs.load_z50ii_module_services_spec(tmp_root)
+
+    def test_toolchain_host_vs_cross_separation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = Path(td) / 'llvm-bin'
+            fake_bin.mkdir()
+            for tool in ('clang', 'ld.lld', 'llvm-nm'):
+                p = fake_bin / tool
+                p.write_text('#!/bin/sh\nexit 0\n', encoding='ascii')
+                p.chmod(0o755)
+            fake_host = Path(td) / 'host-cc'
+            fake_host.write_text('#!/bin/sh\nexit 0\n', encoding='ascii')
+            fake_host.chmod(0o755)
+            env = {'FENESTRA_LLVM_BIN': str(fake_bin), 'FENESTRA_HOST_CC': str(fake_host), 'PATH': ''}
+            self.assertEqual(toolchain.resolve_cross_tool('ld.lld', env=env), str(fake_bin.resolve() / 'ld.lld'))
+            self.assertEqual(toolchain.resolve_cross_tool('llvm-nm', env=env), str(fake_bin.resolve() / 'llvm-nm'))
+            self.assertEqual(toolchain.resolve_host_cc(env=env), str(fake_host.resolve()))
+
     def _run_service(self, name, defines, sources) -> None:
-        cc = shutil.which("clang") or shutil.which("gcc")
+        cc = toolchain.resolve_host_cc()
         if not cc:
             self.skipTest("C compiler required")
-        spec = json.loads((ROOT / 'targets/z50ii-c103-module-services.json').read_text())
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
         ms = ROOT / 'src/platform/z63_c201/module_services'
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / (name + '-test')
@@ -260,7 +307,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 *['-D' + item for item in defines(spec)],
                 f'tests/z50ii_{name}_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
                 *(ms / f for f in sources), 'src/memory.c', '-o', exe,
-            ], cwd=ROOT, check=True, timeout=60)
+            ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=15)
 
     def test_grid_mode_and_menu_tables_match_firmware(self) -> None:

@@ -1,7 +1,6 @@
 """Independently verify MMU mutator, spinlock, and NOR callback worker ABIs."""
 import hashlib
 import struct
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from profile_registry import nor_cpu_profiles
 
 BASE = 0x40160000
@@ -24,6 +23,7 @@ def merge_ranges(ranges):
 
 
 def verify_nor_cpu(target, data):
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     p = PROFILES[target]
     decode = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 
