@@ -171,8 +171,10 @@
       "version": 1,
       "symbol": "fx_z502_color_lut_service",
       "header": "port_color_lut.h",
-      "status": "reserved",
-      "notes": "Reserved for photo/video in-camera color LUT and custom Picture Control (.NP3 / real-time grading)."
+      "status": "in_progress",
+      "owner_branch": "z50ii-color-lut-20261227",
+      "spec": "targets/z50ii_c103/services/color_lut.json",
+      "notes": "3D table for still JPEG pictures, applied before the hardware encoder. Not tested on a camera."
     }
   ]
 }

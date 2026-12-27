@@ -90,6 +90,7 @@ PUBLIC_SDK_HEADERS=(
 # Core headers. Never copy the private platform tree or the address tables.
 PORT_ABI_DIR = ROOT / 'src/platform/z63_c201/module_services/port_abi'
 PUBLIC_PORT_HEADERS = (
+    'port_color_lut.h',
     'port_grid.h',
     'port_highlight_metering.h',
     'port_language.h',
@@ -129,6 +130,7 @@ def export(output,*,overwrite=False):
         'Keep orientation Off until the user chooses a direction. '
         'Port v0.3.3-p4 adds `camera.exposure.highlight` v1 via `port_highlight_metering.h`. '
         'Only add a session offset on explicit opt-in; the stock metering mode is unchanged. '
+        '`camera.color.lut` v1 via `port_color_lut.h` puts still JPEG pictures through a 3D table; not tested on a camera yet. '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'

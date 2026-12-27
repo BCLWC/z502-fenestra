@@ -1,0 +1,274 @@
+#include "color_lut.h"
+#include "fenestra_memory.h"
+#include <stdatomic.h>
+
+enum { CACHE_BITS = 5u, SEEN = 4u, WAITS = 2000u, SAMPLES = 8u };
+
+/* Everything without _Atomic belongs to whoever holds `lock`: a request, or the task that encodes a picture.
+ * Requests never wait for it (FX_BUSY). stop() may not fail, so it leaves `drop` for the next holder. */
+static _Atomic uint32_t lock, drop, active;
+static LutTable *table, *stage;
+static uint32_t *words;
+static LutCache cache;
+static uint32_t flags, active_crc;
+static uint32_t stage_bytes, stage_flags, stage_crc;
+typedef struct { uint64_t id, sum; uint32_t size, hash, whole; } Seen;
+static Seen seen[SEEN];
+static uint32_t seen_next;
+static _Atomic uint32_t staged, generation, applied, repeated, skipped, last_skip, last_format, last_size, last_us;
+
+static void set(_Atomic uint32_t *at, uint32_t value) { atomic_store_explicit(at, value, memory_order_relaxed); }
+static uint32_t get(_Atomic uint32_t *at) { return atomic_load_explicit(at, memory_order_relaxed); }
+static void count(_Atomic uint32_t *at) { atomic_fetch_add_explicit(at, 1u, memory_order_relaxed); }
+
+static void give(void *memory) { if (memory) fx_color_lut_give(memory); }
+
+static void drop_stage(void)
+{
+    give(stage);
+    stage = 0;
+    set(&staged, 0u);
+}
+
+static void stock(void)
+{
+    atomic_store(&active, 0u);
+    if (table) count(&generation);
+    give(table);
+    give(words);
+    table = 0;
+    words = 0;
+    active_crc = 0u;
+}
+
+static int take_lock(void)
+{
+    uint32_t open = 0u;
+    if (!atomic_compare_exchange_strong(&lock, &open, 1u)) return 0;
+    if (atomic_exchange(&drop, 0u)) { stock(); drop_stage(); }
+    return 1;
+}
+
+static void open_lock(void)
+{
+    do atomic_store(&lock, 0u); while (atomic_load(&drop) && take_lock());
+}
+
+void fx_color_lut_stop(void)
+{
+    atomic_store(&active, 0u);
+    atomic_store(&drop, 1u);
+    if (take_lock()) open_lock();
+}
+
+/* ---- requests ---- */
+static uint32_t crc32(uint32_t crc, const uint8_t *data, uint32_t bytes)
+{
+    crc = ~crc;
+    while (bytes--) {
+        crc ^= *data++;
+        for (int i = 0; i < 8; ++i) crc = crc >> 1 ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+static uint32_t size_of(uint32_t grid) { return grid * grid * grid * COLOR_LUT_NODE_BYTES; }
+
+static FxResult begin(const FxServiceRequest *q)
+{
+    ColorLutBegin b;
+    if (q->bytes != sizeof(b)) return FX_ARGUMENT;
+    memcpy(&b, q->data, sizeof(b));
+    if (b.reserved || (b.flags & ~(uint32_t)COLOR_LUT_SWAP_CHROMA)) return FX_ARGUMENT;
+    if (b.kind != COLOR_LUT_KIND_3D_YCC || b.domain != COLOR_LUT_DOMAIN_PHOTO ||
+        b.grid < COLOR_LUT_GRID_MIN || b.grid > COLOR_LUT_GRID_MAX) return FX_CAPABILITY;
+    if (b.bytes != size_of(b.grid)) return FX_ARGUMENT;
+    if (fx_color_lut_place() != COLOR_LUT_READY) return FX_STATE;
+    if (!stage) stage = fx_color_lut_take((uint32_t)sizeof(*stage));
+    if (!stage) return FX_BUDGET;
+    stage->grid = b.grid;
+    stage_bytes = b.bytes;
+    stage_flags = b.flags;
+    stage_crc = 0u;
+    set(&staged, 0u);
+    return FX_OK;
+}
+
+static FxResult chunk(const FxServiceRequest *q)
+{
+    ColorLutChunk c;
+    const uint32_t head = (uint32_t)offsetof(ColorLutChunk, data), at = get(&staged);
+    if (!stage) return FX_STATE;
+    if (q->bytes < head || q->bytes > sizeof(c)) return FX_ARGUMENT;
+    memcpy(&c, q->data, q->bytes);
+    if (!c.bytes || c.bytes != q->bytes - head || c.bytes % COLOR_LUT_NODE_BYTES) return FX_ARGUMENT;
+    if (c.offset != at || c.bytes > stage_bytes - at) return FX_BOUNDS;
+    LutNode *node = stage->node + at / COLOR_LUT_NODE_BYTES;
+    for (uint32_t i = 0; i < c.bytes; i += COLOR_LUT_NODE_BYTES, ++node) {
+        for (uint32_t k = 0; k < 3u; ++k) {
+            const uint32_t v = (uint32_t)c.data[i + 2u * k] | (uint32_t)c.data[i + 2u * k + 1u] << 8;
+            /* the interpolation relies on it */
+            if (v > COLOR_LUT_VALUE_MAX) { drop_stage(); return FX_INTEGRITY; }
+            node->v[k] = (int16_t)v;
+        }
+        node->v[3] = 0;
+    }
+    stage_crc = crc32(stage_crc, c.data, c.bytes);
+    set(&staged, at + c.bytes);
+    return FX_OK;
+}
+
+static FxResult commit(const FxServiceRequest *q)
+{
+    ColorLutCommit c;
+    if (q->bytes != sizeof(c)) return FX_ARGUMENT;
+    memcpy(&c, q->data, sizeof(c));
+    if (c.reserved) return FX_ARGUMENT;
+    if (!stage) return FX_STATE;
+    if (get(&staged) != stage_bytes || c.crc32 != stage_crc) { drop_stage(); return FX_INTEGRITY; }
+    if (fx_color_lut_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    give(table);
+    table = stage;
+    stage = 0;
+    set(&staged, 0u);
+    flags = stage_flags;
+    active_crc = stage_crc;
+    if (!words) words = fx_color_lut_take(LUT_CACHE_WORDS(CACHE_BITS) * 4u);
+    if (words && lut_cache_init(&cache, words, LUT_CACHE_WORDS(CACHE_BITS), CACHE_BITS) != LUT_OK) {
+        give(words);
+        words = 0;
+    }
+    count(&generation);
+    atomic_store(&active, 1u);
+    return FX_OK;
+}
+
+FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
+{
+    (void)owner;
+    FxResult r = FX_OK;
+    if (op < COLOR_LUT_QUERY || op > COLOR_LUT_RESTORE) return FX_ARGUMENT;
+    if ((op == COLOR_LUT_QUERY || op == COLOR_LUT_RESTORE) && q->bytes) return FX_ARGUMENT;
+    if (!take_lock()) return FX_BUSY;
+    if (op == COLOR_LUT_STAGE_BEGIN) r = begin(q);
+    else if (op == COLOR_LUT_STAGE_CHUNK) r = chunk(q);
+    else if (op == COLOR_LUT_COMMIT) r = commit(q);
+    else if (op == COLOR_LUT_RESTORE) { stock(); drop_stage(); }
+    if (r == FX_OK && op != COLOR_LUT_STAGE_CHUNK) {
+        const ColorLutStatus s = {
+            .reason = fx_color_lut_place(), .kinds = 1u << COLOR_LUT_KIND_3D_YCC, .domains = COLOR_LUT_DOMAIN_PHOTO,
+            .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = active_crc, .active_grid = table ? table->grid : 0u,
+            .generation = get(&generation), .staged = get(&staged),
+            .cache_bytes = words ? LUT_CACHE_WORDS(CACHE_BITS) * 4u : 0u,
+            .applied = get(&applied), .repeated = get(&repeated), .skipped = get(&skipped), .skip = get(&last_skip),
+            .last_format = get(&last_format), .last_size = get(&last_size), .last_us = get(&last_us),
+        };
+        memcpy(a->data, &s, sizeof(s));
+        a->bytes = (uint32_t)sizeof(s);
+    }
+    open_lock();
+    return r;
+}
+
+/* ---- pictures ---- */
+int fx_color_lut_wanted(void) { return atomic_load(&active) != 0u; }
+
+void fx_color_lut_skip(uint32_t why, uint32_t format, uint32_t size)
+{
+    count(&skipped);
+    set(&last_skip, why);
+    set(&last_format, format);
+    set(&last_size, size);
+}
+
+/* a few pixels, enough to tell a picture that was done from a new one in the same buffer */
+static uint32_t look(const LutFrame *f, int sync)
+{
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < SAMPLES * SAMPLES; ++i) {
+        const uint32_t row = (2u * (i / SAMPLES) + 1u) * f->height / (2u * SAMPLES);
+        const uint32_t x = (2u * (i % SAMPLES) + 1u) * f->width / (2u * SAMPLES) & ~1u;
+        const uint8_t *y = f->y + (size_t)row * f->y_stride + x;
+        const uint8_t *uv = f->uv + (size_t)(f->flags & LUT_FRAME_420 ? row / 2u : row) * f->uv_stride + x;
+        if (sync) { fx_color_lut_sync(y, 1u); fx_color_lut_sync(uv, 2u); }
+        h = (h ^ y[0]) * 16777619u;
+        h = (h ^ uv[0]) * 16777619u;
+        h = (h ^ uv[1]) * 16777619u;
+    }
+    return h;
+}
+
+static uint32_t chroma_rows(const LutFrame *f) { return f->flags & LUT_FRAME_420 ? (f->height + 1u) / 2u : f->height; }
+
+static uint64_t sum_plane(uint64_t h, const uint8_t *at, uint32_t stride, uint32_t width, uint32_t rows)
+{
+    for (; rows; --rows, at += stride) {
+        uint32_t x = 0;
+        for (; x + 8u <= width; x += 8u) {
+            uint64_t v;
+            __builtin_memcpy(&v, __builtin_assume_aligned(at + x, 2), 8);
+            h = (h ^ v) * UINT64_C(0x9e3779b97f4a7c15);
+            h ^= h >> 32;
+        }
+        for (; x < width; ++x) h = (h ^ at[x]) * UINT64_C(0x100000001b3);
+    }
+    return h;
+}
+
+/* every pixel; the caller has dropped the cached lines */
+static uint64_t sum(const LutFrame *f)
+{
+    return sum_plane(sum_plane(1u, f->y, f->y_stride, f->width, f->height), f->uv, f->uv_stride, f->width, chroma_rows(f));
+}
+
+static void sync(const LutFrame *f)
+{
+    fx_color_lut_sync(f->y, (uint64_t)f->y_stride * f->height);
+    fx_color_lut_sync(f->uv, (uint64_t)f->uv_stride * chroma_rows(f));
+}
+
+void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
+{
+    LutFrame f = *in;
+    const uint32_t size = f.width | f.height << 16;
+    uint32_t tries = 0;
+    while (!take_lock()) {
+        if (++tries > WAITS || !fx_color_lut_wait()) { fx_color_lut_skip(COLOR_LUT_SKIP_LOCKED, format, size); return; }
+    }
+    if (!atomic_load(&active) || !table) { open_lock(); return; }
+    const uint32_t start = fx_color_lut_us(), before = look(&f, 1);
+    int synced = 0, done = 0;
+    set(&last_format, format);
+    set(&last_size, size);
+    /* The camera encodes one picture several times: for the file size it aims at, and for a preview that shares the
+     * buffer. The table must not be used twice on it. */
+    for (uint32_t i = 0; i < SEEN && !done; ++i) {
+        const Seen *s = seen + i;
+        if (s->id != id || s->size != size || s->hash != before) continue;
+        if (s->whole) {
+            if (!synced) sync(&f);
+            synced = 1;
+            if (sum(&f) != s->sum) continue;
+        }
+        done = 1;
+    }
+    if (done) count(&repeated);
+    else {
+        if (!synced) sync(&f);
+        if (flags & COLOR_LUT_SWAP_CHROMA) f.flags |= LUT_FRAME_CRCB;
+        if (lut_apply_rows(table, words ? &cache : 0, &f, 0, f.height) == LUT_OK) {
+            Seen *s = seen + seen_next++ % SEEN;
+            s->id = id;
+            s->size = size;
+            s->hash = look(&f, 0);
+            /* The table left all samples as they were, a night sky for instance: the next picture can look the same
+             * and still need the table, so remember all of this one. */
+            s->whole = s->hash == before;
+            s->sum = s->whole ? sum(&f) : 0u;
+            sync(&f);
+            count(&applied);
+            set(&last_us, fx_color_lut_us() - start);
+        } else fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
+    }
+    open_lock();
+}

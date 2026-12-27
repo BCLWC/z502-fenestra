@@ -33,7 +33,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 23u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 24u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
@@ -74,7 +74,7 @@ static int z63_on_state_init(FxPortState *s) {
     };
     for (uint32_t i = 0u; i < 6u; ++i)
         merge_binding(fs->bindings, &n, &abi_bindings[i]);
-    static const struct { const char *name; uint32_t ver, id; } k_ms[17] = {
+    static const struct { const char *name; uint32_t ver, id; } k_ms[] = {
         {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
         {"camera.display.grid", 1u, FX_Z63_MS_GRID},
         {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
@@ -92,8 +92,11 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
         {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
         {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
+#ifdef FX_Z502_MS_COLOR_LUT
+        {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
+#endif
     };
-    for (uint32_t i = 0u; i < 17u; ++i) {
+    for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {
         FxNamedBinding entry = {
             .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,

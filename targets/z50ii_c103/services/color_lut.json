@@ -1,0 +1,17 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "color_lut",
+  "routes": [
+    {"site": "0x40e79e58", "before": "0x97ff4658", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main"},
+    {"site": "0x40e7aa68", "before": "0x97ff4354", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_preview"},
+    {"site": "0x40e7b0ec", "before": "0x97ff41b3", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_medium"},
+    {"site": "0x40e7b380", "before": "0x97ff410e", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_small"},
+    {"site": "0x40e7e1ec", "before": "0x97ff3573", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main_alt"}
+  ],
+  "section": {
+    "color_lut": {
+      "stock_encode": "0x40e4b7b8"
+    }
+  }
+}

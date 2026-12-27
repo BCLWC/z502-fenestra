@@ -1,0 +1,60 @@
+/* "camera.color.lut" version 1: a 3D colour table for the JPEG pictures that the camera writes.
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
+ *
+ * The module reads .cube files, applies its recipe and sends one finished table. The Port puts every pixel of a still
+ * picture through that table just before the JPEG encoder gets it. Raw data, the preview inside a raw file, the
+ * smallest thumbnail, live view and movies stay as the camera makes them. Nothing is stored: after RESTORE, and when
+ * the module stops, faults or closes the binding, the camera encodes its own picture again.
+ *
+ * A table has grid^3 nodes, red index fastest, then green, then blue. A node is three little endian int16: Y, Cb and Cr
+ * of full range BT.601 times 64, Cb and Cr with 128 added first. No value is above COLOR_LUT_VALUE_MAX.
+ *
+ * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
+ * picture is being processed and nothing was done: repeat the request. After any other error in CHUNK or COMMIT start
+ * again with BEGIN. All messages are little endian, without pointers; reserved fields are zero. */
+#ifndef PORT_COLOR_LUT_H
+#define PORT_COLOR_LUT_H
+#include <stdint.h>
+#define COLOR_LUT_NAME "camera.color.lut"
+#define COLOR_LUT_VERSION 1u
+enum {
+    COLOR_LUT_QUERY = 1u,       /* no data. Every operation but CHUNK replies with ColorLutStatus */
+    COLOR_LUT_STAGE_BEGIN,      /* ColorLutBegin. FX_CAPABILITY: kind, domain or grid; FX_BUDGET: no memory;
+                                   FX_STATE: not installed, see `reason` */
+    COLOR_LUT_STAGE_CHUNK,      /* ColorLutChunk, only the bytes in use */
+    COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
+    COLOR_LUT_RESTORE           /* no data */
+};
+enum { COLOR_LUT_KIND_3D_YCC = 1u };                        /* bits of `kinds` are 1 << kind */
+enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u };
+enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture holds Cr before Cb */
+enum { COLOR_LUT_READY = 0u,
+       COLOR_LUT_TAKEN,         /* a place holds neither the camera's instruction nor the Port's */
+       COLOR_LUT_FAILED };
+/* why the last picture was left alone */
+enum { COLOR_LUT_SKIP_NONE = 0u, COLOR_LUT_SKIP_UNREADABLE, COLOR_LUT_SKIP_FORMAT, COLOR_LUT_SKIP_SIZE,
+       COLOR_LUT_SKIP_MEMORY, COLOR_LUT_SKIP_LOCKED };
+#define COLOR_LUT_GRID_MIN 2u
+#define COLOR_LUT_GRID_MAX 33u
+#define COLOR_LUT_NODE_BYTES 6u
+#define COLOR_LUT_CHUNK_MAX 636u        /* 106 nodes */
+#define COLOR_LUT_VALUE_MAX 16352     /* chroma of 127.5, plus 128 */
+typedef struct { uint32_t kind, domain, grid, bytes, flags, reserved; } ColorLutBegin;
+typedef struct { uint32_t offset, bytes; uint8_t data[COLOR_LUT_CHUNK_MAX]; } ColorLutChunk;    /* whole nodes */
+typedef struct { uint32_t crc32, reserved; } ColorLutCommit;            /* CRC-32 (IEEE 802.3) of the whole table */
+typedef struct {
+    uint32_t reason;                    /* COLOR_LUT_READY.. */
+    uint32_t kinds, domains, grid_max;
+    uint32_t active_crc32, active_grid; /* grid 0: the camera's own colours */
+    uint32_t generation;                /* counts COMMIT and RESTORE that changed something */
+    uint32_t staged;                    /* bytes received since BEGIN */
+    uint32_t cache_bytes;               /* 0: works without the cache, slower */
+    uint32_t applied, repeated, skipped;/* pictures; an MPF preview counts as one. repeated: had the table already */
+    uint32_t skip;                      /* COLOR_LUT_SKIP_.. */
+    uint32_t last_format;               /* format | layout << 16 as the encoder got them, of the last picture */
+    uint32_t last_size;                 /* width | height << 16 */
+    uint32_t last_us;                   /* time spent on the last applied picture */
+} ColorLutStatus;
+_Static_assert(sizeof(ColorLutBegin) == 24u && sizeof(ColorLutChunk) == 644u && sizeof(ColorLutCommit) == 8u &&
+               sizeof(ColorLutStatus) == 64u, "camera.color.lut v1");
+#endif

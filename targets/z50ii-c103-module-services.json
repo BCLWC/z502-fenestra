@@ -2,6 +2,11 @@
   "schema": "fenestra.module-services-routes/v1",
   "target": "z50ii-c103",
   "routes": [
+    {"site": "0x40e79e58", "before": "0x97ff4658", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main"},
+    {"site": "0x40e7aa68", "before": "0x97ff4354", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_preview"},
+    {"site": "0x40e7b0ec", "before": "0x97ff41b3", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_medium"},
+    {"site": "0x40e7b380", "before": "0x97ff410e", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_small"},
+    {"site": "0x40e7e1ec", "before": "0x97ff3573", "link": true, "symbol": "fx_z502_color_lut_encode", "path": "lut_main_alt"},
     {"site": "0x405af65c", "before": "0x340000a0", "link": false, "symbol": "fx_z502_lang_menu_gate"},
     {"site": "0x410b621c", "before": "0x54001360", "link": false, "symbol": "fx_z502_lang_allow_gate"},
     {"site": "0x410b6bec", "before": "0x540000e1", "link": false, "symbol": "fx_z502_lang_init_gate"},
@@ -83,5 +88,8 @@
     "preview_res": ["0x12e7", "0x12e9", "0x12e4", "0x12e2", "0x12e6", "0x12e5", "0x12e3", "0x12e8", "0x12ea"],
     "video_preview_res": ["0x1357", "0x1356", "0x12e4", "0x12e2", "0x12e6", "0x12e5", "0x1358", "0x12e8", "0x12ea"],
     "title_res": ["0x6d2", "0x6d3", "0x70b", "0x70c", "0x6d4", "0x70d", "0x6d5", "0x6d6", "0x70e"]
+  },
+  "color_lut": {
+    "stock_encode": "0x40e4b7b8"
   }
 }
