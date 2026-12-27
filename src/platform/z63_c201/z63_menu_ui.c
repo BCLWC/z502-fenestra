@@ -304,8 +304,20 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     if (!fs || group != 2u) return 0;
     id &= 65535u;
     if (atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel)) {
-        memset(fs->cat_built, 0, sizeof(fs->cat_built));
-        fs->own_built = 0u;
+        const FxNativePage *cur = fx_port_hal()->ui.current_page();
+        int deferred = 0;
+        for (uint32_t c = 0u; c < 6u; ++c) {
+            if (&fs->cat_menus[c].page != cur)
+                fs->cat_built[c] = 0u;
+            else
+                deferred = 1;
+        }
+        if (&fs->own_menu.page != cur)
+            fs->own_built = 0u;
+        else
+            deferred = 1;
+        if (deferred)
+            atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     }
     if (id >= Z63_PAGE_CAT_PHOTO && id <= Z63_PAGE_CAT_SYSTEM) {
         *handled = 1;

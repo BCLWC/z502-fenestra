@@ -292,7 +292,6 @@ static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t t
      * Refresh new labels after releasing the service lock. The GUI checks visibility. */
     const int redraw = sl->control == FX_Z63_MENU2_CONTROL_LIST && fs->list_built &&
                        fs->menu2.list_slot_idx == chunk.handle - 1u;
-    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     if (redraw) fx_port_refresh_page(s, &fs->list_menu.page);
     return FX_OK;
