@@ -33,7 +33,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 24u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 25u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
@@ -94,6 +94,9 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
 #ifdef FX_Z502_MS_COLOR_LUT
         {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
+#endif
+#ifdef FX_Z502_ENGLISH_FALLBACK
+        {"camera.video.rec_beep", 1u, FX_Z502_MS_REC_BEEP},
 #endif
     };
     for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {

@@ -256,7 +256,8 @@ enum {
     FX_Z63_MS_H265_RATE,
     FX_Z63_MS_PRORES_GRADE,
     FX_Z63_MS_MODULE_MEMORY,
-    FX_Z63_MS_DISPLAY_SCENE
+    FX_Z63_MS_DISPLAY_SCENE,
+    FX_Z502_MS_REC_BEEP = 21u
 };
 int fx_z63_port_master_on(void);
 extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,

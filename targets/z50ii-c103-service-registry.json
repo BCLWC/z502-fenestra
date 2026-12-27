@@ -175,6 +175,15 @@
       "owner_branch": "z50ii-color-lut-20261227",
       "spec": "targets/z50ii_c103/services/color_lut.json",
       "notes": "3D table for still JPEG pictures, applied before the hardware encoder, and on request for live view. Not tested on a camera."
+    },
+    {
+      "slot": 21,
+      "binding": "camera.video.rec_beep",
+      "version": 1,
+      "symbol": "fx_z502_rec_beep_service",
+      "header": "port_rec_beep.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/rec_beep.json"
     }
   ]
 }

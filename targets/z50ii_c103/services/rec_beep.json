@@ -1,0 +1,28 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "rec_beep",
+  "routes": [
+    {
+      "site": "0x40f6ea48",
+      "before": "0x97fffc5b",
+      "link": true,
+      "symbol": "fx_z502_rec_beep_start_cmd"
+    }
+  ],
+  "section": {
+    "rec_beep": {
+      "movie_cmd_fn": "0x40f6dbb4",
+      "movie_rec_state": "0xa03ce8210",
+      "movie_rec_accessor": "0x40f6eb20",
+      "audio_rec_state": "0xa03a20ed8",
+      "audio_rec_accessor": "0x40e35be8",
+      "audio_busy_state": "0xa03a20324",
+      "audio_busy_check": "0x40e2f5ac",
+      "beep_volume": "0xa03a20250",
+      "beep_volume_accessor": "0x40e2dc40",
+      "play_fn": "0x40e2c538",
+      "task_delay_fn": "0x40187b18"
+    }
+  }
+}
