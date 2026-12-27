@@ -750,49 +750,85 @@ def _z50ii_wav_shutter_defines(spec, original=None):
 
 
 def _z50ii_rec_beep_defines(spec, original=None):
-    """Bind the StartMovieRec call hook, recording state words, and direct beep player."""
+    """Bind StartMovieRec and audio slot-10/11 hooks, state words, and direct sound player."""
     rb = spec['rec_beep']
-    routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_rec_beep_start_cmd']
-    if len(routes) != 1:
+    start_routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_rec_beep_start_cmd']
+    ptr_routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_rec_beep_slot_ptr']
+    len_routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_rec_beep_slot_len']
+    if len(start_routes) != 1 or len(ptr_routes) != 1 or len(len_routes) != 2:
         raise ValueError('unexpected rec_beep route count')
-    row = routes[0]
-    site, before = int(row['site'], 0), int(row['before'], 0)
-    if not row.get('link') or row.get('call_gate'):
-        raise ValueError('rec_beep route must be a direct link call')
+    for row in (*start_routes, *ptr_routes, *len_routes):
+        if not row.get('link') or row.get('call_gate'):
+            raise ValueError('rec_beep routes must be direct link calls')
+
+    def bl_word(site, target):
+        return 0x94000000 | (((target - site) >> 2) & 0x03ffffff)
+
     cmd_fn = int(rb['movie_cmd_fn'], 0)
-    expected_bl = 0x94000000 | (((cmd_fn - site) >> 2) & 0x03ffffff)
-    if before != expected_bl or site % 4 != 0 or cmd_fn < BASE or cmd_fn % 4 != 0:
+    slot_ptr_fn = int(rb['slot_ptr_fn'], 0)
+    slot_len_fn = int(rb['slot_len_fn'], 0)
+    for addr in (cmd_fn, slot_ptr_fn, slot_len_fn):
+        if addr < BASE or addr % 4 != 0:
+            raise ValueError(f'invalid rec_beep target function {addr:#x}')
+
+    start_site, start_before = int(start_routes[0]['site'], 0), int(start_routes[0]['before'], 0)
+    if start_site % 4 != 0 or start_before != bl_word(start_site, cmd_fn):
         raise ValueError('invalid rec_beep start route or movie_cmd_fn')
+    ptr_site, ptr_before = int(ptr_routes[0]['site'], 0), int(ptr_routes[0]['before'], 0)
+    if ptr_site % 4 != 0 or ptr_before != bl_word(ptr_site, slot_ptr_fn):
+        raise ValueError('invalid rec_beep slot_ptr route')
+    len_sorted = sorted((int(r['site'], 0), int(r['before'], 0)) for r in len_routes)
+    len_open_site, len_open_before = len_sorted[0]
+    len_dma_site, len_dma_before = len_sorted[1]
+    if (len_open_site % 4 != 0 or len_dma_site % 4 != 0 or
+            len_open_before != bl_word(len_open_site, slot_len_fn) or
+            len_dma_before != bl_word(len_dma_site, slot_len_fn)):
+        raise ValueError('invalid rec_beep slot_len routes')
+
     lo, hi = TARGETS['z50ii-c103']['ddr_range']
     mv_state = int(rb['movie_rec_state'], 0)
     au_state = int(rb['audio_rec_state'], 0)
     busy_state = int(rb['audio_busy_state'], 0)
-    vol_addr = int(rb['beep_volume'], 0)
+    vol_addr = int(rb['wav_volume'], 0)
     for addr in (mv_state, au_state, busy_state, vol_addr):
         if not (lo <= addr <= hi - 4 and addr % 4 == 0):
             raise ValueError(f'invalid rec_beep RAM address {addr:#x}')
     mv_acc = int(rb['movie_rec_accessor'], 0)
     au_acc = int(rb['audio_rec_accessor'], 0)
     busy_chk = int(rb['audio_busy_check'], 0)
-    vol_acc = int(rb['beep_volume_accessor'], 0)
+    vol_acc = int(rb['wav_volume_accessor'], 0)
     play_fn = int(rb['play_fn'], 0)
     delay_fn = int(rb['task_delay_fn'], 0)
+    max_pcm = int(rb['max_pcm_bytes'])
+    dma_align = int(rb['dma_align'])
     for addr in (mv_acc, au_acc, busy_chk, vol_acc, play_fn, delay_fn):
         if addr < BASE or addr % 4 != 0:
             raise ValueError(f'invalid rec_beep code address {addr:#x}')
     if delay_fn != int(TARGETS['z50ii-c103']['port']['TASK_DELAY']):
         raise ValueError('rec_beep task_delay_fn does not match Z50II TASK_DELAY')
+    if max_pcm != 196608 or dma_align != 192:
+        raise ValueError('invalid rec_beep PCM buffer limits')
 
     defines = [
-        f'Z502_RECBEEP_START_SITE={site:#x}',
-        f'Z502_RECBEEP_START_STOCK={before:#x}',
+        f'Z502_RECBEEP_START_SITE={start_site:#x}',
+        f'Z502_RECBEEP_START_STOCK={start_before:#x}',
+        f'Z502_RECBEEP_SLOT_PTR_SITE={ptr_site:#x}',
+        f'Z502_RECBEEP_SLOT_PTR_STOCK={ptr_before:#x}',
+        f'Z502_RECBEEP_SLOT_LEN_OPEN_SITE={len_open_site:#x}',
+        f'Z502_RECBEEP_SLOT_LEN_OPEN_STOCK={len_open_before:#x}',
+        f'Z502_RECBEEP_SLOT_LEN_DMA_SITE={len_dma_site:#x}',
+        f'Z502_RECBEEP_SLOT_LEN_DMA_STOCK={len_dma_before:#x}',
         f'Z502_RECBEEP_MOVIE_CMD={cmd_fn:#x}',
+        f'Z502_RECBEEP_SLOT_PTR_FN={slot_ptr_fn:#x}',
+        f'Z502_RECBEEP_SLOT_LEN_FN={slot_len_fn:#x}',
         f'Z502_RECBEEP_MOVIE_STATE={mv_state:#x}',
         f'Z502_RECBEEP_AUDIO_REC_STATE={au_state:#x}',
         f'Z502_RECBEEP_AUDIO_BUSY_STATE={busy_state:#x}',
         f'Z502_RECBEEP_VOLUME_ADDR={vol_addr:#x}',
         f'Z502_RECBEEP_PLAY_FN={play_fn:#x}',
         f'Z502_RECBEEP_TASK_DELAY={delay_fn:#x}',
+        f'Z502_RECBEEP_MAX_PCM={max_pcm}',
+        f'Z502_RECBEEP_DMA_ALIGN={dma_align}',
     ]
 
     if original is not None:
@@ -816,19 +852,23 @@ def _z50ii_rec_beep_defines(spec, original=None):
             )
 
         # StartMovieRec: store 1 -> movie_rec_state, unlock mutex, w0=4, x1=0, bl movie_cmd_fn, mov w21, w0.
-        check(site - 0x2c, *mov64(23, mv_state), 0x320003e8, 0xb90002e8, 0x36000060,
-              0xaa1403e0, 0x97f70a53, 0x321e03e0, 0xaa1f03e1, before, 0x2a0003f5)
+        check(start_site - 0x2c, *mov64(23, mv_state), 0x320003e8, 0xb90002e8, 0x36000060,
+              0xaa1403e0, 0x97f70a53, 0x321e03e0, 0xaa1f03e1, start_before, 0x2a0003f5)
         # MovieRec state getter loads [movie_rec_state].
         check(mv_acc, 0xf81e0ff4, 0xa9017bf3, 0xd2900993, 0xf2a079d3, 0xf2c00153, 0xf2e00013,
               0xaa1303e0, 0x97f70a18, *mov64(8, mv_state), 0xb9400114, 0x36000060)
         # Audio movie-recording state getter loads [audio_rec_state].
         check(au_acc, *mov64(8, au_state), 0xb9400100, 0xd65f03c0)
-        # Beep volume getter loads [beep_volume].
+        # WAV shutter/custom-chime volume getter loads [wav_volume].
         check(vol_acc, *mov64(8, vol_addr), 0xb9400100, 0xd65f03c0)
         # Audio task checks [audio_busy_state] == 0 and calls audio_rec_accessor() == 0.
-        au_bl = 0x94000000 | (((au_acc - (busy_chk + 0x20)) >> 2) & 0x03ffffff)
+        au_bl = bl_word(busy_chk + 0x20, au_acc)
         b0, b1, b2, b3 = mov64(21, busy_state)
         check(busy_chk, b0, 0xf9401408, b1, b2, b3, 0xf9400114, 0xb94002a9, 0x35000069, au_bl, 0x34000240)
+        # Slot ptr & len lookup hook sites (non-loop playback path in 0x04100030).
+        check(ptr_site, ptr_before)
+        check(len_open_site, len_open_before)
+        check(len_dma_site, len_dma_before)
         # Direct sound player (play_A): sound_id <= 25, table lookup, msg 0x04100030 submit.
         check(play_fn, 0xaa0103e8, 0x7100641f, 0x54000248, 0xf81f0ffe, 0xd286a809, 0xf2a87d49,
               0xf2c00009, 0xf2e00009, 0xaa0803e2, 0xb860d921, 0x9400000c, 0xf84107fe, 0x36000100,

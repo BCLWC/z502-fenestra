@@ -155,10 +155,11 @@ typedef struct FxZ63FeatureState {
     FxZ63FileSlot files[Z63_FILE_SLOTS];
     FxNativeMenu cat_menus[6];
     FxNativeMenu own_menu;
-    FxNativeMenu list_menu;
+    FxNativeMenu list_menus[2];
     FxNativeMenu about_menu;
     uint8_t cat_built[6];
-    uint8_t own_built, list_built, about_built;
+    uint8_t own_built, about_built;
+    _Atomic uint8_t list_built, list_active;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
     FxNativeRow donor_row;
     uint16_t status_buf[64];

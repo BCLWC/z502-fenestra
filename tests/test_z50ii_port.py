@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 37)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 40)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -258,13 +258,23 @@ class Z50IIPortContractTests(unittest.TestCase):
         defs = dict(item.split('=', 1) for item in bcf._z50ii_rec_beep_defines(spec))
         self.assertEqual(int(defs['Z502_RECBEEP_START_SITE'], 0), 0x40f6ea48)
         self.assertEqual(int(defs['Z502_RECBEEP_START_STOCK'], 0), 0x97fffc5b)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_SITE'], 0), 0x40e2f7f8)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_STOCK'], 0), 0x9400021b)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_OPEN_SITE'], 0), 0x40e2f73c)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_OPEN_STOCK'], 0), 0x9400028d)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_DMA_SITE'], 0), 0x40e2f80c)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_DMA_STOCK'], 0), 0x94000259)
         self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_CMD'], 0), 0x40f6dbb4)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_FN'], 0), 0x40e30064)
+        self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_FN'], 0), 0x40e30170)
         self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_STATE'], 0), 0xa03ce8210)
         self.assertEqual(int(defs['Z502_RECBEEP_AUDIO_REC_STATE'], 0), 0xa03a20ed8)
         self.assertEqual(int(defs['Z502_RECBEEP_AUDIO_BUSY_STATE'], 0), 0xa03a20324)
-        self.assertEqual(int(defs['Z502_RECBEEP_VOLUME_ADDR'], 0), 0xa03a20250)
+        self.assertEqual(int(defs['Z502_RECBEEP_VOLUME_ADDR'], 0), 0xa03a20254)
         self.assertEqual(int(defs['Z502_RECBEEP_PLAY_FN'], 0), 0x40e2c538)
         self.assertEqual(int(defs['Z502_RECBEEP_TASK_DELAY'], 0), 0x40187b18)
+        self.assertEqual(int(defs['Z502_RECBEEP_MAX_PCM'], 0), 196608)
+        self.assertEqual(int(defs['Z502_RECBEEP_DMA_ALIGN'], 0), 192)
         idx = next(i for i, r in enumerate(spec['routes']) if r['symbol'] == 'fx_z502_rec_beep_start_cmd')
         for change in ('missing', 'duplicate', 'link', 'before', 'call_gate'):
             bad = copy.deepcopy(spec)
@@ -280,9 +290,11 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bad['routes'][idx]['call_gate'] = True
             with self.subTest(change=change), self.assertRaises(ValueError):
                 bcf._z50ii_rec_beep_defines(bad)
-        for key, val in [('movie_cmd_fn', '0x40f6dbb8'), ('movie_rec_state', '0xa03ce8212'),
-                         ('audio_rec_state', '0x40000000'), ('beep_volume', '0x40000000'),
-                         ('play_fn', '0x40000000'), ('task_delay_fn', '0x40187b1c')]:
+        for key, val in [('movie_cmd_fn', '0x40f6dbb8'), ('slot_ptr_fn', '0x40e30068'),
+                         ('slot_len_fn', '0x40e30174'), ('movie_rec_state', '0xa03ce8212'),
+                         ('audio_rec_state', '0x40000000'), ('wav_volume', '0x40000000'),
+                         ('play_fn', '0x40000000'), ('task_delay_fn', '0x40187b1c'),
+                         ('max_pcm_bytes', 1024)]:
             bad = copy.deepcopy(spec)
             bad['rec_beep'][key] = val
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -297,7 +309,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 37)
+        self.assertEqual(len(routes), 40)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -386,9 +398,10 @@ class Z50IIPortContractTests(unittest.TestCase):
         rb = spec['rec_beep']
         rb_words = [
             *range(0x40f6ea1c, 0x40f6ea50, 4),
+            0x40e2f73c, 0x40e2f7f8, 0x40e2f80c,
             *range(int(rb['movie_rec_accessor'], 0), int(rb['movie_rec_accessor'], 0) + 14 * 4, 4),
             *range(int(rb['audio_rec_accessor'], 0), int(rb['audio_rec_accessor'], 0) + 6 * 4, 4),
-            *range(int(rb['beep_volume_accessor'], 0), int(rb['beep_volume_accessor'], 0) + 6 * 4, 4),
+            *range(int(rb['wav_volume_accessor'], 0), int(rb['wav_volume_accessor'], 0) + 6 * 4, 4),
             *range(int(rb['audio_busy_check'], 0), int(rb['audio_busy_check'], 0) + 10 * 4, 4),
             *range(int(rb['play_fn'], 0), int(rb['play_fn'], 0) + 22 * 4, 4),
         ]
@@ -462,7 +475,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 37)
+        self.assertEqual(len(assembled['routes']), 40)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

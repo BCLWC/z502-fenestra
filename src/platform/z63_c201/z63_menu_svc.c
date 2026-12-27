@@ -27,10 +27,12 @@ static int place_ok(uint32_t place) {
 
 static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
     FxZ63Menu2Slot *sl = &m->slots[idx];
-    if (sl->list_labels) {
-        fx_port_release(sl->list_labels);
-        sl->list_labels = 0;
-    }
+    uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16] = sl->list_labels;
+    sl->in_use = 0u;
+    sl->list_total = 0u;
+    sl->list_labels = 0;
+    atomic_thread_fence(memory_order_release);
+    if (labels) fx_port_release(labels);
     if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + 64u)
         m->gate_used &= ~(UINT64_C(1) << (sl->gate_code - Z63_MENU2_GATE_BASE));
     memset(sl, 0, sizeof(*sl));
@@ -267,9 +269,10 @@ static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t t
         return FX_STALE;
     }
     if (!chunk.total) {
-        if (sl->list_labels) { fx_port_release(sl->list_labels); sl->list_labels = 0; }
+        /* Keep list_labels allocated until free_slot() so concurrent GUI lookups never UAF. */
         sl->list_total = 0u;
         sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
+        atomic_thread_fence(memory_order_release);
         menu2_unlock(&fs->menu2);
         return FX_OK;
     }
@@ -286,14 +289,17 @@ static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t t
         memcpy(sl->list_labels[chunk.offset + i], chunk.labels[i], sizeof(chunk.labels[i]));
         sl->list_labels[chunk.offset + i][FX_Z63_MENU2_LIST_LABEL_UTF16 - 1u] = 0u;
     }
+    atomic_thread_fence(memory_order_release);
     sl->list_total = chunk.total;
     sl->list_selected = chunk.selected;
     /* The original keypress redraws before the module confirms its selection.
      * Refresh new labels after releasing the service lock. The GUI checks visibility. */
-    const int redraw = sl->control == FX_Z63_MENU2_CONTROL_LIST && fs->list_built &&
+    const uint8_t built = atomic_load_explicit(&fs->list_built, memory_order_acquire);
+    const uint8_t active = atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u;
+    const int redraw = sl->control == FX_Z63_MENU2_CONTROL_LIST && built &&
                        fs->menu2.list_slot_idx == chunk.handle - 1u;
     menu2_unlock(&fs->menu2);
-    if (redraw) fx_port_refresh_page(s, &fs->list_menu.page);
+    if (redraw) fx_port_refresh_page(s, &fs->list_menus[active].page);
     return FX_OK;
 }
 
@@ -352,9 +358,10 @@ static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwne
             menu2_unlock(&fs->menu2);
             return FX_STALE;
         }
-        if (sl->list_labels) { fx_port_release(sl->list_labels); sl->list_labels = 0; }
+        /* Keep list_labels allocated until free_slot() so concurrent GUI lookups never UAF. */
         sl->list_total = 0u;
         sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
+        atomic_thread_fence(memory_order_release);
         menu2_unlock(&fs->menu2);
         return FX_OK;
     }

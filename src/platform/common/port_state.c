@@ -158,6 +158,7 @@ void fx_port_module_logical_path(char *out, uint32_t cap, const char *file) {
 void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     if (!s || !page || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
     const FxPortHal *hal = fx_port_hal();
+    if (hal->ui.current_page() != page) return;
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
     if (hal->ui.current_page() == page) {

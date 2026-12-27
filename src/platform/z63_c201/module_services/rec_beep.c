@@ -1,19 +1,15 @@
-/* camera.video.rec_beep v1 on Nikon Z50II C1.03: video recording start/stop audio chimes.
+/* camera.video.rec_beep v2 on Nikon Z50II C1.03: video recording start/stop chimes & custom WAV.
  *
- * Uses built-in Nikon beep sounds (sound_id 8 = High ~40 ms, sound_id 9 = Low ~40 ms) via the
- * direct play API (Z502_RECBEEP_PLAY_FN), which bypasses Nikon's stock AF Beep On/Off menu gate
- * and does not touch the eight dynamic shutter-sound slots owned by camera.photo.wav_shutter.
+ * Uses unused Nikon sound IDs 10 (start) and 11 (stop), which bypass the live-view/audio-stream
+ * rejection on IDs 8/9 and share the proven wav_shutter volume (0xa03a20254, 1..5) and DMA path
+ * without touching the eight shutter-sound slots (0..7) owned by camera.photo.wav_shutter.
  *
- * Start chime: runs in fx_z502_rec_beep_start_cmd() on the single-instruction call hook at
- * Z502_RECBEEP_START_SITE (StartMovieRec -> cmd=4) BEFORE the movie microphone opens, with a
- * bounded completion wait (<=150 ms per tone) plus a brief acoustic settle delay so zero beep
- * bleeds into the recorded video track.
+ * Built-in presets (CLASSIC / DOUBLE / SINGLE) are synthesized with an integer quarter-wave sine
+ * table at 48 kHz stereo 16-bit PCM (zero floating point, safe under -mgeneral-regs-only).
+ * CUSTOM plays user PCM published via FX_Z502_REC_BEEP_OP_PUBLISH_WAV for slot 0 (start) and
+ * slot 1 (stop), falling back per slot to the built-in chime when unpublished.
  *
- * Stop chime & menu preview: driven non-blockingly by fx_z502_rec_beep_tick() once both the
- * movie-recording state word and the audio-capture state word return to 0.
- *
- * Session-only, default OFF; beep volume (1..3) is saved and restored immediately around every
- * enqueue call so the stock beep volume word is never left modified. */
+ * Session-only, default OFF; volume is saved before enqueueing and restored immediately. */
 #include "services.h"
 #include "firmware.h"
 #include "ms_addrs.h"
@@ -21,33 +17,44 @@
 #include "port_rec_beep.h"
 #include <stdatomic.h>
 
+#define RB_MAX_PCM     ((uint32_t)Z502_RECBEEP_MAX_PCM)
+#define RB_ALIGN       ((uint32_t)Z502_RECBEEP_DMA_ALIGN)
+#define RB_PLAY_MAX    (((RB_MAX_PCM + RB_ALIGN - 1u) / RB_ALIGN) * RB_ALIGN)
+#define RB_BUF_CAP     (RB_PLAY_MAX + 64u)
+#define RB_BUILTIN_CAP 32768u
+#define RB_RATE_HZ     48000u
+
 enum {
-    RECBEEP_SOUND_HIGH = 8u,
-    RECBEEP_SOUND_LOW  = 9u,
-    RECBEEP_CMD_START  = 4u,
-    RECBEEP_MSG_START  = 0x04102004u,
-    RECBEEP_MSG_DONE   = 0x04102005u,
-    RECBEEP_STEP_MS    = 5u,
-    RECBEEP_WAIT_STEPS = 30u,   /* 150 ms hard cap per tone */
-    RECBEEP_GAP_MS     = 40u,
-    RECBEEP_SETTLE_MS  = 15u,
-    RECBEEP_STOP_DEADLINE_TICKS = 150u,
-    RECBEEP_TONE2_DEADLINE_TICKS = 50u,
-    RECBEEP_TONE2_GAP_TICKS = 2u
+    RECBEEP_SOUND_START = 10u,
+    RECBEEP_SOUND_STOP  = 11u,
+    RECBEEP_CMD_START   = 4u,
+    RECBEEP_MSG_START   = 0x04102004u,
+    RECBEEP_MSG_DONE    = 0x04102005u,
+    RECBEEP_STEP_MS     = 5u,
+    RECBEEP_SETTLE_MS   = 15u,
+    RECBEEP_STOP_DEADLINE_TICKS = 150u
 };
 
 enum {
-    Q_IDLE = 0u,
-    Q_TONE1 = 1u,
-    Q_TONE2 = 2u
+    Q_IDLE    = 0u,
+    Q_PENDING = 1u
 };
 
 enum {
-    Q_KIND_STOP = 0u,
+    Q_KIND_STOP    = 0u,
     Q_KIND_PREVIEW = 1u
 };
 
 typedef void (*RecBeepCb)(uint32_t msg, const void *arg);
+
+/* Quarter-wave sine [0..pi/2] scaled to 12000 peak (64 steps + endpoint). */
+static const int16_t k_qsin[65] = {
+    0,294,589,883,1176,1469,1760,2051,2341,2629,2916,3201,3484,3765,4043,4319,
+    4592,4863,5130,5395,5656,5914,6168,6418,6665,6907,7145,7379,7609,7834,8054,8269,
+    8479,8684,8884,9078,9267,9450,9627,9799,9965,10124,10278,10425,10566,10700,10828,10949,
+    11064,11172,11273,11367,11455,11535,11608,11675,11734,11786,11831,11869,11900,11924,11940,11950,
+    12000
+};
 
 static _Atomic uint32_t s_mode;
 static _Atomic uint32_t s_tone;
@@ -58,15 +65,23 @@ static _Atomic uint32_t s_start_plays;
 static _Atomic uint32_t s_stop_plays;
 static _Atomic uint32_t s_previews;
 static _Atomic uint32_t s_skipped;
+static _Atomic uint32_t s_slot_ready[2];
+static _Atomic uint64_t s_slot_ptr[2];
+static _Atomic uint32_t s_slot_len[2];
 
 static struct {
+    uint8_t *builtin[2];
+    uint8_t *pcm[2];
+    uint32_t builtin_len[2];
+    uint32_t custom_len[2];
+    uint32_t builtin_tone;
+    uint32_t builtin_valid;
+    uint32_t custom_mask;
     uint32_t was_recording;
     uint32_t q_state;
     uint32_t q_kind;
-    uint32_t q_tone1;
-    uint32_t q_tone2;
+    uint32_t q_slot;
     uint32_t q_deadline;
-    uint32_t q_gap;
 } s;
 
 static void rb_lock(void) {
@@ -92,8 +107,16 @@ static volatile uint32_t *rb_word(uint64_t at, int writable) {
 }
 
 static uint32_t rb_ready(void) {
-    if (!fw_view(Z502_RECBEEP_START_SITE, 4u)) return 0u;
-    if (fw_route(Z502_RECBEEP_START_SITE, Z502_RECBEEP_START_STOCK) != 0u) return 0u;
+    if (!fw_view(Z502_RECBEEP_START_SITE, 4u) ||
+        !fw_view(Z502_RECBEEP_SLOT_PTR_SITE, 4u) ||
+        !fw_view(Z502_RECBEEP_SLOT_LEN_OPEN_SITE, 4u) ||
+        !fw_view(Z502_RECBEEP_SLOT_LEN_DMA_SITE, 4u))
+        return 0u;
+    if (fw_route(Z502_RECBEEP_START_SITE, Z502_RECBEEP_START_STOCK) != 0u ||
+        fw_route(Z502_RECBEEP_SLOT_PTR_SITE, Z502_RECBEEP_SLOT_PTR_STOCK) != 0u ||
+        fw_route(Z502_RECBEEP_SLOT_LEN_OPEN_SITE, Z502_RECBEEP_SLOT_LEN_OPEN_STOCK) != 0u ||
+        fw_route(Z502_RECBEEP_SLOT_LEN_DMA_SITE, Z502_RECBEEP_SLOT_LEN_DMA_STOCK) != 0u)
+        return 0u;
     return rb_word(Z502_RECBEEP_MOVIE_STATE, 0) &&
            rb_word(Z502_RECBEEP_AUDIO_REC_STATE, 0) &&
            rb_word(Z502_RECBEEP_AUDIO_BUSY_STATE, 0) &&
@@ -116,8 +139,17 @@ static void rb_done_cb(uint32_t msg, const void *arg) {
 }
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
+extern void *fx_port_allocate(uint32_t bytes);
+static uint8_t *rb_alloc_builtin_mem(void) { return fx_port_allocate(2u * (RB_BUILTIN_CAP + 64u)); }
+static uint8_t *rb_alloc_pcm_mem(uint32_t slot) { (void)slot; return fx_port_allocate(RB_BUF_CAP); }
 static uint32_t rb_stock_movie_cmd(uint32_t cmd, void *arg) {
     return ((uint32_t (*)(uint32_t, void *))(uintptr_t)Z502_RECBEEP_MOVIE_CMD)(cmd, arg);
+}
+static uint64_t rb_stock_slot_ptr(uint32_t id) {
+    return ((uint64_t (*)(uint32_t))(uintptr_t)Z502_RECBEEP_SLOT_PTR_FN)(id);
+}
+static uint32_t rb_stock_slot_len(uint32_t id) {
+    return ((uint32_t (*)(uint32_t))(uintptr_t)Z502_RECBEEP_SLOT_LEN_FN)(id);
 }
 static uint32_t rb_call_play(uint32_t sound_id, RecBeepCb cb) {
     return ((uint32_t (*)(uint32_t, RecBeepCb))(uintptr_t)Z502_RECBEEP_PLAY_FN)(sound_id, cb);
@@ -127,27 +159,135 @@ static void rb_delay_ms(uint32_t ms) {
 }
 #else
 extern uint32_t fx_test_rec_beep_movie_cmd(uint32_t cmd, void *arg);
+extern uint64_t fx_test_rec_beep_slot_ptr(uint32_t id);
+extern uint32_t fx_test_rec_beep_slot_len(uint32_t id);
 extern uint32_t fx_test_rec_beep_play(uint32_t sound_id, RecBeepCb cb);
 extern void fx_test_rec_beep_delay(uint32_t ms);
+static uint8_t s_host_builtin[2u * (RB_BUILTIN_CAP + 64u)] __attribute__((aligned(64)));
+static uint8_t s_host_pcm[2][RB_BUF_CAP] __attribute__((aligned(64)));
+static uint8_t *rb_alloc_builtin_mem(void) { return s_host_builtin; }
+static uint8_t *rb_alloc_pcm_mem(uint32_t slot) { return s_host_pcm[slot & 1u]; }
 static uint32_t rb_stock_movie_cmd(uint32_t cmd, void *arg) { return fx_test_rec_beep_movie_cmd(cmd, arg); }
+static uint64_t rb_stock_slot_ptr(uint32_t id) { return fx_test_rec_beep_slot_ptr(id); }
+static uint32_t rb_stock_slot_len(uint32_t id) { return fx_test_rec_beep_slot_len(id); }
 static uint32_t rb_call_play(uint32_t sound_id, RecBeepCb cb) { return fx_test_rec_beep_play(sound_id, cb); }
 static void rb_delay_ms(uint32_t ms) { fx_test_rec_beep_delay(ms); }
 #endif
 
-static void rb_pattern(uint32_t tone, uint32_t is_stop, uint32_t *t1, uint32_t *t2) {
+static uint8_t *rb_align64(uint8_t *p) {
+    return (uint8_t *)(((uintptr_t)p + 63u) & ~(uintptr_t)63u);
+}
+
+static int16_t rb_sine(uint32_t phase16) {
+    uint32_t q = (phase16 >> 14) & 3u;
+    uint32_t idx = (phase16 >> 8) & 63u;
+    int16_t v = (q & 1u) ? k_qsin[64u - idx] : k_qsin[idx];
+    return (q & 2u) ? (int16_t)-v : v;
+}
+
+static uint32_t rb_append_tone(uint8_t *buf, uint32_t off, uint32_t freq_hz, uint32_t ms) {
+    const uint32_t frames = (RB_RATE_HZ * ms) / 1000u;
+    const uint32_t ramp = (RB_RATE_HZ * 4u) / 1000u;
+    const uint32_t step = (uint32_t)(((uint64_t)freq_hz * 65536u) / RB_RATE_HZ);
+    uint32_t phase = 0u;
+    for (uint32_t i = 0u; i < frames && off + 4u <= RB_BUILTIN_CAP; ++i, off += 4u) {
+        int32_t sample = 0;
+        if (freq_hz) {
+            sample = rb_sine(phase);
+            if (i < ramp) sample = (sample * (int32_t)i) / (int32_t)ramp;
+            else if (frames - i <= ramp) sample = (sample * (int32_t)(frames - i)) / (int32_t)ramp;
+            phase = (phase + step) & 0xffffu;
+        }
+        buf[off + 0u] = (uint8_t)(sample & 0xff);
+        buf[off + 1u] = (uint8_t)((sample >> 8) & 0xff);
+        buf[off + 2u] = buf[off + 0u];
+        buf[off + 3u] = buf[off + 1u];
+    }
+    return off;
+}
+
+static uint32_t rb_pad_align(uint8_t *buf, uint32_t bytes, uint32_t cap) {
+    uint32_t padded = ((bytes + RB_ALIGN - 1u) / RB_ALIGN) * RB_ALIGN;
+    if (padded > cap) padded = (cap / RB_ALIGN) * RB_ALIGN;
+    if (padded > bytes) memset(buf + bytes, 0, padded - bytes);
+    fw_flush((uint64_t)(uintptr_t)buf, padded);
+    return padded;
+}
+
+static int rb_ensure_builtin(uint32_t tone) {
+    if (!s.builtin[0]) {
+        uint8_t *raw = rb_alloc_builtin_mem();
+        if (!raw) return 0;
+        s.builtin[0] = rb_align64(raw);
+        s.builtin[1] = rb_align64(s.builtin[0] + RB_BUILTIN_CAP);
+    }
+    if (s.builtin_valid && s.builtin_tone == tone) return 1;
+    uint32_t n0 = 0u, n1 = 0u;
+    uint32_t built = 0u;
     if (tone == FX_Z502_REC_BEEP_TONE_DOUBLE) {
-        *t1 = is_stop ? RECBEEP_SOUND_HIGH : RECBEEP_SOUND_LOW;
-        *t2 = is_stop ? RECBEEP_SOUND_LOW  : RECBEEP_SOUND_HIGH;
+        n0 = rb_append_tone(s.builtin[0], rb_append_tone(s.builtin[0], rb_append_tone(s.builtin[0], 0u, 1400u, 45u), 0u, 30u), 2000u, 55u);
+        n1 = rb_append_tone(s.builtin[1], rb_append_tone(s.builtin[1], rb_append_tone(s.builtin[1], 0u, 2000u, 45u), 0u, 30u), 1400u, 55u);
+        built = 1u;
     } else if (tone == FX_Z502_REC_BEEP_TONE_SINGLE) {
-        *t1 = is_stop ? RECBEEP_SOUND_LOW : RECBEEP_SOUND_HIGH;
-        *t2 = 0u;
+        n0 = rb_append_tone(s.builtin[0], 0u, 2000u, 55u);
+        n1 = rb_append_tone(s.builtin[1], 0u, 1400u, 55u);
+        built = 1u;
+    }
+    if (!built) {
+        /* CLASSIC (and fallback for CUSTOM when no user WAV is loaded in a slot) */
+        n0 = rb_append_tone(s.builtin[0], 0u, 2000u, 55u);
+        n1 = rb_append_tone(s.builtin[1], rb_append_tone(s.builtin[1], rb_append_tone(s.builtin[1], 0u, 1400u, 45u), 0u, 40u), 1400u, 45u);
+    }
+    s.builtin_len[0] = rb_pad_align(s.builtin[0], n0, RB_BUILTIN_CAP);
+    s.builtin_len[1] = rb_pad_align(s.builtin[1], n1, RB_BUILTIN_CAP);
+    s.builtin_tone = tone;
+    s.builtin_valid = 1u;
+    return 1;
+}
+
+static void rb_publish_slot(uint32_t slot, uint32_t tone) {
+    uint64_t ptr = 0u;
+    uint32_t len = 0u;
+    if (tone == FX_Z502_REC_BEEP_TONE_CUSTOM &&
+        (s.custom_mask & (1u << slot)) && s.pcm[slot] && s.custom_len[slot]) {
+        ptr = (uint64_t)(uintptr_t)s.pcm[slot];
+        len = s.custom_len[slot];
+    } else if (s.builtin[slot] && s.builtin_len[slot]) {
+        ptr = (uint64_t)(uintptr_t)s.builtin[slot];
+        len = s.builtin_len[slot];
+    }
+    if (ptr && len) {
+        atomic_store_explicit(&s_slot_ptr[slot], ptr, memory_order_release);
+        atomic_store_explicit(&s_slot_len[slot], len, memory_order_release);
+        atomic_store_explicit(&s_slot_ready[slot], 1u, memory_order_release);
     } else {
-        *t1 = is_stop ? RECBEEP_SOUND_LOW : RECBEEP_SOUND_HIGH;
-        *t2 = is_stop ? RECBEEP_SOUND_LOW : 0u;
+        atomic_store_explicit(&s_slot_ready[slot], 0u, memory_order_release);
     }
 }
 
-static uint32_t rb_fire_one(uint32_t sound_id) {
+static void rb_refresh_slots(uint32_t tone) {
+    if (!rb_ensure_builtin(tone)) return;
+    rb_publish_slot(0u, tone);
+    rb_publish_slot(1u, tone);
+}
+
+uint64_t fx_z502_rec_beep_slot_ptr(uint32_t id) {
+    if ((id == RECBEEP_SOUND_START || id == RECBEEP_SOUND_STOP) &&
+        atomic_load_explicit(&s_slot_ready[id - RECBEEP_SOUND_START], memory_order_acquire))
+        return atomic_load_explicit(&s_slot_ptr[id - RECBEEP_SOUND_START], memory_order_acquire);
+    return rb_stock_slot_ptr(id);
+}
+
+uint32_t fx_z502_rec_beep_slot_len(uint32_t id) {
+    if ((id == RECBEEP_SOUND_START || id == RECBEEP_SOUND_STOP) &&
+        atomic_load_explicit(&s_slot_ready[id - RECBEEP_SOUND_START], memory_order_acquire))
+        return atomic_load_explicit(&s_slot_len[id - RECBEEP_SOUND_START], memory_order_acquire);
+    return rb_stock_slot_len(id);
+}
+
+static uint32_t rb_fire_one(uint32_t slot) {
+    slot &= 1u;
+    if (!atomic_load_explicit(&s_slot_ready[slot], memory_order_acquire)) return 0u;
     if (rb_read_u32(Z502_RECBEEP_AUDIO_REC_STATE) != 0u ||
         rb_read_u32(Z502_RECBEEP_AUDIO_BUSY_STATE) != 0u)
         return 0u;
@@ -160,15 +300,25 @@ static uint32_t rb_fire_one(uint32_t sound_id) {
     *vol_w = target;
     rb_barrier();
     atomic_store_explicit(&s_cb_done, 0u, memory_order_release);
+    const uint32_t sound_id = slot ? RECBEEP_SOUND_STOP : RECBEEP_SOUND_START;
     const uint32_t ok = rb_call_play(sound_id, rb_done_cb);
     *vol_w = saved_vol;
     rb_barrier();
     return ok ? 1u : 0u;
 }
 
-static uint32_t rb_play_sync_one(uint32_t sound_id) {
-    if (!rb_fire_one(sound_id)) return 0u;
-    for (uint32_t i = 0u; i < RECBEEP_WAIT_STEPS; ++i) {
+static uint32_t rb_wait_steps(uint32_t slot) {
+    uint32_t bytes = atomic_load_explicit(&s_slot_len[slot & 1u], memory_order_acquire);
+    uint32_t dur_ms = bytes / 192u; /* 48 kHz * 4 B/frame = 192 B/ms */
+    uint32_t cap_ms = dur_ms + 120u;
+    if (cap_ms > 1200u) cap_ms = 1200u;
+    return (cap_ms + RECBEEP_STEP_MS - 1u) / RECBEEP_STEP_MS;
+}
+
+static uint32_t rb_play_sync_one(uint32_t slot) {
+    if (!rb_fire_one(slot)) return 0u;
+    const uint32_t steps = rb_wait_steps(slot);
+    for (uint32_t i = 0u; i < steps; ++i) {
         const uint32_t done = atomic_load_explicit(&s_cb_done, memory_order_acquire);
         if (done == 1u) return 1u;
         if (done == 2u) return 0u;
@@ -177,15 +327,11 @@ static uint32_t rb_play_sync_one(uint32_t sound_id) {
     return rb_read_u32(Z502_RECBEEP_AUDIO_BUSY_STATE) == 0u ? 1u : 0u;
 }
 
-static void rb_queue_chime(uint32_t kind, uint32_t is_stop, uint32_t tone) {
-    uint32_t t1 = 0u, t2 = 0u;
-    rb_pattern(tone, is_stop, &t1, &t2);
-    s.q_state = Q_TONE1;
+static void rb_queue_chime(uint32_t kind, uint32_t slot) {
+    s.q_state = Q_PENDING;
     s.q_kind = kind;
-    s.q_tone1 = t1;
-    s.q_tone2 = t2;
+    s.q_slot = slot & 1u;
     s.q_deadline = RECBEEP_STOP_DEADLINE_TICKS;
-    s.q_gap = 0u;
 }
 
 static void rb_count_done(uint32_t kind) {
@@ -204,25 +350,7 @@ static void rb_step_queue(uint32_t audio_rec, uint32_t audio_busy) {
     }
     --s.q_deadline;
     if (audio_rec != 0u || audio_busy != 0u) return;
-    if (s.q_state == Q_TONE1) {
-        if (!rb_fire_one(s.q_tone1)) {
-            s.q_state = Q_IDLE;
-            atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
-            return;
-        }
-        if (s.q_tone2 != 0u) {
-            s.q_state = Q_TONE2;
-            s.q_gap = RECBEEP_TONE2_GAP_TICKS;
-            s.q_deadline = RECBEEP_TONE2_DEADLINE_TICKS;
-        } else {
-            s.q_state = Q_IDLE;
-            rb_count_done(s.q_kind);
-        }
-        return;
-    }
-    if (atomic_load_explicit(&s_cb_done, memory_order_acquire) == 0u) return;
-    if (s.q_gap > 0u) { --s.q_gap; return; }
-    if (rb_fire_one(s.q_tone2))
+    if (rb_fire_one(s.q_slot))
         rb_count_done(s.q_kind);
     else
         atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
@@ -240,31 +368,78 @@ static void rb_fill_status(FxZ502RecBeepStatus *st) {
     st->stop_plays = atomic_load_explicit(&s_stop_plays, memory_order_acquire);
     st->previews = atomic_load_explicit(&s_previews, memory_order_acquire);
     st->skipped = atomic_load_explicit(&s_skipped, memory_order_acquire);
+    st->custom_mask = s.custom_mask;
+}
+
+static FxResult rb_reply_status(FxServiceReply *a) {
+    FxZ502RecBeepStatus st;
+    rb_fill_status(&st);
+    memcpy(a->data, &st, sizeof(st));
+    a->bytes = (uint32_t)sizeof(st);
+    return FX_OK;
 }
 
 static FxResult rb_config_set(const FxServiceRequest *q, FxServiceReply *a) {
     FxZ502RecBeepConfig cfg;
     if (q->bytes != sizeof(cfg)) return FX_ARGUMENT;
     memcpy(&cfg, q->data, sizeof(cfg));
-    if (cfg.reserved ||
-        cfg.mode > FX_Z502_REC_BEEP_STOP_ONLY ||
-        cfg.tone > FX_Z502_REC_BEEP_TONE_SINGLE ||
-        cfg.volume < FX_Z502_REC_BEEP_VOL_MIN ||
-        cfg.volume > FX_Z502_REC_BEEP_VOL_MAX)
+    if (cfg.reserved || cfg.mode > FX_Z502_REC_BEEP_STOP_ONLY || cfg.tone > FX_Z502_REC_BEEP_TONE_CUSTOM ||
+        cfg.volume < FX_Z502_REC_BEEP_VOL_MIN || cfg.volume > FX_Z502_REC_BEEP_VOL_MAX)
         return FX_ARGUMENT;
     if (!rb_ready()) return FX_STATE;
     rb_lock();
+    if (!rb_ensure_builtin(cfg.tone)) { rb_unlock(); return FX_BUDGET; }
     atomic_store_explicit(&s_mode, cfg.mode, memory_order_release);
     atomic_store_explicit(&s_tone, cfg.tone, memory_order_release);
     atomic_store_explicit(&s_volume, cfg.volume, memory_order_release);
-    if (cfg.mode == FX_Z502_REC_BEEP_OFF && s.q_kind == Q_KIND_STOP)
-        s.q_state = Q_IDLE;
+    rb_refresh_slots(cfg.tone);
+    if (cfg.mode == FX_Z502_REC_BEEP_OFF && s.q_kind == Q_KIND_STOP) s.q_state = Q_IDLE;
     rb_unlock();
-    FxZ502RecBeepStatus st;
-    rb_fill_status(&st);
-    memcpy(a->data, &st, sizeof(st));
-    a->bytes = (uint32_t)sizeof(st);
-    return FX_OK;
+    return rb_reply_status(a);
+}
+
+static FxResult rb_publish_wav(FxPlatformOwner *owner, const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ502RecBeepPublishWav p;
+    if (q->bytes != sizeof(p)) return FX_ARGUMENT;
+    memcpy(&p, q->data, sizeof(p));
+    if (p.slot > FX_Z502_REC_BEEP_SLOT_STOP ||
+        p.sample_rate_hz != RB_RATE_HZ || p.channels != 2u || p.bytes_per_frame != 4u ||
+        !p.frame_count || p.pcm_bytes > RB_MAX_PCM || (p.pcm_bytes & 7u) ||
+        (uint64_t)p.frame_count * 4u != p.pcm_bytes || p.reserved[0] || p.reserved[1])
+        return FX_ARGUMENT;
+    if (!rb_ready()) return FX_STATE;
+    rb_lock();
+    if (!s.pcm[p.slot]) {
+        uint8_t *raw = rb_alloc_pcm_mem(p.slot);
+        if (!raw) { rb_unlock(); return FX_BUDGET; }
+        s.pcm[p.slot] = rb_align64(raw);
+    }
+    uint8_t *dst = s.pcm[p.slot];
+    FxResult e = fx_platform_module_transfer(owner, p.module_address, dst, p.pcm_bytes, 0u);
+    if (e != FX_OK) { rb_unlock(); return e; }
+    s.custom_len[p.slot] = rb_pad_align(dst, p.pcm_bytes, RB_PLAY_MAX);
+    s.custom_mask |= 1u << p.slot;
+    rb_refresh_slots(atomic_load_explicit(&s_tone, memory_order_acquire));
+    rb_unlock();
+    return rb_reply_status(a);
+}
+
+static FxResult rb_clear_wav(const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ502RecBeepClearWav c;
+    if (q->bytes != sizeof(c)) return FX_ARGUMENT;
+    memcpy(&c, q->data, sizeof(c));
+    if (c.reserved || c.slot > FX_Z502_REC_BEEP_SLOT_BOTH) return FX_ARGUMENT;
+    rb_lock();
+    if (c.slot == FX_Z502_REC_BEEP_SLOT_BOTH) {
+        s.custom_mask = 0u;
+        s.custom_len[0] = s.custom_len[1] = 0u;
+    } else {
+        s.custom_mask &= ~(1u << c.slot);
+        s.custom_len[c.slot] = 0u;
+    }
+    rb_refresh_slots(atomic_load_explicit(&s_tone, memory_order_acquire));
+    rb_unlock();
+    return rb_reply_status(a);
 }
 
 static FxResult rb_preview_op(const FxServiceRequest *q) {
@@ -273,9 +448,11 @@ static FxResult rb_preview_op(const FxServiceRequest *q) {
     memcpy(&p, q->data, sizeof(p));
     if (p.reserved || p.kind > FX_Z502_REC_BEEP_PREVIEW_STOP) return FX_ARGUMENT;
     if (!rb_ready()) return FX_STATE;
-    const uint32_t tone = atomic_load_explicit(&s_tone, memory_order_acquire);
     rb_lock();
-    rb_queue_chime(Q_KIND_PREVIEW, p.kind == FX_Z502_REC_BEEP_PREVIEW_STOP ? 1u : 0u, tone);
+    const uint32_t tone = atomic_load_explicit(&s_tone, memory_order_acquire);
+    if (!rb_ensure_builtin(tone)) { rb_unlock(); return FX_BUDGET; }
+    rb_refresh_slots(tone);
+    rb_queue_chime(Q_KIND_PREVIEW, p.kind == FX_Z502_REC_BEEP_PREVIEW_STOP ? 1u : 0u);
     rb_step_queue(rb_read_u32(Z502_RECBEEP_AUDIO_REC_STATE),
                   rb_read_u32(Z502_RECBEEP_AUDIO_BUSY_STATE));
     rb_unlock();
@@ -288,15 +465,10 @@ uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg) {
         fx_z63_service_master_allowed() &&
         (mode == FX_Z502_REC_BEEP_BOTH || mode == FX_Z502_REC_BEEP_START_ONLY) &&
         rb_ready()) {
-        uint32_t t1 = 0u, t2 = 0u;
-        rb_pattern(atomic_load_explicit(&s_tone, memory_order_acquire), 0u, &t1, &t2);
         rb_lock();
         s.q_state = Q_IDLE;
-        uint32_t ok = rb_play_sync_one(t1);
-        if (ok && t2 != 0u) {
-            rb_delay_ms(RECBEEP_GAP_MS);
-            ok = rb_play_sync_one(t2);
-        }
+        rb_refresh_slots(atomic_load_explicit(&s_tone, memory_order_acquire));
+        uint32_t ok = rb_play_sync_one(0u);
         if (ok) {
             rb_delay_ms(RECBEEP_SETTLE_MS);
             atomic_fetch_add_explicit(&s_start_plays, 1u, memory_order_relaxed);
@@ -309,18 +481,13 @@ uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg) {
 }
 
 FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
-    (void)owner;
     if (!q || !a) return FX_ARGUMENT;
     if (op == FX_Z502_REC_BEEP_OP_CONFIG_SET) return rb_config_set(q, a);
+    if (op == FX_Z502_REC_BEEP_OP_PUBLISH_WAV) return rb_publish_wav(owner, q, a);
+    if (op == FX_Z502_REC_BEEP_OP_CLEAR_WAV) return rb_clear_wav(q, a);
     if (op == FX_Z502_REC_BEEP_OP_PREVIEW) return rb_preview_op(q);
     if (q->bytes) return FX_ARGUMENT;
-    if (op == FX_Z502_REC_BEEP_OP_QUERY) {
-        FxZ502RecBeepStatus st;
-        rb_fill_status(&st);
-        memcpy(a->data, &st, sizeof(st));
-        a->bytes = (uint32_t)sizeof(st);
-        return FX_OK;
-    }
+    if (op == FX_Z502_REC_BEEP_OP_QUERY) return rb_reply_status(a);
     if (op == FX_Z502_REC_BEEP_OP_CLEAR) {
         rb_lock();
         atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
@@ -336,6 +503,10 @@ void fx_z502_rec_beep_stop(void) {
     atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
     atomic_store_explicit(&s_tone, FX_Z502_REC_BEEP_TONE_CLASSIC, memory_order_release);
     atomic_store_explicit(&s_volume, FX_Z502_REC_BEEP_VOL_DEFAULT, memory_order_release);
+    atomic_store_explicit(&s_slot_ready[0], 0u, memory_order_release);
+    atomic_store_explicit(&s_slot_ready[1], 0u, memory_order_release);
+    s.custom_mask = 0u;
+    s.custom_len[0] = s.custom_len[1] = 0u;
     s.was_recording = 0u;
     s.q_state = Q_IDLE;
     rb_unlock();
@@ -354,7 +525,7 @@ void fx_z502_rec_beep_tick(void) {
     } else if (s.was_recording && mv == 0u) {
         s.was_recording = 0u;
         if (mode == FX_Z502_REC_BEEP_BOTH || mode == FX_Z502_REC_BEEP_STOP_ONLY)
-            rb_queue_chime(Q_KIND_STOP, 1u, atomic_load_explicit(&s_tone, memory_order_acquire));
+            rb_queue_chime(Q_KIND_STOP, 1u);
     }
     rb_step_queue(audio_rec, audio_busy);
     rb_unlock();

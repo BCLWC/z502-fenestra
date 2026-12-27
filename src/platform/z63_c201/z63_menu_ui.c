@@ -88,11 +88,13 @@ static uint32_t m2_row_action(void *p) {
     } else if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         fs->menu2.own_page_owner = sl->owner;
         fs->own_built = 0u;
+        return 1u;
     } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST) {
         fs->menu2.list_slot_idx = row_id - Z63_ROW_M2_BASE;
         fs->menu2.list_page = 0u;
         fs->menu2.list_parent = cur->identity >> 16;
-        fs->list_built = 0u;
+        atomic_store_explicit(&fs->list_built, 0u, memory_order_release);
+        return 1u;
     }
     fx_port_refresh_page(s, (FxNativePage *)cur);
     return 1u;
@@ -107,7 +109,7 @@ static uint32_t list_step(int delta) {
     if (!pages) return 1u;
     if (delta < 0 && fs->menu2.list_page > 0u) --fs->menu2.list_page;
     else if (delta > 0 && fs->menu2.list_page + 1u < pages) ++fs->menu2.list_page;
-    fs->list_built = 0u;
+    atomic_store_explicit(&fs->list_built, 0u, memory_order_release);
     return 1u;
 }
 
@@ -272,11 +274,20 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     uint32_t title_id = Z63_TEXT_M2_BASE + fs->menu2.list_slot_idx * Z63_TEXT_M2_STRIDE;
     uintptr_t cb[5];
     fill_callbacks(cb);
-    memset(&fs->list_menu, 0, sizeof(fs->list_menu));
-    if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    uint8_t cur_idx = atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u;
+    uint8_t next_idx = (uint8_t)(cur_idx ^ 1u);
+    if (&fs->list_menus[next_idx].page == cur) {
+        if (&fs->list_menus[cur_idx].page == cur) return 0;
+        next_idx = cur_idx;
+    }
+    FxNativeMenu *menu = &fs->list_menus[next_idx];
+    memset(menu, 0, sizeof(*menu));
+    if (fx_native_menu_build(menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
         return 0;
-    fs->list_built = 1u;
-    return &fs->list_menu.page;
+    atomic_store_explicit(&fs->list_active, next_idx, memory_order_release);
+    atomic_store_explicit(&fs->list_built, 1u, memory_order_release);
+    return &menu->page;
 }
 
 static FxNativePage *build_about_page(FxPortState *s, FxZ63FeatureState *fs) {
@@ -335,7 +346,9 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     }
     if (id == Z63_PAGE_LIST) {
         *handled = 1;
-        return fs->list_built ? &fs->list_menu.page : build_list_page(s, fs);
+        if (atomic_load_explicit(&fs->list_built, memory_order_acquire))
+            return &fs->list_menus[atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u].page;
+        return build_list_page(s, fs);
     }
     if (id == Z63_PAGE_ABOUT) {
         *handled = 1;

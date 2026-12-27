@@ -6,6 +6,7 @@
 #include "fenestra_memory.h"
 
 typedef uint32_t (*FxPortRawCardReadFn)(int32_t, void *, uint32_t, uint32_t *);
+typedef uint32_t (*FxPortRawCardWriteFn)(int32_t, const void *, uint32_t, uint32_t *, void *);
 
 static inline void fx_port_dma_sync_buf(void *buf, uint32_t len) {
 #if defined(__aarch64__) && (!defined(__STDC_HOSTED__) || !__STDC_HOSTED__ || defined(FX_FREESTANDING))
@@ -47,6 +48,36 @@ static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, i
         if (got) memcpy((uint8_t *)dst + total, bounce, got);
         total += got;
         if (got < chunk) break;
+    }
+    *done = total;
+    return 0u;
+}
+
+static inline uint32_t fx_port_card_write_bounced(FxPortRawCardWriteFn raw_write, int32_t fd,
+                                                  const void *src, uint32_t bytes,
+                                                  uint32_t *done, void *reserved) {
+    if (!raw_write || !src || !done) return UINT32_C(0x80000001);
+    *done = 0u;
+    if (!bytes) return 0u;
+    uint8_t bounce[2048] __attribute__((aligned(512)));
+    uint32_t total = 0u;
+    while (total < bytes) {
+        uint32_t rem = bytes - total;
+        uint32_t chunk = rem > (uint32_t)sizeof(bounce) ? (uint32_t)sizeof(bounce) : rem;
+        uint32_t wrote = 0u;
+        memcpy(bounce, (const uint8_t *)src + total, chunk);
+        fx_port_dma_sync_buf(bounce, chunk);
+        uint32_t rc = raw_write(fd, bounce, chunk, &wrote, reserved);
+        if (rc) {
+            *done = total;
+            return rc;
+        }
+        if (wrote > chunk) {
+            *done = bytes + 1u;
+            return UINT32_C(0x80000001);
+        }
+        total += wrote;
+        if (wrote < chunk) break;
     }
     *done = total;
     return 0u;

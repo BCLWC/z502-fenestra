@@ -233,6 +233,24 @@
       "before": "0x97fffc5b",
       "link": true,
       "symbol": "fx_z502_rec_beep_start_cmd"
+    },
+    {
+      "site": "0x40e2f73c",
+      "before": "0x9400028d",
+      "link": true,
+      "symbol": "fx_z502_rec_beep_slot_len"
+    },
+    {
+      "site": "0x40e2f7f8",
+      "before": "0x9400021b",
+      "link": true,
+      "symbol": "fx_z502_rec_beep_slot_ptr"
+    },
+    {
+      "site": "0x40e2f80c",
+      "before": "0x94000259",
+      "link": true,
+      "symbol": "fx_z502_rec_beep_slot_len"
     }
   ],
   "grid": {
@@ -385,8 +403,12 @@
     "audio_rec_accessor": "0x40e35be8",
     "audio_busy_state": "0xa03a20324",
     "audio_busy_check": "0x40e2f5ac",
-    "beep_volume": "0xa03a20250",
-    "beep_volume_accessor": "0x40e2dc40",
+    "wav_volume": "0xa03a20254",
+    "wav_volume_accessor": "0x40e2dc58",
+    "slot_ptr_fn": "0x40e30064",
+    "slot_len_fn": "0x40e30170",
+    "max_pcm_bytes": 196608,
+    "dma_align": 192,
     "play_fn": "0x40e2c538",
     "task_delay_fn": "0x40187b18"
   }

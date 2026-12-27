@@ -1,19 +1,25 @@
-# Nikon Z50II Video Recording Start/Stop Beep (`camera.video.rec_beep` v1)
+# Nikon Z50II Video Recording Start/Stop Beep (`camera.video.rec_beep` v2)
 
-Slot **21** in `targets/z50ii-c103-service-registry.json` (`port_rec_beep.h`, `targets/z50ii_c103/services/rec_beep.json`) provides session-only audio chimes when video recording starts and stops on Nikon Z50II C 1.03.
+Slot **21** in `targets/z50ii-c103-service-registry.json` (`port_rec_beep.h`, `targets/z50ii_c103/services/rec_beep.json`) provides video recording start/stop chimes and custom WAV playback on Nikon Z50II C 1.03.
+
+## Why v2 Replaced Sound IDs 8/9
+
+Stock Z50II firmware (`0x40e2f618`) unconditionally rejects built-in beep IDs `8` and `9` whenever Live View / audio stream state (`0xa02e56bf8`) is active. Version 2 switches to unused sound IDs **`10`** (start) and **`11`** (stop), which bypass that gate and share the proven `wav_shutter` volume (`0xa03a20254`, `1..5`) and DMA path without modifying shutter-sound slots `0..7`.
 
 ## Design Highlights
 
-- **Separate from custom shutter sound**: Uses Nikon's built-in beep sounds (`sound_id 8` High ~40 ms, `sound_id 9` Low ~40 ms) through the direct audio play path (`play_fn`), leaving the 8 dynamic shutter-sound slots owned by `camera.photo.wav_shutter` untouched.
-- **Zero audio bleed on start**: Hooks the single `StartMovieRec` dispatch call (`link: true`, `fx_z502_rec_beep_start_cmd`) *before* `cmd=4` opens the movie microphone pipeline, waits for the audio completion callback (`<= 150 ms` cap per tone) plus a 15 ms settle window, and only then enters stock recording start.
-- **Reliable stop chime**: Observes the movie recording state word (`0 -> 1 -> 2 -> 3 -> 0`) and waits until the movie audio capture state and speaker busy flags both return to `0`, covering REC button, PTP/remote, card-full, and time-limit stops alike.
-- **Non-destructive volume**: Saves the stock beep volume word immediately before enqueueing a chime (`1..3`) and restores it immediately after enqueueing.
-- **Session-only, default OFF**: Boots OFF; `CLEAR`, detach, panic, and shutdown immediately disable it.
+- **4 direct link routes**: `0x40f6ea48` (`StartMovieRec -> cmd=4`) plus the three non-loop PCM lookup calls `0x40e2f73c`, `0x40e2f7f8`, `0x40e2f80c`.
+- **Built-in integer PCM synth**: Generates `CLASSIC`, `DOUBLE`, and `SINGLE` chimes in pure integer 48 kHz 16-bit stereo PCM (`-mgeneral-regs-only` safe, lazy ~64 KB allocation).
+- **Custom WAV support**: `FX_Z502_REC_BEEP_OP_PUBLISH_WAV` / `CLEAR_WAV` accept up to `196608` bytes (1.024 s at 48 kHz stereo 16-bit) per slot (`0` = start, `1` = stop). Unset slots fall back to the built-in chime.
+- **Zero audio bleed on start**: Plays synchronously before `cmd=4` opens the movie microphone pipeline, waiting for completion + 15 ms settle.
+- **Reliable stop chime**: Waits until both movie recording state (`0xa03ce8210`) and movie audio capture state (`0xa03a20ed8`) return to `0`.
+- **Session-only, default OFF**: Volume (`1..5`) is saved before enqueueing and restored immediately; `CLEAR`, detach, panic, and shutdown disable it.
 
 ## Tone Presets
 
 | Preset | Start Chime | Stop Chime |
 |---|---|---|
-| `CLASSIC` (0) | High (`8`) | Low-Low (`9` -> `9`) |
-| `DOUBLE` (1) | Low -> High (`9` -> `8`) | High -> Low (`8` -> `9`) |
-| `SINGLE` (2) | High (`8`) | Low (`9`) |
+| `CLASSIC` (0) | 2 kHz (55 ms) | 1.4 kHz double (45 + 40 + 45 ms) |
+| `DOUBLE` (1) | 1.4 kHz → 2 kHz | 2 kHz → 1.4 kHz |
+| `SINGLE` (2) | 2 kHz (55 ms) | 1.4 kHz (55 ms) |
+| `CUSTOM` (3) | Published slot 0 WAV (fallback: Classic) | Published slot 1 WAV (fallback: Classic) |

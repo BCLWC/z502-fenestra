@@ -2,7 +2,21 @@
  * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
+
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+static uint32_t z63_card_read_bounced(int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
+    return fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                                     fd, dst, bytes, done);
+}
+
+static uint32_t z63_card_write_bounced(int32_t fd, const void *src, uint32_t bytes,
+                                       uint32_t *done, void *reserved) {
+    return fx_port_card_write_bounced(FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn),
+                                      fd, src, bytes, done, reserved);
+}
+#endif
 
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_card_mounted(void);
@@ -39,6 +53,14 @@ static int z63_on_state_init(FxPortState *s) {
     }
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (binding_name_eq(fs->bindings[i].name, "camera.card.read"))
+            fs->bindings[i].address = (uintptr_t)z63_card_read_bounced;
+        else if (binding_name_eq(fs->bindings[i].name, "camera.card.write"))
+            fs->bindings[i].address = (uintptr_t)z63_card_write_bounced;
+    }
+#endif
     const FxNamedBinding abi_bindings[6] = {
         {
             .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
@@ -96,7 +118,7 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
 #endif
 #ifdef FX_Z502_ENGLISH_FALLBACK
-        {"camera.video.rec_beep", 1u, FX_Z502_MS_REC_BEEP},
+        {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
 #endif
     };
     for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {

@@ -342,8 +342,15 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
     if (off < 64u) return resolve_sys_label(s, fs, off, li, text, bytes);
     if (off < 448u) return resolve_m2_label(fs, off, li == 1u ? 1u : 0u, text, bytes);
     uint32_t item = off - 448u;
-    FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
-    if (sl->in_use && sl->list_labels && item < sl->list_total)
-        return (int)set_out(sl->list_labels[item], text, bytes);
+    uint32_t sidx = fs->menu2.list_slot_idx;
+    if (sidx < Z63_MENU2_SLOTS) {
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[sidx];
+        uint32_t in_use = sl->in_use;
+        atomic_thread_fence(memory_order_acquire);
+        uint32_t total = sl->list_total;
+        uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16] = sl->list_labels;
+        if (in_use && labels && item < total)
+            return (int)set_out(labels[item], text, bytes);
+    }
     return (int)set_out(u"", text, bytes);
 }

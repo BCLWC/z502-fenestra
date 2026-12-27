@@ -180,7 +180,7 @@
     {
       "slot": 21,
       "binding": "camera.video.rec_beep",
-      "version": 1,
+      "version": 2,
       "symbol": "fx_z502_rec_beep_service",
       "header": "port_rec_beep.h",
       "status": "active",
