@@ -219,7 +219,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bcf._z50ii_color_lut_defines(bad)
 
     COLOR_LUT_SOURCES = ['core/color_lut.c', 'core/lut_table.c', 'core/lut_live.c', 'core/lut_preview.c',
-                         'core/lut_grade.c', '../../z50ii_c103/z50ii_color_lut.c',
+                         'core/lut_grade.c', 'core/lut_log.c', '../../z50ii_c103/z50ii_color_lut.c',
                          '../../z50ii_c103/z50ii_lut_grade.c']
 
     def test_color_lut_routes_match_firmware(self) -> None:

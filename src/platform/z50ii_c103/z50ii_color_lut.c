@@ -3,7 +3,9 @@
 #include "services.h"
 #include "firmware.h"
 #include "color_lut.h"
+#include "lut_grade.h"
 #include "lut_live.h"
+#include "lut_log.h"
 #include "module_memory.h"
 
 /* params + 8 of the encoder points at this. All DMA addresses. */
@@ -44,6 +46,8 @@ static uint64_t show(uint32_t screen, void *post)
 {
     return ((uint64_t (*)(uint32_t, void *))(uintptr_t)Z502_LUT_STOCK_SHOW)(screen, post);
 }
+/* the address of the call that led here */
+#define CALLER() ((uint32_t)(uintptr_t)__builtin_return_address(0) - 4u)
 void *fx_color_lut_take(uint32_t bytes)
 {
     uint32_t left = 0u, largest = 0u;
@@ -57,6 +61,8 @@ int fx_color_lut_wait(void) { return fx_port_task_delay_ticks(1u) == FX_OK; }
 uint8_t *fx_test_cached(uint64_t dma, uint64_t bytes);
 uint64_t fx_test_encode(uint32_t engine, void *params);
 uint64_t fx_test_show(uint32_t screen, void *post);
+uint32_t fx_test_caller(void);
+#define CALLER() fx_test_caller()
 static uint8_t *cached(uint64_t dma, uint64_t bytes) { return fx_test_cached(dma, bytes); }
 static uint64_t encode(uint32_t engine, void *params) { return fx_test_encode(engine, params); }
 static uint64_t show(uint32_t screen, void *post) { return fx_test_show(screen, post); }
@@ -65,6 +71,11 @@ void fx_color_lut_sync(const void *at, uint64_t bytes) { fw_flush((uint64_t)(uin
 uint32_t fx_color_lut_us(void)
 {
     const uint64_t rate = fw_rate() / 1000000u;
+    return rate ? (uint32_t)(fw_ticks() / rate) : 0u;
+}
+static uint32_t clock_ms(void)
+{
+    const uint64_t rate = fw_rate() / 1000u;
     return rate ? (uint32_t)(fw_ticks() / rate) : 0u;
 }
 
@@ -77,11 +88,9 @@ static uint32_t routed(const Place *p, uint32_t n)
     }
     return COLOR_LUT_READY;
 }
-uint32_t fx_color_lut_place(void)
-{
-    static const Place places[] = {Z502_LUT_PLACES};
-    return routed(places, sizeof(places) / sizeof(places[0]));
-}
+static const Place encoders[] = {Z502_LUT_PLACES};         /* in the order of COLOR_LUT_PATH_.. */
+_Static_assert(sizeof(encoders) / sizeof(encoders[0]) == COLOR_LUT_PATH_MAIN_ALT, "a name for each place");
+uint32_t fx_color_lut_place(void) { return routed(encoders, sizeof(encoders) / sizeof(encoders[0])); }
 uint32_t fx_lut_live_place(void)
 {
     static const Place places[] = {Z502_LUT_LIVE_PLACES};
@@ -93,23 +102,30 @@ static int overlap(uint64_t a, uint64_t a_bytes, uint64_t b, uint64_t b_bytes)
     return a < b ? b - a < a_bytes : a - b < b_bytes;
 }
 
-static void picture(const void *params)
+/* 0: cannot be read */
+static int source(const void *params, Source *s)
 {
-    Source s;
     uint64_t at = 0u;
     const volatile uint8_t *p = params ? fw_view((uint64_t)(uintptr_t)params, 16u) : 0;
     if (p) for (uint32_t i = 0; i < 8u; ++i) at |= (uint64_t)p[8u + i] << (8u * i);
-    p = at && !(at & 3u) ? fw_view(at, sizeof(s)) : 0;
-    if (!p) { fx_color_lut_skip(COLOR_LUT_SKIP_UNREADABLE, 0u, 0u); return; }
-    for (uint32_t i = 0; i < sizeof(s); ++i) ((uint8_t *)&s)[i] = p[i];
+    p = at && !(at & 3u) ? fw_view(at, sizeof(*s)) : 0;
+    if (!p) return 0;
+    for (uint32_t i = 0; i < sizeof(*s); ++i) ((uint8_t *)s)[i] = p[i];
+    return 1;
+}
+static uint32_t format_of(const Source *s) { return (s->format & 0xffffu) | s->layout << 16; }
+static uint32_t size_of(const Source *s) { return (uint32_t)s->width | (uint32_t)s->height << 16; }
 
-    const uint32_t format = (s.format & 0xffffu) | s.layout << 16, size = (uint32_t)s.width | (uint32_t)s.height << 16;
-    if (s.format != FORMAT_8BIT || s.layout != LAYOUT_422) { fx_color_lut_skip(COLOR_LUT_SKIP_FORMAT, format, size); return; }
+static uint32_t picture(const void *params)
+{
+    Source s;
+    if (!source(params, &s)) return fx_color_lut_skip(COLOR_LUT_SKIP_UNREADABLE, 0u, 0u);
+    const uint32_t format = format_of(&s), size = size_of(&s);
+    if (s.format != FORMAT_8BIT || s.layout != LAYOUT_422) return fx_color_lut_skip(COLOR_LUT_SKIP_FORMAT, format, size);
     if (s.left || s.top || s.width < WIDTH_MIN || s.width > WIDTH_MAX || (s.width & 1u) || s.height < HEIGHT_MIN ||
         s.height > HEIGHT_MAX || s.width > s.stored_width || s.height > s.stored_height ||
         s.y_stride < s.stored_width || s.uv_stride < s.stored_width || ((s.y_stride | s.uv_stride) & 1u)) {
-        fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
-        return;
+        return fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
     }
     const uint64_t y_bytes = (uint64_t)s.y_stride * s.height, uv_bytes = (uint64_t)s.uv_stride * s.height;
     LutFrame f = {.y_stride = s.y_stride, .uv_stride = s.uv_stride, .width = s.width, .height = s.height};
@@ -117,14 +133,39 @@ static void picture(const void *params)
         f.y = cached(s.y, y_bytes);
         f.uv = f.y ? cached(s.uv, uv_bytes) : 0;
     }
-    if (!f.y || !f.uv) { fx_color_lut_skip(COLOR_LUT_SKIP_MEMORY, format, size); return; }
-    fx_color_lut_picture(&f, s.y, format);
+    if (!f.y || !f.uv) return fx_color_lut_skip(COLOR_LUT_SKIP_MEMORY, format, size);
+    return fx_color_lut_picture(&f, s.y, format);
+}
+
+/* The same, with a clock. What the log says about the picture is only read. */
+static uint64_t logged(uint32_t engine, void *params, uint32_t caller)
+{
+    ColorLutLogEntry e = {.start_ms = clock_ms(), .crc32 = fx_color_lut_crc(), .engine = (uint8_t)engine};
+    LutGradeCount n;
+    Source s;
+    while (e.path < sizeof(encoders) / sizeof(encoders[0]) && encoders[e.path].site != caller) ++e.path;
+    e.path = e.path < sizeof(encoders) / sizeof(encoders[0]) ? (uint8_t)(e.path + 1u) : (uint8_t)COLOR_LUT_PATH_OTHER;
+    if (source(params, &s)) { e.size = size_of(&s); e.format = format_of(&s); e.buffer = (uint32_t)s.y; }
+    e.mode = fx_color_lut_wanted() ? COLOR_LUT_MODE_TABLE : fx_lut_grade_now() ? COLOR_LUT_MODE_GRADE : COLOR_LUT_MODE_OFF;
+    uint32_t from = fx_color_lut_us();
+    e.result = (uint8_t)(e.mode == COLOR_LUT_MODE_TABLE ? picture(params) : COLOR_LUT_RESULT_PLAIN);
+    uint32_t to = fx_color_lut_us();
+    if (e.mode == COLOR_LUT_MODE_TABLE) e.lut_us = to - from;
+    from = to;
+    const uint64_t r = encode(engine, params);
+    e.encode_us = fx_color_lut_us() - from;
+    fx_lut_grade_count(&n);
+    e.graded = (uint16_t)n.photos;
+    e.not_graded = (uint16_t)n.skipped;
+    fx_lut_log_add(&e);
+    return r;
 }
 
 /* Takes the place of the encoder at the routes of color_lut.json. The picture is encoded in any case. */
 uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params)
 {
-    if (fx_color_lut_wanted()) picture(params);
+    if (fx_lut_log_on()) return logged(engine, params, CALLER());
+    if (fx_color_lut_wanted()) (void)picture(params);
     return encode(engine, params);
 }
 
