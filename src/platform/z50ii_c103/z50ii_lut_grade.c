@@ -28,7 +28,8 @@ enum { CURVES = 0x9deu, CURVE_BYTES = 0x82u, CHROMA = 0x40u, CHROMA_BYTES = 0x80
 /* the inputs */
 enum { LIVE_ALL = 0x38u, FRONT_1 = 0x30u, FRONT_2 = 0x40u,      /* "write everything", and where the front stage has its picture */
        LIVE_INFO = 0xa58u, LIVE_KIND = 0x3c0u, BACK_INFO = 0x590u, BACK_KIND = 0x2f4u, KIND_HEIF = 1u };
-enum { UNKNOWN = UINT32_MAX, TRIES = 32u, PHOTOS = 8u };
+#define UNKNOWN UINT32_MAX     /* not an enum: those are signed on Windows */
+enum { TRIES = 32u, PHOTOS = 8u };
 
 static uint64_t word(uint64_t at)
 {
