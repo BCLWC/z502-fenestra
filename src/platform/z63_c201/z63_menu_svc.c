@@ -220,7 +220,7 @@ static FxZ63Menu2Slot *owned_slot(FxZ63FeatureState *fs, uint32_t handle, uint64
     return (sl->in_use && sl->token == token) ? sl : 0;
 }
 
-static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t token,
+static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
                              const FxServiceRequest *q) {
     if (q->bytes != sizeof(FxZ63Menu2Update)) return FX_ARGUMENT;
     FxZ63Menu2Update upd;
@@ -232,28 +232,23 @@ static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t tok
         menu2_unlock(&fs->menu2);
         return FX_STALE;
     }
-    uint32_t place = sl->place;
     uint8_t next_vis = upd.visible ? 1u : 0u;
-    int vis_changed = (sl->visible != next_vis);
+    uint8_t next_en = upd.enabled ? 1u : 0u;
+    if (sl->value == upd.value && sl->visible == next_vis && sl->enabled == next_en &&
+        !memcmp(sl->options, upd.options, sizeof(sl->options))) {
+        menu2_unlock(&fs->menu2);
+        return FX_OK;
+    }
     sl->value = upd.value;
     sl->visible = next_vis;
-    sl->enabled = upd.enabled ? 1u : 0u;
+    sl->enabled = next_en;
     memcpy(sl->options, upd.options, sizeof(upd.options));
-    if (vis_changed)
-        atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
-    if (place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place <= FX_Z63_MENU_PLACE_CAT_SYSTEM)
-        fx_port_refresh_page(s, &fs->cat_menus[place - 1u].page);
-    else if (place == FX_Z63_MENU_PLACE_CAT_ASSIST)
-        fx_port_refresh_page(s, &fs->cat_menus[4].page);
-    else if (place == FX_Z63_MENU_PLACE_CAT_DEBUG)
-        fx_port_refresh_page(s, &fs->cat_menus[5].page);
-    else if (place == FX_Z63_MENU_PLACE_OWN_PAGE && fs->own_built)
-        fx_port_refresh_page(s, &fs->own_menu.page);
     return FX_OK;
 }
 
-static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t token,
+static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
                                const FxServiceRequest *q) {
     if (q->bytes != sizeof(FxZ63Menu2ListChunk)) return FX_ARGUMENT;
     FxZ63Menu2ListChunk chunk;
@@ -292,22 +287,17 @@ static FxResult menu2_list_set(FxPortState *s, FxZ63FeatureState *fs, uint64_t t
     atomic_thread_fence(memory_order_release);
     sl->list_total = chunk.total;
     sl->list_selected = chunk.selected;
-    /* The original keypress redraws before the module confirms its selection.
-     * Refresh new labels after releasing the service lock. The GUI checks visibility. */
-    const uint8_t built = atomic_load_explicit(&fs->list_built, memory_order_acquire);
-    const uint8_t active = atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u;
-    const int redraw = sl->control == FX_Z63_MENU2_CONTROL_LIST && built &&
-                       fs->menu2.list_slot_idx == chunk.handle - 1u;
+    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
-    if (redraw) fx_port_refresh_page(s, &fs->list_menus[active].page);
     return FX_OK;
 }
 
 static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwner *owner,
                            uint64_t token, uint32_t sub, const FxServiceRequest *q,
                            FxServiceReply *a) {
+    (void)s;
     if (sub == FX_Z63_MENU2_REGISTER) return menu2_register(fs, owner, token, q, a);
-    if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(s, fs, token, q);
+    if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(fs, token, q);
     if (sub == FX_Z63_MENU2_UNREGISTER && q->bytes == 8u) {
         uint32_t handle = 0u;
         memcpy(&handle, q->data, 4u);
@@ -348,7 +338,7 @@ static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwne
         a->bytes = (uint32_t)sizeof(ev);
         return FX_OK;
     }
-    if (sub == FX_Z63_MENU2_LIST_SET) return menu2_list_set(s, fs, token, q);
+    if (sub == FX_Z63_MENU2_LIST_SET) return menu2_list_set(fs, token, q);
     if (sub == FX_Z63_MENU2_LIST_CLEAR && q->bytes == 8u) {
         uint32_t handle = 0u;
         memcpy(&handle, q->data, 4u);

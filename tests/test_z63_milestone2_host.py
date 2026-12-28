@@ -248,17 +248,17 @@ static void test_menu2(void) {
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     assert(g_fs.menu2.slots[0].list_total == 3u && g_fs.menu2.slots[0].list_labels[1][0] == 'B');
 
-    /* A confirmed list selection should refresh the same open list only. */
+    /* LIST_SET from a worker thread must NOT call fx_port_refresh_page (GUI_MUTEX deadlock);
+     * it marks menu2.dirty so the GUI thread refreshes safely. */
     uint32_t before = g_refreshed;
     g_fs.menu2.slots[0].control = FX_Z63_MENU2_CONTROL_LIST;
     atomic_store_explicit(&g_fs.list_active, 0u, memory_order_release);
     atomic_store_explicit(&g_fs.list_built, 1u, memory_order_release);
-    g_fs.menu2.list_slot_idx = 1u;
-    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
-    assert(g_refreshed == before);
+    atomic_store_explicit(&g_fs.menu2.dirty, 0u, memory_order_release);
     g_fs.menu2.list_slot_idx = 0u;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
-    assert(g_refreshed == before + 1u);
+    assert(g_refreshed == before);
+    assert(atomic_load_explicit(&g_fs.menu2.dirty, memory_order_acquire) == 1u);
     atomic_store_explicit(&g_fs.list_built, 0u, memory_order_release);
 
     /* REGISTER in ASSIST and DEBUG places */
@@ -474,7 +474,7 @@ int main(void) {
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 20u);
 
-    /* menu2_update does not deadlock and only sets dirty when visible changes. */
+    /* menu2_update does not deadlock, sets dirty on value/visibility change, and skips no-op updates. */
     atomic_store(&g_fs.menu2.dirty, 0u);
     FxPlatformOwner own1 = {.owner = 1u, .generation = 1u};
     uint64_t cookie1 = 1u;
@@ -486,6 +486,9 @@ int main(void) {
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
     q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
     q.bytes = sizeof(upd); memcpy(q.data, &upd, sizeof(upd));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
+    assert(atomic_load(&g_fs.menu2.dirty) == 1u);
+    atomic_store(&g_fs.menu2.dirty, 0u);
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 0u);
     upd.visible = 0u;
