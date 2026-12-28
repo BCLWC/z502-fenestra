@@ -1,6 +1,9 @@
 #include "fenestra_nvm_virtual.h"
 #include "fenestra_memory.h"
 #include "internal/nvm_virtual_codec.h"
+#ifdef FX_FREESTANDING
+#include "fenestra_core_runtime.h"
+#endif
 
 #if defined(__aarch64__)
 static inline void nvm_yield(void) { __asm__ volatile("yield" ::: "memory"); }
@@ -17,9 +20,18 @@ static inline void nvm_dmb(void) {}
 #define FX_NVM_EPOCH_INC 16u
 #define FX_NVM_SLOT_UNCERTAIN_BIT 2u
 
+/* The camera enters here from tasks of any priority whenever it saves or loads settings, and a block can be 200 KB.
+ * Sleep while waiting: a spinning task keeps a preempted lower-priority holder on its core off the CPU forever. */
+static void lock_wait(void) {
+#ifdef FX_FREESTANDING
+    const FxPortServicesV3 *services = fx_core_services();
+    if (services && services->callbacks.delay_ms && services->callbacks.delay_ms(1u) == 0) return;
+#endif
+    nvm_yield();
+}
 static void lock_enter(FxNvmVirtualStore *s) {
     while (atomic_exchange_explicit(&s->lock, 1u, memory_order_acquire))
-        nvm_yield();
+        lock_wait();
 }
 static void lock_leave(FxNvmVirtualStore *s) {
     atomic_store_explicit(&s->lock, 0u, memory_order_release);
