@@ -380,6 +380,32 @@ class Z50IIPortContractTests(unittest.TestCase):
         self._run_service('raw_precapture', bcf._z50ii_raw_precapture_defines,
                           ['raw_precapture.c', 'core/raw_precapture.c'])
 
+    def test_raw_precapture_ledger_lock_masks_interrupts(self) -> None:
+        # The capture tasks outrank the loader task that runs the tick. If the holder could be preempted, a
+        # capture task on the same core would spin on the ledger lock forever.
+        cc = toolchain.resolve_cross_tool('clang')
+        if not cc:
+            self.skipTest('AArch64 clang required')
+        ms = ROOT / 'src/platform/z63_c201/module_services'
+        res = subprocess.run([
+            cc, '--target=aarch64-none-elf', '-std=c11', '-O2', '-ffreestanding', '-fno-builtin',
+            '-mgeneral-regs-only', '-DFX_FREESTANDING=1', '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'port_abi',
+            '-I', ms / 'core', '-S', '-o', '-', ms / 'core/raw_precapture.c',
+        ], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        locked = 0
+        for body in re.split(r'^\w+:', res.stdout, flags=re.M)[1:]:
+            body = body.lower()
+            take = re.search(r'\bldaxr\b', body)
+            if not take:
+                continue
+            locked += 1
+            mask = body.find('daifset, #3')
+            self.assertNotEqual(mask, -1, body)
+            self.assertLess(mask, take.start())
+            self.assertGreater(body.rfind('msr\tdaif, x'), body.rfind('stlr'))
+        self.assertGreaterEqual(locked, 1)
+
     def test_raw_precapture_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
