@@ -169,6 +169,9 @@ typedef struct FxZ63FeatureState {
     uint16_t status_buf[64];
     uint16_t about_port_buf[64];
     uint16_t about_loader_buf[64];
+    FxStartupIO startup_io_orig;
+    uint8_t ram_boot_flag[FX_STARTUP_RECORD];
+    uint8_t ram_boot_flag_present;
 } FxZ63FeatureState;
 
 /* Accessor helper */
