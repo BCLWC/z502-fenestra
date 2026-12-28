@@ -12,7 +12,7 @@
         "mtx": "0x0a02f98b88",
         "pool_bytes": "0x134c000",
         "pool_lo": "0xa00000000",
-        "pool_hi": "0xa20000000",
+        "pool_hi": "0xa40000000",
         "min_load": 15,
         "desc_bytes": "0xa0",
         "desc_ent_tbl": "0x78",

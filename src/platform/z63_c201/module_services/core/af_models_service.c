@@ -146,7 +146,7 @@ static int probe_one_file(uint32_t dir_idx, const char *dir, const FxAfModelsDir
 {
     char path[96];
     if (!fx_afm_path(path, (uint32_t)sizeof(path), fx_afm.cfg->ops->drive(), dir, ent->name)) return 0;
-    const int32_t fd = fx_afm.cfg->ops->card_open(path, 0u, 0x20u);
+    const int32_t fd = fx_afm.cfg->ops->card_open(path, 0u, 0u);
     if (fd < 0) return 0;
     uint8_t probe[FX_AFM_PCNNP_PROBE_MAX + FX_AFM_CMD_BYTES];
     uint32_t got = 0u;

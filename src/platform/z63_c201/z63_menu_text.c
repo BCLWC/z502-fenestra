@@ -130,7 +130,7 @@ static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
         u"扩展功能", u"扩展应用", u"虚拟设置", u"易失模式", u"返回", u"无已加载的插件",
         u"虚拟模式", u"清除虚拟设置", u"正在清除", u"已清除", 0, u"插件管理",
         u"启动自动加载", u"正常模式", u"开启", u"关闭", u"重置启动配置", 0, 0, 0,
-        u"USB 调试", u"上一页", u"下一页", u"安全格式化", u"UI 资源不可用", u"重试"
+        u"USB 调试", u"上一页", u"下一页", u"安全格式化", u"UI 菜单不可用", u"重试"
     };
     static const uint16_t *const tw[26] = {
         u"擴展功能", u"擴展應用", u"虛擬設定", u"易失模式", u"返回", u"無已載入的插件",
@@ -292,7 +292,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"照片功能", u"视频功能", u"对焦与识别", u"系统设置", 0, u"恢复默认设置",
         u"关于 Fenestra", u"查看版本、许可证和版权说明",
         0, FX_PORT_MODEL_DESC_U16,
-        u"Boot版本号: Fenestra 1.0.0", u"相机扩展平台，不是原厂功能",
+        u"Boot版本号: Fenestra 1.0.0", u"相机扩展平台，非内置功能",
         0, u"NOR 启动引导器版本",
         FX_PORT_MODEL_LABEL_U16, u"只适用于这个机型和固件版本",
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",

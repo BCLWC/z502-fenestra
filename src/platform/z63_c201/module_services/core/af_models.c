@@ -140,7 +140,7 @@ static void step_open(void)
     int32_t fd = -1;
     for (uint32_t d = 0u; d < fx_afm.cfg->dir_count && fd < 0; ++d)
         if (fx_afm_path(path, (uint32_t)sizeof(path), drive, fx_afm.cfg->dirs[d], fx_afm.active_name))
-            fd = fx_afm.cfg->ops->card_open(path, 0u, 0x20u);
+            fd = fx_afm.cfg->ops->card_open(path, 0u, 0u);
     if (fd < 0) { fail_request(AF_MODELS_ERR_OPEN); return; }
     fx_afm.fd = fd;
     uint8_t hdr[FX_AFM_Z8M1_HEADER];
