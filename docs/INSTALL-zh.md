@@ -1,4 +1,4 @@
-# Z50II Fenestra 安装与使用教程（v1.0.0-beta.3）
+# Z50II Fenestra 安装与使用教程（v1.0.0-beta.4）
 
 > [!WARNING]
 > **风险提示与免责声明（请先阅读）**
@@ -14,9 +14,9 @@
 | 相机 | Nikon Z50II，固件 **C 1.03**（菜单 → 设定 → 固件版本 查看，必须完全一致） |
 | 存储卡 | SD / SDXC 卡，**建议先备份数据并在相机内格式化一次**（FAT32 与 exFAT 均已支持启动与配置持久化） |
 | 电池 | 电量建议 >50%，刷写 Loader 过程中切勿关机、拔电池或拔卡 |
-| 下载 | 本 Release 的 `z502-fenestra-v1.0.0-beta.3-card.zip` 和 `z502-c103-loader.zplugin` |
+| 下载 | 本 Release 的 `z502-fenestra-v1.0.0-beta.4-card.zip` 和 `z502-c103-loader.zplugin` |
 
-> 如果你之前已经刷过 `v1.0.0-beta.1` 或 `beta.2` 的 `z502-c103-loader.zplugin`，**不需要重刷 Loader**，直接跳到「三、拷贝卡文件」更新卡内文件即可。
+> 如果你之前已经刷过 `v1.0.0-beta.1` / `beta.2` / `beta.3` 的 `z502-c103-loader.zplugin`，**不需要重刷 Loader**，直接跳到「三、拷贝卡文件」更新卡内文件即可。
 
 ## 二、刷入 Loader（仅首次需要，只需一次）
 
@@ -30,7 +30,7 @@ Loader 是一个约 8 KiB 的引导补丁，开机时自动从 SD 卡读取 `FEN
 
 ## 三、拷贝卡文件
 
-1. 解压 `z502-fenestra-v1.0.0-beta.3-card.zip`。
+1. 解压 `z502-fenestra-v1.0.0-beta.4-card.zip`。
 2. 把里面的 `FENESTRA` 文件夹拷到 SD 卡**根目录**（若升级旧版，直接覆盖 `BOOT.BIN`、`PORTS/P_824B1C.BIN`、`BOOTPKG.BIN` 和 `PLUGINS/`，你原有的 `SND/`、`LUTS/`、`AI_MODELS/` 与 `.CFG` 设置可保留）：
 
 ```text
@@ -86,7 +86,7 @@ SD卡根目录/
 
 ## 六、出问题怎么办（自救方法）
 
-- **开机后看不到具体功能、只剩菜单**：通常是上次死机或异常断电触发了安全保护模式。进入 Fenestra 重新选 **Enable** 即可；或在电脑上删除卡里的 `FENESTRA/B_824B1C.FLG`。
+- **开机后看不到具体功能、只剩菜单**：进入 Fenestra 菜单重新选 **Enable** 并重启即可（`v1.0.0-beta.4` 起已对齐 Z6III 取消卡上 `B_824B1C.FLG` 崩溃锁死机制，正常拔卡拷 LUT/WAV 或断电不再锁死插件；若从旧版升级，可顺手删掉卡上旧残留的 `FENESTRA/B_824B1C.FLG`）。
 - **想暂时完全恢复原厂**：拔掉 SD 卡，或把卡里的 `FENESTRA` 文件夹改名。Loader 找不到 `BOOT.BIN` 时完全按原厂固件运行。
 - **只想禁用某个插件**：删掉 `FENESTRA/BOOTPKG.BIN` 以及 `FENESTRA/PLUGINS/` 里对应的 `.WLM`。
 - **清空某个插件的持久化设置**：删掉 `FENESTRA/` 下对应的 `.CFG` 文件（如 `SHUTTR.CFG`）。
