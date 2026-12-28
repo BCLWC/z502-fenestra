@@ -480,6 +480,9 @@ void *mui_find_row(uint32_t id, void *parent);
 void mui_mark_dirty(void *obj, uint32_t flag);
 void *mui_row_child(void *row, uint32_t child_id);
 void mui_compositor_submit(void *ctx, uint32_t a, uint32_t b);
+int32_t mui_card_open(const char *path, uint32_t flags, uint32_t attr);
+uint32_t mui_card_read(int32_t fd, void *data, uint32_t bytes, uint32_t *done);
+uint32_t mui_card_close(int32_t fd);
 extern int g_mui_mutex;
 extern int g_mui_comp;
 #define FX_TARGET_MODEL "CanaryCam"
@@ -500,9 +503,9 @@ extern int g_mui_comp;
 #define FX_PORT_GUI_VALUE_CHILD_ID 2u
 #define FX_PORT_GUI_COMPOSITOR_SUBMIT mui_compositor_submit
 #define FX_PORT_GUI_COMPOSITOR_CTX (&g_mui_comp)
-#define FX_PORT_CARD_OPEN 0u
-#define FX_PORT_CARD_READ 0u
-#define FX_PORT_CARD_CLOSE 0u
+#define FX_PORT_CARD_OPEN mui_card_open
+#define FX_PORT_CARD_READ mui_card_read
+#define FX_PORT_CARD_CLOSE mui_card_close
 #define FX_PORT_CARD_UNLINK 0u
 #define FX_PORT_CARD_DIR_OPEN 0u
 #define FX_PORT_CARD_DIR_NEXT 0u
@@ -552,6 +555,22 @@ void mui_mark_dirty(void *obj, uint32_t flag) { (void)obj; (void)flag; ++g_dirty
 void *mui_row_child(void *row, uint32_t child_id) { (void)row; (void)child_id; return &g_val_obj; }
 /* Nikon's draw wrapper takes the compositor before GUI_MUTEX: never submit with the mutex held. */
 void mui_compositor_submit(void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; assert(!g_held); ++g_submits; }
+/* A module file on the card. The reader keeps a buffer as large as its largest read on the stack of the caller. */
+static uint32_t g_file_at = 0u, g_largest_read = 0u;
+enum { FILE_BYTES = 5000 };
+int32_t mui_card_open(const char *path, uint32_t flags, uint32_t attr) { (void)path; (void)flags; (void)attr; g_file_at = 0u; return 7; }
+uint32_t mui_card_close(int32_t fd) { assert(fd == 7); return 0u; }
+uint32_t mui_card_read(int32_t fd, void *data, uint32_t bytes, uint32_t *done) {
+    assert(fd == 7 && !((uintptr_t)data & 511u));
+    if (bytes > g_largest_read) g_largest_read = bytes;
+    uint32_t n = FILE_BYTES - g_file_at < bytes ? FILE_BYTES - g_file_at : bytes;
+    for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)data)[i] = (uint8_t)((g_file_at + i) * 7u);
+    g_file_at += n;
+    *done = n;
+    return 0u;
+}
+static const char *mui_subdir(FxPortState *s) { (void)s; return "PLUGINS"; }
+static const FxPortFeatureHooks g_features = {.module_subdir = mui_subdir};
 static void *hal_cur_page(void) { return g_cur_page; }
 
 static FxNativeEvent g_nav[3] = {{0x298u, 0, 0, 0}, {0x297u, 0, 0, 0}, {0x3cau, 0, 0, 0}};
@@ -767,7 +786,17 @@ int main(void) {
     assert(fx_port_module_text(&g_state, mb + FX_NATIVE_UI_TEXTS, &txt, &tbytes) == 1 && tbytes == 2u);
 
     /* 6. fx_port_manage_modules + fx_port_module_ui(UINT32_MAX, 0) */
+    g_hal.features = &g_features;
     assert(fx_port_manage_modules(NULL) == 1u && g_mgr_open_calls == 1);
+    /* The manager reads module files on Nikon's GUI task, whose whole stack is 17 KiB: keep the buffer small. */
+    FxNativeModules *mods = atomic_load(&g_state.management);
+    static uint8_t module_file[FILE_BYTES + 1];
+    uint32_t file_bytes = 0u;
+    assert(mods->manager.io.directory.read(mods, "grid.wlm", module_file, sizeof(module_file), &file_bytes) == FX_OK);
+    assert(file_bytes == FILE_BYTES);
+    for (uint32_t i = 0u; i < FILE_BYTES; ++i) assert(module_file[i] == (uint8_t)(i * 7u));
+    assert(g_largest_read <= 2048u);
+    g_hal.features = NULL;
     assert(fx_port_module_ui(UINT32_MAX, 0) != NULL && g_mgr_ready_calls == 1);
     assert(fx_port_module_ui(0u, 0) == g_state.ui[0]);
     assert(fx_port_module_ui(99u, 0) == NULL);
