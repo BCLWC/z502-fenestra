@@ -277,7 +277,8 @@ int fx_z63_gate_save_to_card(FxPortState *s) {
     char new_path[32], cfg_path[32];
     build_gate_path(new_path, "GATE.NEW");
     build_gate_path(cfg_path, "GATE.CFG");
-    int32_t fd = fx_port_card_open(new_path, 0x301u, 0u);
+    (void)fx_port_card_unlink(new_path);
+    int32_t fd = fx_port_card_open(new_path, 0x101u, 0u);
     if (fd < 0) {
         atomic_store_explicit(&fs->gate.save_error, 1u, memory_order_release);
         atomic_store_explicit(&fs->gate.last_save_rc, (uint32_t)fd, memory_order_release);

@@ -23,12 +23,16 @@ static inline void fx_port_dma_sync_buf(void *buf, uint32_t len) {
 #endif
 }
 
+#ifndef FX_PORT_CARD_BOUNCE_BYTES
+#define FX_PORT_CARD_BOUNCE_BYTES 8192u
+#endif
+
 static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, int32_t fd,
                                                  void *dst, uint32_t bytes, uint32_t *done) {
     if (!raw_read || !dst || !done) return UINT32_C(0x80000001);
     *done = 0u;
     if (!bytes) return 0u;
-    uint8_t bounce[2048] __attribute__((aligned(512)));
+    uint8_t bounce[FX_PORT_CARD_BOUNCE_BYTES] __attribute__((aligned(512)));
     uint32_t total = 0u;
     while (total < bytes) {
         uint32_t rem = bytes - total;

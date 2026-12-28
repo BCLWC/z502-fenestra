@@ -168,7 +168,8 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     }
     if (cmd == FX_Z63_CARD_CONFIG_WRITE) {
         if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
-        int32_t fd = fx_port_card_open(path, 0x301u, 0u);
+        (void)fx_port_card_unlink(path);
+        int32_t fd = fx_port_card_open(path, 0x101u, 0u);
         if (fd < 0) return FX_IO;
         uint32_t done = 0u;
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,

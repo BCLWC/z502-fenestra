@@ -6,6 +6,16 @@
 #include "fenestra_memory.h"
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
+/* Nikon PrFILE2 on exFAT rejects 0x200 truncate-open (0x301) with 0x80005000
+ * after leaving a 0-byte entry; unlink + 0x101 works on both FAT32 and exFAT. */
+static int32_t z63_card_open_exfat_safe(const char *path, uint32_t flags, uint32_t attr) {
+    if (flags == 0x301u && path) {
+        (void)fx_port_card_unlink(path);
+        flags = 0x101u;
+    }
+    return fx_port_card_open(path, flags, attr);
+}
+
 static uint32_t z63_card_read_bounced(int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
     return fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
                                      fd, dst, bytes, done);
@@ -31,6 +41,19 @@ static int binding_name_eq(const char *a, const char *b) {
     return 0;
 }
 
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+static void z63_wrap_card_bindings(FxNamedBinding *bindings, uint32_t n) {
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (binding_name_eq(bindings[i].name, "camera.card.open"))
+            bindings[i].address = (uintptr_t)z63_card_open_exfat_safe;
+        else if (binding_name_eq(bindings[i].name, "camera.card.read"))
+            bindings[i].address = (uintptr_t)z63_card_read_bounced;
+        else if (binding_name_eq(bindings[i].name, "camera.card.write"))
+            bindings[i].address = (uintptr_t)z63_card_write_bounced;
+    }
+}
+#endif
+
 static void merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBinding *entry) {
     for (uint32_t i = 0u; i < *count; ++i) {
         if (binding_name_eq(dst[i].name, entry->name)) {
@@ -54,12 +77,7 @@ static int z63_on_state_init(FxPortState *s) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-    for (uint32_t i = 0u; i < n; ++i) {
-        if (binding_name_eq(fs->bindings[i].name, "camera.card.read"))
-            fs->bindings[i].address = (uintptr_t)z63_card_read_bounced;
-        else if (binding_name_eq(fs->bindings[i].name, "camera.card.write"))
-            fs->bindings[i].address = (uintptr_t)z63_card_write_bounced;
-    }
+    z63_wrap_card_bindings(fs->bindings, n);
 #endif
     const FxNamedBinding abi_bindings[6] = {
         {

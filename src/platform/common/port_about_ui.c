@@ -62,9 +62,6 @@ FxAboutState *fx_port_about_ensure(FxPortState *s) {
 #define FX_PORT_VERSION_STR "v0.4.0-dev.1"
 #endif
 
-#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
-extern uint32_t fx_core_loader_version(void);
-
 static void about_append_u32(char *dst, uint32_t cap, uint32_t *pos, uint32_t v) {
     char tmp[11];
     uint32_t n = 0u;
@@ -77,6 +74,35 @@ static void about_append_u32(char *dst, uint32_t cap, uint32_t *pos, uint32_t v)
         fx_about_append(dst, cap, pos, ch);
     }
 }
+
+static uint32_t about_ticks_ms(uint64_t ticks, uint64_t hz) {
+    return hz ? (uint32_t)((ticks * 1000u) / hz) : 0u;
+}
+
+static void about_append_load_timing(char *dst, uint32_t cap, uint32_t *pos) {
+    const FxLoadTiming *lt = fx_port_core_load_timing(fx_port_state());
+    if (!lt || !lt->cntfrq_hz) {
+        fx_about_append(dst, cap, pos, "n/a");
+        return;
+    }
+    uint64_t total = lt->discover_ticks + lt->preflight_ticks +
+                     lt->io_ticks + lt->start_ticks + lt->wait_ticks;
+    about_append_u32(dst, cap, pos, about_ticks_ms(total, lt->cntfrq_hz));
+    fx_about_append(dst, cap, pos, "ms (scan ");
+    about_append_u32(dst, cap, pos, about_ticks_ms(lt->discover_ticks, lt->cntfrq_hz));
+    fx_about_append(dst, cap, pos, " io ");
+    about_append_u32(dst, cap, pos, about_ticks_ms(lt->io_ticks, lt->cntfrq_hz));
+    fx_about_append(dst, cap, pos, " start ");
+    about_append_u32(dst, cap, pos, about_ticks_ms(lt->start_ticks + lt->wait_ticks, lt->cntfrq_hz));
+    fx_about_append(dst, cap, pos, ", ");
+    about_append_u32(dst, cap, pos, lt->modules_accepted);
+    fx_about_append(dst, cap, pos, "/");
+    about_append_u32(dst, cap, pos, lt->modules_enumerated);
+    fx_about_append(dst, cap, pos, " mods)");
+}
+
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+extern uint32_t fx_core_loader_version(void);
 #endif
 
 static void about_append_loader_version(char *dst, uint32_t cap, uint32_t *pos) {
@@ -116,6 +142,8 @@ static uint32_t about_select(uint32_t kind) {
         uint32_t pos = ab->doc_bytes;
         fx_about_append(ab->doc_buf, (uint32_t)sizeof(ab->doc_buf), &pos, "\nPort: " FX_PORT_VERSION_STR "\nLoader: ");
         about_append_loader_version(ab->doc_buf, (uint32_t)sizeof(ab->doc_buf), &pos);
+        fx_about_append(ab->doc_buf, (uint32_t)sizeof(ab->doc_buf), &pos, "\nLoad: ");
+        about_append_load_timing(ab->doc_buf, (uint32_t)sizeof(ab->doc_buf), &pos);
         ab->doc_bytes = pos;
         uint32_t n = 0u;
         while (n < ab->doc_bytes && n < FX_TEXT_PAGE_UNITS - 1u) {
