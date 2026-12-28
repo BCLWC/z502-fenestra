@@ -594,6 +594,177 @@
     "ram_lo": "0xa00000000",
     "ram_hi": "0xa40000000"
   },
+  "af_models": {
+    "ipu": {
+      "pool_ptr": "0x0a02f9b8b8",
+      "desc_ptr": "0x0a02f9b938",
+      "load_cnt": "0x0a02f9b940",
+      "mtx": "0x0a02f98b88",
+      "pool_bytes": "0x134c000",
+      "pool_lo": "0xa00000000",
+      "pool_hi": "0xa40000000",
+      "min_load": 15,
+      "desc_bytes": "0xa0",
+      "desc_ent_tbl": "0x78",
+      "desc_pcnnp_off": "0x80",
+      "desc_ent_cnt": "0x88",
+      "desc_layout_end": "0x98",
+      "min_entries": 10,
+      "max_entries": 32,
+      "entry_bytes": 16,
+      "entry_id_off": 0,
+      "entry_sub_off": 4,
+      "entry_rel_off": 8,
+      "entry_span_off": 12,
+      "heap_alloc": "0x40d31130",
+      "heap_free": "0x40d31170",
+      "heap_largest": "0x40d3121c",
+      "lock_try": "0x40d313c0",
+      "lock_unlock": "0x40d31388",
+      "preimage": [
+        {
+          "site": "0x40c9ac88",
+          "words": [
+            "0xd2971708",
+            "0xf2a05f28",
+            "0xf2c00148",
+            "0xf2e00008",
+            "0xf9000100",
+            "0xd65f03c0"
+          ]
+        },
+        {
+          "site": "0x40c9b870",
+          "words": [
+            "0xd2972708",
+            "0xf2a05f28",
+            "0xf2c00148",
+            "0xf2e00008",
+            "0xf9400100",
+            "0xd65f03c0"
+          ]
+        },
+        {
+          "site": "0x40c9ae78",
+          "words": [
+            "0xd2972816",
+            "0xf2a05f36",
+            "0xf2c00156",
+            "0xf2e00016",
+            "0x7100001f"
+          ]
+        },
+        {
+          "site": "0x40c9ae90",
+          "words": [
+            "0xb94002d7",
+            "0x0b0002e8",
+            "0x1a880128",
+            "0x71003d1f",
+            "0x1a893108"
+          ]
+        },
+        {
+          "site": "0x40c99a88",
+          "words": [
+            "0xd2917100",
+            "0xd2800001",
+            "0xf2a05f20",
+            "0xf2a85181",
+            "0xf2c00140",
+            "0xf2c00001",
+            "0xf2e00000",
+            "0xf2e00001",
+            "0x94025df9",
+            "0xd2917280"
+          ]
+        },
+        {
+          "site": "0x40d313c0",
+          "words": [
+            "0xa9bf7bf3",
+            "0xb9400000",
+            "0x97d13b8c",
+            "0x2a0003f3",
+            "0x97d14836",
+            "0x7100027f"
+          ]
+        },
+        {
+          "site": "0x40d31388",
+          "words": [
+            "0xf81f0ffe",
+            "0xb9400000",
+            "0x97d13c85",
+            "0xf84107fe"
+          ]
+        }
+      ]
+    },
+    "limits": {
+      "chunk_bytes": 32768,
+      "readback_chunk": 65536,
+      "flush_chunk": 262144,
+      "lock_timeout_ms": 2000,
+      "busy_timeout_ms": 30000
+    },
+    "dirs": [
+      "FENESTRA\\AI_MODELS\\",
+      "AI_MODELS\\"
+    ],
+    "stock": [
+      {
+        "slot": 0,
+        "category": "bird",
+        "model_id": 744,
+        "rom_va": "0x42340000",
+        "hoff": "0xb0",
+        "plen": "0x178e2e",
+        "stock_crc": "0xd6a044d5",
+        "cmd_head": "8040007080443c4c60000c2000000000"
+      },
+      {
+        "slot": 1,
+        "category": "animal",
+        "model_id": 740,
+        "rom_va": "0x42220000",
+        "hoff": "0xb0",
+        "plen": "0x11c944",
+        "stock_crc": "0x2eceb8fc",
+        "cmd_head": "8040007080443c4c60000c2000000000"
+      },
+      {
+        "slot": 2,
+        "category": "airplane",
+        "model_id": 754,
+        "rom_va": "0x425e0000",
+        "hoff": "0xb0",
+        "plen": "0x1781c6",
+        "stock_crc": "0xa00b1350",
+        "cmd_head": "8040007080443c4c60000c2000000000"
+      },
+      {
+        "slot": 3,
+        "category": "people",
+        "model_id": 700,
+        "rom_va": "0x42030000",
+        "hoff": "0xf0",
+        "plen": "0x13d9ec",
+        "stock_crc": "0xc571f75a",
+        "cmd_head": "8040007080443c4c60000c2000000000"
+      },
+      {
+        "slot": 4,
+        "category": "vehicle",
+        "model_id": 750,
+        "rom_va": "0x424c0000",
+        "hoff": "0xb0",
+        "plen": "0x113e7e",
+        "stock_crc": "0xba00c504",
+        "cmd_head": "8040007080443c4c60000c2000000000"
+      }
+    ]
+  },
   "color_lut": {
     "stock_encode": "0x40e4b7b8",
     "stock_show": "0x402bf29c",

@@ -21,6 +21,8 @@ const FxZ63ModuleService fx_z63_h265_rate_service = {0};
 void fx_z502_h265_tick(void) {}
 const FxZ63ModuleService fx_z502_raw_precapture_service = {0};
 void fx_z502_raw_precapture_tick(void) {}
+const FxZ63ModuleService fx_z502_af_models_service = {0};
+void fx_z502_af_models_tick(void) {}
 
 extern uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg);
 extern uint64_t fx_z502_rec_beep_slot_ptr(uint32_t id);

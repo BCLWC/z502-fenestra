@@ -458,4 +458,34 @@
 #endif
 #define FX_Z502_MS_RAW_PRECAPTURE 18u
 
+/* --- camera.af.models (Z50II C1.03; overridden by _z50ii_af_models_defines) --- */
+#ifndef Z502_AFM_POOL_PTR
+#define Z502_AFM_POOL_PTR         MS_U64(0xa02f9b8b8)
+#define Z502_AFM_DESC_PTR         MS_U64(0xa02f9b938)
+#define Z502_AFM_LOAD_CNT         MS_U64(0xa02f9b940)
+#define Z502_AFM_MTX              MS_U64(0xa02f98b88)
+#define Z502_AFM_POOL_BYTES       MS_U64(0x134c000)
+#define Z502_AFM_POOL_LO          MS_U64(0xa00000000)
+#define Z502_AFM_POOL_HI          MS_U64(0xa20000000)
+#define Z502_AFM_MIN_LOAD         MS_U32(15)
+#define Z502_AFM_DESC_BYTES       MS_U32(0xa0)
+#define Z502_AFM_DESC_ENT_TBL     MS_U32(0x78)
+#define Z502_AFM_DESC_PCNNP_OFF   MS_U32(0x80)
+#define Z502_AFM_DESC_ENT_CNT     MS_U32(0x88)
+#define Z502_AFM_DESC_LAYOUT_END  MS_U32(0x98)
+#define Z502_AFM_MIN_ENTRIES      MS_U32(10)
+#define Z502_AFM_MAX_ENTRIES      MS_U32(32)
+#define Z502_AFM_ENTRY_BYTES      MS_U32(16)
+#define Z502_AFM_ENTRY_ID_OFF     MS_U32(0)
+#define Z502_AFM_ENTRY_SUB_OFF    MS_U32(4)
+#define Z502_AFM_ENTRY_REL_OFF    MS_U32(8)
+#define Z502_AFM_ENTRY_SPAN_OFF   MS_U32(12)
+#define Z502_AFM_HEAP_ALLOC_FN    MS_U64(0x40d31130)
+#define Z502_AFM_HEAP_FREE_FN     MS_U64(0x40d31170)
+#define Z502_AFM_HEAP_LARGEST_FN  MS_U64(0x40d3121c)
+#define Z502_AFM_LOCK_TRY_FN      MS_U64(0x40d313c0)
+#define Z502_AFM_LOCK_UNLOCK_FN   MS_U64(0x40d31388)
+#endif
+#define FX_Z502_MS_AF_MODELS 19u
+
 #endif

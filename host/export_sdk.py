@@ -91,6 +91,7 @@ PUBLIC_SDK_HEADERS=(
 PORT_ABI_DIR = ROOT / 'src/platform/z63_c201/module_services/port_abi'
 PUBLIC_PORT_HEADERS = (
     'h265_quality_record.h',
+    'port_af_models.h',
     'port_color_lut.h',
     'port_grid.h',
     'port_highlight_metering.h',

@@ -91,6 +91,9 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
 #ifdef FX_Z502_RAW_PRECAPTURE
         {"camera.photo.raw_precapture", 1u, FX_Z502_MS_RAW_PRECAPTURE},
 #endif
+#ifdef FX_Z502_AF_MODELS
+        {"camera.af.models", 2u, FX_Z502_MS_AF_MODELS},
+#endif
 #ifdef FX_Z502_MS_COLOR_LUT
         {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
 #endif
