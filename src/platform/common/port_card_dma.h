@@ -27,16 +27,16 @@ static inline void fx_port_dma_sync_buf(void *buf, uint32_t len) {
 #define FX_PORT_CARD_BOUNCE_BYTES 8192u
 #endif
 
-static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, int32_t fd,
-                                                 void *dst, uint32_t bytes, uint32_t *done) {
-    if (!raw_read || !dst || !done) return UINT32_C(0x80000001);
+/* Read through the caller's 512 B-aligned bounce buffer; its size limits one native read. */
+static inline uint32_t fx_port_card_read_via(FxPortRawCardReadFn raw_read, int32_t fd, void *dst, uint32_t bytes,
+                                             uint32_t *done, uint8_t *bounce, uint32_t bounce_bytes) {
+    if (!raw_read || !dst || !done || !bounce || !bounce_bytes) return UINT32_C(0x80000001);
     *done = 0u;
     if (!bytes) return 0u;
-    uint8_t bounce[FX_PORT_CARD_BOUNCE_BYTES] __attribute__((aligned(512)));
     uint32_t total = 0u;
     while (total < bytes) {
         uint32_t rem = bytes - total;
-        uint32_t chunk = rem > (uint32_t)sizeof(bounce) ? (uint32_t)sizeof(bounce) : rem;
+        uint32_t chunk = rem > bounce_bytes ? bounce_bytes : rem;
         uint32_t got = 0u;
         fx_port_dma_sync_buf(bounce, chunk);
         uint32_t rc = raw_read(fd, bounce, chunk, &got);
@@ -55,6 +55,12 @@ static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, i
     }
     *done = total;
     return 0u;
+}
+
+static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, int32_t fd,
+                                                 void *dst, uint32_t bytes, uint32_t *done) {
+    uint8_t bounce[FX_PORT_CARD_BOUNCE_BYTES] __attribute__((aligned(512)));
+    return fx_port_card_read_via(raw_read, fd, dst, bytes, done, bounce, (uint32_t)sizeof(bounce));
 }
 
 /* Single-shot aligned card read for callers owning a 512 B-aligned buffer with
