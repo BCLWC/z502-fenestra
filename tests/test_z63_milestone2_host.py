@@ -600,6 +600,13 @@ int main(void) {
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 1u);
 
+    /* A detach that cannot take the lock must be retried: FX_OK would end the lease and leave the rows behind. */
+    atomic_store(&g_fs.menu2.lock, 1u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == Z63_MENU2_BUSY);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own1, 1001u, &cookie1, 0, 0) == FX_BUSY);
+    assert(cookie1 == 1u);
+    atomic_store(&g_fs.menu2.lock, 0u);
+
     /* Detach wa1 -> 10 slots remain, detach wa2 -> 0 slots remain. */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own1, 1001u, &cookie1, 0, 0) == FX_OK);
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 10u);

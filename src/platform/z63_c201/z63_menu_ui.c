@@ -291,6 +291,12 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
     uint32_t n = 0u;
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t sn = fx_z63_menu2_place_slots(fs, k_cats[cat_idx].place, slots, Z63_MENU2_SLOTS);
+    if (sn == Z63_MENU2_BUSY) {
+        /* Rows unknown: keep the ones on a built page, and stay stale either way. */
+        atomic_fetch_or_explicit(&fs->cat_stale, (uint8_t)(1u << cat_idx), memory_order_acq_rel);
+        if (fs->cat_built[cat_idx]) return 0;
+        sn = 0u;
+    }
     n += append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS - 12u);
     if (cat_idx == 3u) {
 #ifdef FX_CARD_PORT_INPUTS
@@ -329,6 +335,11 @@ static FxNativePage *build_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, FX_PORT_FENESTRA_ID);
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t sn = fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, Z63_MENU2_SLOTS);
+    if (sn == Z63_MENU2_BUSY) {
+        atomic_store_explicit(&fs->own_stale, 1u, memory_order_release);
+        if (fs->own_built) return 0;
+        sn = 0u;
+    }
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS);
     if (!n) entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + Z63_MENU2_SLOTS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
@@ -418,9 +429,10 @@ static FxNativePage *refresh_cat_page(FxPortState *s, FxZ63FeatureState *fs, uin
     if (fs->cat_built[c] && (!(stale & bit) || page_in_use(&menu->page)))
         return &menu->page;
     /* First build zeroes a never-published page; later refreshes keep every
-     * engine-owned byte. On failure the stale bit stays for the next lookup. */
-    if (build_category_page(s, fs, c))
-        atomic_fetch_and_explicit(&fs->cat_stale, (uint8_t)~bit, memory_order_acq_rel);
+     * engine-owned byte. On failure the stale bit is set again for the next lookup. */
+    atomic_fetch_and_explicit(&fs->cat_stale, (uint8_t)~bit, memory_order_acq_rel);
+    if (!build_category_page(s, fs, c))
+        atomic_fetch_or_explicit(&fs->cat_stale, bit, memory_order_acq_rel);
     return fs->cat_built[c] ? &menu->page : 0;
 }
 
@@ -428,8 +440,9 @@ static FxNativePage *refresh_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     FxNativeMenu *menu = &fs->own_menu;
     uint8_t stale = atomic_load_explicit(&fs->own_stale, memory_order_acquire);
     if (fs->own_built && (!stale || page_in_use(&menu->page))) return &menu->page;
-    if (build_own_page(s, fs))
-        atomic_store_explicit(&fs->own_stale, 0u, memory_order_release);
+    atomic_store_explicit(&fs->own_stale, 0u, memory_order_release);
+    if (!build_own_page(s, fs))
+        atomic_store_explicit(&fs->own_stale, 1u, memory_order_release);
     return fs->own_built ? &menu->page : 0;
 }
 

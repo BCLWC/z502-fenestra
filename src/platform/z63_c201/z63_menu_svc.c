@@ -117,7 +117,7 @@ static void insert_sorted(FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n,
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap) {
     if (!fs || !out || !cap) return 0u;
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
+    if (!menu2_lock(&fs->menu2, 200u)) return Z63_MENU2_BUSY;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
@@ -131,7 +131,7 @@ uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
 uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
                                 FxZ63Menu2Slot **out, uint32_t cap) {
     if (!fs || !out || !cap || !owner) return 0u;
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
+    if (!menu2_lock(&fs->menu2, 200u)) return Z63_MENU2_BUSY;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
@@ -377,7 +377,9 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (op == FX_RESOURCE_ATTACH) { *cookie = 1u; return FX_OK; }
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (fs && menu2_lock(&fs->menu2, 500u)) {
+        if (fs) {
+            /* Core keeps the lease on FX_BUSY and asks again. */
+            if (!menu2_lock(&fs->menu2, 500u)) return FX_BUSY;
             for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
                 if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].token == token)
                     free_slot(&fs->menu2, i);

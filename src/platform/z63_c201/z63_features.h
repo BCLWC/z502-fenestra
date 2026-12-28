@@ -65,6 +65,7 @@
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
 
 #define Z63_MENU2_SLOTS 32u
+#define Z63_MENU2_BUSY UINT32_MAX /* place_slots/own_slots: menu2.lock not taken in time, rows unknown */
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
 #define Z63_FONT_BLOCKS 2u
