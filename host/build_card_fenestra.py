@@ -1113,6 +1113,138 @@ def _z50ii_h265_quality_defines(spec, original=None):
     ]
 
 
+def _z50ii_af_models_defines(spec, original=None):
+    """Validate camera.af.models v2 IPU pool/lock preimages and 5 stock ROM PCNNP slots."""
+    def num(value):
+        return value if isinstance(value, int) else int(value, 0)
+
+    am = spec.get('af_models')
+    if not isinstance(am, dict):
+        raise ValueError('missing af_models block')
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    image_end = BASE + TARGETS['z50ii-c103']['bytes']
+    ipu = am.get('ipu')
+    if not isinstance(ipu, dict):
+        raise ValueError('missing af_models.ipu')
+
+    def addr(key, align, base, end, table=ipu):
+        value = num(table[key])
+        if value < base or value >= end or value % align:
+            raise ValueError(f'invalid af_models address {key}={value:#x}')
+        return value
+
+    pool_ptr = addr('pool_ptr', 8, lo, hi)
+    desc_ptr = addr('desc_ptr', 8, lo, hi)
+    load_cnt = addr('load_cnt', 4, lo, hi)
+    mtx = addr('mtx', 4, lo, hi)
+    pool_bytes, pool_lo, pool_hi = (num(ipu[k]) for k in ('pool_bytes', 'pool_lo', 'pool_hi'))
+    if (pool_bytes != 0x134c000 or pool_lo < lo or pool_hi > hi or pool_hi <= pool_lo
+            or pool_bytes > pool_hi - pool_lo or num(ipu['min_load']) != 15):
+        raise ValueError('unexpected af_models pool layout')
+    desc = tuple(num(ipu[k]) for k in ('desc_bytes', 'desc_ent_tbl', 'desc_pcnnp_off',
+                                       'desc_ent_cnt', 'desc_layout_end'))
+    if desc != (0xa0, 0x78, 0x80, 0x88, 0x98):
+        raise ValueError('unexpected af_models descriptor layout')
+    entry = tuple(num(ipu[k]) for k in ('entry_bytes', 'entry_id_off', 'entry_sub_off',
+                                        'entry_rel_off', 'entry_span_off'))
+    if entry != (16, 0, 4, 8, 12) or num(ipu['min_entries']) != 10 or num(ipu['max_entries']) != 32:
+        raise ValueError('unexpected af_models entry layout')
+    code = {k: addr(k, 4, BASE, image_end) for k in ('heap_alloc', 'heap_free', 'heap_largest', 'lock_try', 'lock_unlock')}
+    funcs = TARGETS['z50ii-c103']['functions']
+    if code['heap_alloc'] != funcs['rtos.memory.allocate'] or code['heap_free'] != funcs['rtos.memory.release']:
+        raise ValueError('af_models heap helpers differ from target profile')
+    blocks = ipu.get('preimage') or []
+    if not blocks:
+        raise ValueError('missing af_models preimage')
+    seen = set()
+    for block in blocks:
+        site = num(block['site'])
+        words = [num(w) for w in block['words']]
+        if not words or not (BASE <= site < image_end) or site % 4 or any(not 0 <= w < (1 << 32) for w in words):
+            raise ValueError(f'invalid af_models preimage block at {site:#x}')
+        span = range(site, site + 4 * len(words), 4)
+        if any(at in seen for at in span):
+            raise ValueError(f'overlapping af_models preimage at {site:#x}')
+        seen.update(span)
+        if original is not None:
+            for i, word in enumerate(words):
+                at = site + 4 * i
+                if original[at - BASE:at - BASE + 4] != struct.pack('<I', word):
+                    raise ValueError(f'af_models preimage mismatch at {at:#x}')
+    if code['lock_try'] not in seen or code['lock_unlock'] not in seen:
+        raise ValueError('af_models lock preimage missing')
+
+    lim = am.get('limits')
+    if not isinstance(lim, dict):
+        raise ValueError('missing af_models.limits')
+    chunk, rchunk, fchunk = (num(lim[k]) for k in ('chunk_bytes', 'readback_chunk', 'flush_chunk'))
+    ltimeout, btimeout = (num(lim[k]) for k in ('lock_timeout_ms', 'busy_timeout_ms'))
+    if (not 4096 <= chunk <= 65536 or not 4096 <= rchunk <= 131072
+            or not 4096 <= fchunk <= 262144 or not 100 <= ltimeout <= 10000 or not 1000 <= btimeout <= 60000):
+        raise ValueError('invalid af_models limits')
+
+    dirs = am.get('dirs')
+    if not isinstance(dirs, list) or len(dirs) != 2 or any(not isinstance(d, str) or not d for d in dirs):
+        raise ValueError('invalid af_models.dirs')
+    stock = am.get('stock')
+    if not isinstance(stock, list) or len(stock) != 5:
+        raise ValueError('af_models.stock must describe 5 IPU slots')
+
+    defines = [
+        'FX_Z502_AF_MODELS=1',
+        f'Z502_AFM_POOL_PTR={pool_ptr:#x}ULL', f'Z502_AFM_DESC_PTR={desc_ptr:#x}ULL',
+        f'Z502_AFM_LOAD_CNT={load_cnt:#x}ULL', f'Z502_AFM_MTX={mtx:#x}ULL',
+        f'Z502_AFM_POOL_BYTES={pool_bytes:#x}ULL', f'Z502_AFM_POOL_LO={pool_lo:#x}ULL',
+        f'Z502_AFM_POOL_HI={pool_hi:#x}ULL', f'Z502_AFM_MIN_LOAD={num(ipu["min_load"])}u',
+        f'Z502_AFM_DESC_BYTES={desc[0]:#x}u', f'Z502_AFM_DESC_ENT_TBL={desc[1]:#x}u',
+        f'Z502_AFM_DESC_PCNNP_OFF={desc[2]:#x}u', f'Z502_AFM_DESC_ENT_CNT={desc[3]:#x}u',
+        f'Z502_AFM_DESC_LAYOUT_END={desc[4]:#x}u', f'Z502_AFM_MIN_ENTRIES={num(ipu["min_entries"])}u',
+        f'Z502_AFM_MAX_ENTRIES={num(ipu["max_entries"])}u', f'Z502_AFM_ENTRY_BYTES={entry[0]}u',
+        f'Z502_AFM_ENTRY_ID_OFF={entry[1]}u', f'Z502_AFM_ENTRY_SUB_OFF={entry[2]}u',
+        f'Z502_AFM_ENTRY_REL_OFF={entry[3]}u', f'Z502_AFM_ENTRY_SPAN_OFF={entry[4]}u',
+        f'Z502_AFM_HEAP_ALLOC_FN={code["heap_alloc"]:#x}ULL',
+        f'Z502_AFM_HEAP_FREE_FN={code["heap_free"]:#x}ULL',
+        f'Z502_AFM_HEAP_LARGEST_FN={code["heap_largest"]:#x}ULL',
+        f'Z502_AFM_LOCK_TRY_FN={code["lock_try"]:#x}ULL',
+        f'Z502_AFM_LOCK_UNLOCK_FN={code["lock_unlock"]:#x}ULL',
+        f'Z502_AFM_CHUNK={chunk}u', f'Z502_AFM_READBACK_CHUNK={rchunk}u',
+        f'Z502_AFM_FLUSH_CHUNK={fchunk}u', f'Z502_AFM_LOCK_TIMEOUT_MS={ltimeout}u',
+        f'Z502_AFM_BUSY_TIMEOUT_MS={btimeout}u',
+        f'Z502_AFM_DIR_COUNT={len(dirs)}u',
+        f'Z502_AFM_DIR_0={json.dumps(dirs[0])}', f'Z502_AFM_DIR_1={json.dumps(dirs[1])}',
+        f'Z502_AFM_STOCK_COUNT={len(stock)}u',
+    ]
+    seen_geom = set()
+    for i, row in enumerate(stock):
+        slot, mid = num(row['slot']), num(row['model_id'])
+        rom = addr('rom_va', 16, BASE, image_end, row)
+        hoff, plen, crc = num(row['hoff']), num(row['plen']), num(row['stock_crc'])
+        head = bytes.fromhex(row['cmd_head'])
+        if slot != i or hoff < 0x28 or plen <= 0 or rom + hoff + plen > image_end or len(head) != 16:
+            raise ValueError(f'invalid af_models stock slot {i}')
+        if (hoff, plen) in seen_geom:
+            raise ValueError(f'duplicate af_models slot geometry ({hoff:#x}, {plen:#x})')
+        seen_geom.add((hoff, plen))
+        if original is not None:
+            off = rom - BASE
+            if (original[off:off + 8] != b'PCNNP\x00\x00\x00'
+                    or struct.unpack_from('<I', original, off + 0x18)[0] != hoff
+                    or struct.unpack_from('<I', original, off + 0x20)[0] != plen):
+                raise ValueError(f'af_models stock ROM header mismatch at {rom:#x}')
+            pay = original[off + hoff:off + hoff + plen]
+            if (zlib.crc32(pay) & 0xffffffff) != crc or pay[:16] != head:
+                raise ValueError(f'af_models stock ROM payload mismatch at {rom:#x}')
+        w = struct.unpack('<4I', head)
+        defines.extend([
+            f'Z502_AFM_STOCK_{i}_SLOT={slot}u', f'Z502_AFM_STOCK_{i}_MODEL_ID={mid}u',
+            f'Z502_AFM_STOCK_{i}_ROM_VA={rom:#x}ULL', f'Z502_AFM_STOCK_{i}_HOFF={hoff:#x}u',
+            f'Z502_AFM_STOCK_{i}_PLEN={plen:#x}u', f'Z502_AFM_STOCK_{i}_CRC={crc:#x}u',
+            f'Z502_AFM_STOCK_{i}_CMD0={w[0]:#x}u', f'Z502_AFM_STOCK_{i}_CMD1={w[1]:#x}u',
+            f'Z502_AFM_STOCK_{i}_CMD2={w[2]:#x}u', f'Z502_AFM_STOCK_{i}_CMD3={w[3]:#x}u',
+        ])
+    return defines
+
+
 def _z50ii_display_scene_defines(spec, original=None):
     """Only C1.03 has been characterized. Pin both the parameter set and its stock evidence."""
     ds = spec.get('display_scene', {})
@@ -1185,6 +1317,7 @@ def _load_module_service_routes(target, original):
         _z50ii_rec_beep_defines(spec, original)
         _z50ii_h265_quality_defines(spec, original)
         _z50ii_raw_precapture_defines(spec, original)
+        _z50ii_af_models_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
     return out
 
@@ -1427,6 +1560,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
         port_defines.extend(_z50ii_h265_quality_defines(spec, original))
         port_defines.extend(_z50ii_raw_precapture_defines(spec, original))
+        port_defines.extend(_z50ii_af_models_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
@@ -1565,6 +1699,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/z502_quality.c',
         'src/platform/z63_c201/module_services/raw_precapture.c',
         'src/platform/z63_c201/module_services/core/raw_precapture.c',
+        'src/platform/z63_c201/module_services/af_models_z50ii.c',
+        'src/platform/z63_c201/module_services/core/af_models.c',
+        'src/platform/z63_c201/module_services/core/af_models_service.c',
+        'src/platform/z63_c201/module_services/core/af_models_verify.c',
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/core/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',

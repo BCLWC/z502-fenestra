@@ -161,11 +161,11 @@
     {
       "slot": 19,
       "binding": "camera.af.models",
-      "version": 1,
+      "version": 2,
       "symbol": "fx_z502_af_models_service",
       "header": "port_af_models.h",
-      "status": "in_progress",
-      "owner_branch": "z50ii-af-models-20261227"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/af_models.json"
     },
     {
       "slot": 20,

@@ -20,6 +20,8 @@ const FxZ63ModuleService fx_z63_h265_rate_service = {0};
 void fx_z502_h265_tick(void) {}
 const FxZ63ModuleService fx_z502_raw_precapture_service = {0};
 void fx_z502_raw_precapture_tick(void) {}
+const FxZ63ModuleService fx_z502_af_models_service = {0};
+void fx_z502_af_models_tick(void) {}
 static int master = 1;
 int fx_z63_port_master_on(void) { return master; }
 

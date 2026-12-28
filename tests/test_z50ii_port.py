@@ -554,6 +554,9 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[14]['status'], 'active')
         self.assertEqual(slots[18]['binding'], 'camera.photo.raw_precapture')
         self.assertEqual(slots[18]['status'], 'active')
+        self.assertEqual(slots[19]['binding'], 'camera.af.models')
+        self.assertEqual(slots[19]['version'], 2)
+        self.assertEqual(slots[19]['status'], 'active')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
@@ -696,6 +699,54 @@ class Z50IIPortContractTests(unittest.TestCase):
         struct.pack_into('<I', bad_mbr, off_5010, 0xd503201f)  # nop
         with self.assertRaises(ValueError):
             icf.inspect_card_format('z50ii-c103', bytes(bad_mbr))
+
+    def test_af_models_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_af_models_defines(spec)
+        self.assertIn('FX_Z502_AF_MODELS=1', defines)
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('No host C compiler available')
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_af_models_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                *(f'-D{d}' for d in defines),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/core'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/af_models_z50ii.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/af_models.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/af_models_service.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/af_models_verify.c'),
+                str(ROOT / 'tests/z50ii_af_models_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_af_models_host PASS', run.stdout)
+
+    def test_af_models_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_af_models_defines(spec, data)
+        self.assertIn('FX_Z502_AF_MODELS=1', defines)
+        # Negative case: flipping 1 byte inside stock Bird ROM payload must fail.
+        bad = bytearray(data)
+        bird = spec['af_models']['stock'][0]
+        off = int(bird['rom_va'], 0) + int(bird['hoff'], 0) + 64 - BASE
+        bad[off] ^= 0x01
+        with self.assertRaisesRegex(ValueError, 'stock ROM payload mismatch'):
+            bcf._z50ii_af_models_defines(spec, bytes(bad))
 
 
 if __name__ == '__main__':

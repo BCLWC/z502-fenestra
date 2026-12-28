@@ -18,6 +18,7 @@ enum {
     Z502_MS_MODULE_MEMORY = 16u,
     Z502_MS_DISPLAY_SCENE = 17u,
     Z502_MS_RAW_PRECAPTURE = 18u,
+    Z502_MS_AF_MODELS = 19u,
     Z502_MS_COLOR_LUT = 20u,
     Z502_MS_REC_BEEP = 21u,
     Z502_MS_SLOTS = 32u,
@@ -50,6 +51,8 @@ extern const Z502ModuleService fx_z63_display_scene_service;
 extern void fx_z63_display_scene_stop_all(void);
 extern const Z502ModuleService fx_z502_raw_precapture_service;
 extern void fx_z502_raw_precapture_tick(void);
+extern const Z502ModuleService fx_z502_af_models_service;
+extern void fx_z502_af_models_tick(void);
 extern const Z502ModuleService fx_z502_color_lut_service;
 extern void fx_lut_live_tick(void);
 extern const Z502ModuleService fx_z502_rec_beep_service;
@@ -61,6 +64,7 @@ extern int fx_z63_port_master_on(void);
 static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_DISPLAY_SCENE - 1u] = { &fx_z63_display_scene_service, 0 },
     [Z502_MS_RAW_PRECAPTURE - 1u] = { &fx_z502_raw_precapture_service, fx_z502_raw_precapture_tick },
+    [Z502_MS_AF_MODELS - 1u]      = { &fx_z502_af_models_service,      fx_z502_af_models_tick },
     [Z502_MS_LANGUAGE - 1u]      = { &fx_z63_language_service,      0 },
     [Z502_MS_GRID - 1u]          = { &fx_z63_grid_service,          0 },
     [Z502_MS_WAV_SHUTTER - 1u]   = { &fx_z502_wav_shutter_service,  fx_z502_wav_shutter_tick },
