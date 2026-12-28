@@ -2,12 +2,16 @@
  *
  * A plugin that finds no memory is left out without a word on the screen. The report says which one was, how much
  * memory there was, and why the row of the i menu is not drawn. The loader task writes it, as it does GATE.CFG: once
- * before the plugins are loaded and then a few times, always the whole file. Nothing else waits for it. */
+ * before the plugins are loaded and then a few times, always the whole file. Nothing else waits for it.
+ *
+ * FENESTRA\TASK_nnn.BIN, with the same number: written when a menu is open and nothing in it has changed for a while.
+ * Either nobody touches the camera, or it hangs; then the file says where every task of the firmware stands. */
 #include "z63_features.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "core/module_memory.h"
 #include "boot_report.h"
+#include "firmware.h"
 
 extern int fx_card_port_card_mounted(void);
 
@@ -147,6 +151,104 @@ static void save(void)
     (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
 }
 
+/* ---- the tasks of the firmware ---- */
+/* C 1.03: the kernel's own data with the task blocks in it. A block: +0x10 its record, +0x18 state, +0x20 the block of its
+ * processor, +0x28 the saved stack pointer; a record: +0x20 bytes and +0x28 address of the stack. */
+#define KERNEL UINT64_C(0xa04b40000)
+#define KERNEL_END UINT64_C(0xa04b78000)
+#define BLOCKS UINT64_C(0xa04b44a68)
+#define BLOCK_MARK UINT64_C(0xa04b418e8)          /* in the first one */
+enum { BLOCK = 0x78u, TASKS = 309u, PIECE = 16384u, STILL_S = 12u, DUMPS = 12u, PAGE_BYTES = 0x60u };
+typedef struct { uint64_t at; uint32_t bytes, none; } Piece;           /* what follows it, and where that was */
+typedef struct { uint8_t *data; uint32_t used, failed; int32_t fd; } Out;
+
+static void out_flush(Out *o)
+{
+    uint32_t done = 0u;
+    if (!o->used || o->failed) return;
+    if (fx_port_card_write_bounced(FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn), o->fd, o->data, o->used, &done, 0) ||
+        done != o->used) o->failed = 1u;
+    o->used = 0u;
+}
+static void out(Out *o, uint64_t at, uint32_t bytes)
+{
+    while (bytes && !o->failed) {
+        if (PIECE - o->used < sizeof(Piece) + 64u) out_flush(o);
+        const uint32_t room = PIECE - o->used - (uint32_t)sizeof(Piece), n = bytes < room ? bytes : room;
+        const volatile uint8_t *from = fw_view(at, n);
+        if (!from) return;
+        const Piece p = {at, n, 0u};
+        memcpy(o->data + o->used, &p, sizeof p);
+        memcpy(o->data + o->used + sizeof p, (const void *)from, n);
+        o->used += (uint32_t)sizeof p + n;
+        at += n; bytes -= n;
+    }
+}
+static uint64_t word(uint64_t at)
+{
+    const volatile uint8_t *p = at & 7u ? 0 : fw_view(at, 8u);
+    return p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;
+}
+/* the open pages, the top one last. 0: no menu is open. *sum changes with the page and the selected row */
+static uint32_t menu_pages(uint64_t page[8], uint64_t *sum)
+{
+    const uint64_t stack = word(Z502_IMENU_PAGE_STACK), sizes = word(stack), list = word(stack + 16u);
+    const uint32_t n = (uint32_t)word(stack + 8u);
+    if ((uint32_t)sizes != 8u || !n || n > 8u) return 0u;
+    *sum = 1469598103934665603u;
+    for (uint32_t i = 0u; i < n; ++i) {
+        page[i] = word(list + 8u * i);
+        for (uint32_t k = 0u; k < PAGE_BYTES; k += 8u) *sum = (*sum ^ word(page[i] + k)) * 1099511628211u;
+    }
+    return word(page[0]) >> 16 == 1u ? n : 0u;          /* the camera's menu is always the first */
+}
+static void save_tasks(const uint64_t *page, uint32_t pages, uint64_t seconds)
+{
+    if (word(BLOCKS + 0x20u) != BLOCK_MARK) return;
+    Out o = {.data = fx_port_allocate(PIECE)};
+    char path[32];
+    if (!o.data) return;
+    path_of(path, file);
+    memcpy(path + 12u, "TASK", 4u);
+    memcpy(path + 21u, "BIN", 3u);
+    (void)fx_port_card_unlink(path);
+    o.fd = fx_port_card_open(path, 0x101u, 0u);
+    if (o.fd >= 0) {
+        const uint64_t head[4] = {UINT64_C(0x31534b5341545846) /* FXTASKS1 */, (uintptr_t)&save_tasks, seconds, pages};
+        memcpy(o.data, head, sizeof head);
+        o.used = sizeof head;
+        out(&o, KERNEL, (uint32_t)(KERNEL_END - KERNEL));
+        out(&o, FX_PORT_GUI_MUTEX, 128u);
+        for (uint32_t i = 0u; i < pages; ++i) out(&o, page[i], PAGE_BYTES);
+        for (uint32_t i = 0u; i < TASKS; ++i) {
+            const uint64_t t = BLOCKS + (uint64_t)i * BLOCK, record = word(t + 0x10u), sp = word(t + 0x28u);
+            const uint64_t bytes = word(record + 0x20u), base = word(record + 0x28u);
+            if (!base || base & 7u || bytes < 512u || bytes > 131072u) continue;
+            /* a task that waits needs only what is in use; the pointer of one that runs is an old one */
+            const int waits = (word(t + 0x18u) & 0x60u) && sp >= base + 256u && sp < base + bytes;
+            const uint64_t from = waits ? (sp - 256u) & ~UINT64_C(7) : base;
+            out(&o, from, (uint32_t)(base + bytes - from));
+        }
+        out_flush(&o);
+        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(o.fd);
+    }
+    fx_port_release(o.data);
+}
+/* Once a second. 1: the file was written */
+static int watch_menu(uint64_t now, uint64_t hz)
+{
+    static uint64_t before, since;
+    static uint32_t dumps, done;
+    uint64_t page[8], sum = 0u;
+    const uint32_t n = menu_pages(page, &sum);
+    if (!n || sum != before) { before = n ? sum : 0u; since = now; done = 0u; return 0; }
+    if (done || dumps >= DUMPS || now - since < STILL_S * hz) return 0;
+    done = 1u;
+    ++dumps;
+    save_tasks(page, n, now / hz);
+    return 1;
+}
+
 /* The loader task, before it does anything else in this pass; not while the camera is being switched off. */
 void fx_z502_boot_report_tick(FxPortState *s)
 {
@@ -177,6 +279,8 @@ void fx_z502_boot_report_tick(FxPortState *s)
         failed += s->workers[i] && fx_port_worker_phase(s->workers[i]) == FX_PORT_WORKER_FAULT;
     const uint32_t row = !looked && atomic_load(&row_seen[ROW_HITS]) + atomic_load(&row_seen[ROW_MISSES]);
     const char *when = 0;
+    if (watch_menu(now, hz)) when = "a menu has not changed for 12 s: TASK_nnn.BIN";
+    else
     if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
     else if (row) { looked = 1u; when = "i menu opened"; }
     else if (next < sizeof at / sizeof *at && now - loaded_at >= at[next] * hz) { ++next; when = "later"; }
