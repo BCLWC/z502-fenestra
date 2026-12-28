@@ -4,6 +4,7 @@
 #include "ms_addrs.h"
 #include "af_models.h"
 #include "fenestra_memory.h"
+#include <stdatomic.h>
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "../../common/port_card_dma.h"
@@ -160,32 +161,58 @@ static const FxAfModelsConfig k_cfg = {
     .dirs = k_dirs, .dir_count = (uint32_t)(sizeof(k_dirs) / sizeof(k_dirs[0]))
 };
 
+extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+
+/* The engine keeps one state for everybody: the loader tick reads the card into its buffer, while a module worker's
+ * request, a detach or the shutdown task may drop that buffer and close the file. s_busy lets one of them in at a
+ * time. The tick never waits. The others sleep between tries, because the holder may have a lower priority. */
+enum { AFM_WAIT_TICKS = 500 };
+static _Atomic uint32_t s_busy, s_stop_pending;
 static int s_ready;
 
-static void ensure_init(void)
+static int afm_enter(uint32_t ticks)
 {
+    for (uint32_t waited = 0u;; ++waited) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&s_busy, &expected, 1u, memory_order_acquire,
+                                                    memory_order_relaxed)) break;
+        if (waited >= ticks) return 0;
+        (void)fx_port_task_delay_ticks(1u);
+    }
     if (!s_ready) {
         s_ready = 1;
         fx_af_models_init(&k_cfg);
     }
+    /* a stop that could not get in: whoever comes next finishes it first */
+    if (atomic_exchange_explicit(&s_stop_pending, 0u, memory_order_acq_rel)) fx_af_models_stop();
+    return 1;
 }
+
+static void afm_leave(void) { atomic_store_explicit(&s_busy, 0u, memory_order_release); }
 
 static FxResult af_models_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
-    ensure_init();
-    return fx_af_models_call(owner, op, q, a);
+    if (!afm_enter(AFM_WAIT_TICKS)) return FX_BUSY;
+    const FxResult r = fx_af_models_call(owner, op, q, a);
+    afm_leave();
+    return r;
 }
 
 static void af_models_stop(void)
 {
-    ensure_init();
+    if (!afm_enter(AFM_WAIT_TICKS)) {
+        atomic_store_explicit(&s_stop_pending, 1u, memory_order_release);
+        return;
+    }
     fx_af_models_stop();
+    afm_leave();
 }
 
 const FxZ63ModuleService fx_z502_af_models_service = {.call = af_models_call, .stop = af_models_stop};
 
 void fx_z502_af_models_tick(void)
 {
-    ensure_init();
+    if (!afm_enter(0u)) return;
     fx_af_models_tick();
+    afm_leave();
 }

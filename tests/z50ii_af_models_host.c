@@ -167,7 +167,9 @@ void fx_test_afm_flush(uint64_t at, uint64_t bytes)
     }
 }
 void *fx_test_afm_alloc(uint32_t bytes) { return malloc(bytes); }
-void fx_test_afm_free(void *p) { free(p); }
+static uint32_t g_frees, g_waited;
+void fx_test_afm_free(void *p) { ++g_frees; free(p); }
+FxResult fx_port_task_delay_ticks(uint32_t ticks) { g_waited += ticks; return FX_OK; }
 int fx_test_afm_trylock(void) { return g_lock_busy ? 0 : 1; }
 void fx_test_afm_unlock(void) {}
 int fx_test_afm_busy(void) { return g_busy; }
@@ -248,8 +250,14 @@ int32_t fx_test_afm_open(const char *path, uint32_t flags, uint32_t attr)
     }
     return -1;
 }
+static void (*g_during_read)(void);
 uint32_t fx_test_afm_read(int32_t fd, void *dst, uint32_t bytes, uint32_t *done)
 {
+    if (g_during_read && bytes > FX_AFM_Z8M1_HEADER) {
+        void (*hook)(void) = g_during_read;
+        g_during_read = 0;
+        hook();
+    }
     if (fd < 0 || fd >= 8 || !g_fds[fd].used) return 1u;
     const MockFile *f = &g_files[g_fds[fd].idx];
     uint32_t rem = g_fds[fd].off < f->len ? f->len - g_fds[fd].off : 0u;
@@ -328,6 +336,20 @@ static AfModelsStatus pump_until_done(uint32_t slot)
     }
     assert(!"timed out waiting for slot transition");
     return get_status();
+}
+
+/* The loader tick is blocked in a card read into the stage buffer while the module worker asks for something else
+ * and then goes away. Neither may free that buffer or close the file. */
+static void other_task_during_read(void)
+{
+    const uint32_t frees = g_frees;
+    AfModelsApplyRequest req;
+    AfModelsStatus st;
+    memset(&req, 0, sizeof(req));
+    assert(svc_call(AF_MODELS_APPLY, &req, (uint32_t)sizeof(req), &st, (uint32_t)sizeof(st)) == FX_BUSY);
+    FxNamedBinding b = {.bytes = FX_Z502_MS_AF_MODELS};
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &b, 0, 1u, &g_cookie, 0, 0) == FX_OK);
+    assert(g_frees == frees && g_waited > 0u && g_waited <= 1000u);
 }
 
 int main(void)
@@ -428,7 +450,26 @@ int main(void)
     assert(st.state[1] == AF_MODELS_RESTORED && st.effective_crc[1] == g_stock[1].crc && st.effective_name[1][0] == '\0');
     assert(st.state[2] == AF_MODELS_APPLIED && st.effective_crc[2] == crc_p0);
 
-    /* 7. Stop-all restores remaining slot (slot 2) to Stock ROM synchronously */
+    /* 7. A request and a detach that arrive during a card read wait for the tick; the detach is finished by it. */
+    const uint32_t frees = g_frees;
+    req.slot = 0u; req.flags = AF_MODELS_REQ_FORCE; strcpy(req.filename, "BIRD_V4.BIN");
+    assert(svc_call(AF_MODELS_APPLY, &req, (uint32_t)sizeof(req), &st, (uint32_t)sizeof(st)) == FX_OK);
+    g_during_read = other_task_during_read;
+    for (int i = 0; i < 400 && g_during_read; ++i) fx_z63_module_services_tick();
+    assert(!g_during_read && g_frees == frees);
+    fx_z63_module_services_tick();
+    assert(g_frees == frees + 1u);
+    for (int fd = 0; fd < 8; ++fd) assert(!g_fds[fd].used);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b, 0, 1u, &g_cookie, 0, 0) == FX_OK);
+    st = get_status();
+    assert(st.state[0] == AF_MODELS_STOCK || st.state[0] == AF_MODELS_RESTORED);
+    assert(st.state[2] == AF_MODELS_RESTORED && st.effective_crc[2] == g_stock[2].crc);
+    req.slot = 2u; req.flags = 0u; strcpy(req.filename, "PLANE_RAW.PCNNP");
+    assert(svc_call(AF_MODELS_APPLY, &req, (uint32_t)sizeof(req), &st, (uint32_t)sizeof(st)) == FX_OK);
+    st = pump_until_done(2u);
+    assert(st.state[2] == AF_MODELS_APPLIED);
+
+    /* 8. Stop-all restores remaining slot (slot 2) to Stock ROM synchronously */
     fx_z63_module_services_stop_all();
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b, 0, 2u, &g_cookie, 0, 0) == FX_OK);
     {
