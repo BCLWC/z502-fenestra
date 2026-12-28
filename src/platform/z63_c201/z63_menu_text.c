@@ -205,6 +205,23 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
     (void)append_ascii(buf, 64u, pos, ")");
 }
 
+static void format_about_port(FxPortState *s, FxZ63FeatureState *fs) {
+    uint32_t pos = append_ascii(fs->about_port_buf, 64u, 0u, "Port: ");
+    pos = append_ascii(fs->about_port_buf, 64u, pos, FX_PORT_VERSION_STR);
+#ifdef FX_CARD_PORT_INPUTS
+    const FxLoadTiming *lt = fx_port_core_load_timing(s);
+    if (lt && lt->cntfrq_hz) {
+        uint64_t tot = lt->discover_ticks + lt->preflight_ticks +
+                       lt->io_ticks + lt->start_ticks + lt->wait_ticks;
+        pos = append_ascii(fs->about_port_buf, 64u, pos, " (");
+        pos = append_u32(fs->about_port_buf, 64u, pos, (uint32_t)((tot * 1000u) / lt->cntfrq_hz));
+        (void)append_ascii(fs->about_port_buf, 64u, pos, lt->reserved ? "ms PKG)" : "ms DIR)");
+    }
+#else
+    (void)s;
+#endif
+}
+
 static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                              const uint16_t **text, uint32_t *bytes) {
 #ifdef FX_Z502_ENGLISH_FALLBACK
@@ -225,8 +242,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
             return (int)set_out(d_on ? u"Developer Mode: On" : u"Developer Mode: Off", text, bytes);
         }
         if (off == 14u) {
-            uint32_t pos = append_ascii(fs->about_port_buf, 64u, 0u, "Port: ");
-            (void)append_ascii(fs->about_port_buf, 64u, pos, FX_PORT_VERSION_STR);
+            format_about_port(s, fs);
             return (int)set_out(fs->about_port_buf, text, bytes);
         }
         if (off == 18u) {
@@ -285,8 +301,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"拍摄辅助", u"调试功能"
     };
     if (off == 14u) {
-        uint32_t pos = append_u16(fs->about_port_buf, 64u, 0u, u"Port版本号: ");
-        (void)append_ascii(fs->about_port_buf, 64u, pos, FX_PORT_VERSION_STR);
+        format_about_port(s, fs);
         return (int)set_out(fs->about_port_buf, text, bytes);
     }
     if (off == 18u) {

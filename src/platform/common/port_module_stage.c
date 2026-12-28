@@ -1,4 +1,5 @@
 #include "port_common.h"
+#include "port_bootpkg.h"
 #include "fenestra_memory.h"
 #include "platform_port_profile.h"
 #include "fenestra_port_card_shim.h"
@@ -54,9 +55,10 @@ FxResult fx_port_module_stage(FxPortModuleStage *s,const char *native_path,const
     if(!paths(native_path,module_path,native,logical))return FX_ARGUMENT;
     int pinned=digest!=NULL;
     if(pinned)memcpy(pin,digest,sizeof(pin));
-    s->attempted=1u;FxTextFiles files;FxCardIO io;
+    s->attempted=1u;FxTextFiles files;FxCardIO io;FxBootPkgStageCtx bp_ctx;
     memcpy(s->module_path,logical,sizeof(logical));memcpy(s->digest,pin,sizeof(pin));
-    FxResult r=fx_port_card_files(&files,&s->native);
+    FxResult r=fx_port_bootpkg_stage_files(s->module_path,bytes,&files,&bp_ctx)
+        ? FX_OK : fx_port_card_files(&files,&s->native);
     if(r==FX_OK)r=fx_file_card_load_observed(&s->file,&files,native,s->module_path,file_buffer,file_capacity,bytes,s->file_observer);
     if(r==FX_OK) {
         fx_file_card_io(&s->file,&io);

@@ -60,6 +60,7 @@ PORT_COMMON_SOURCES = (
     'src/platform/common/port_exec_context.c',
     'src/platform/common/port_task.c',
     'src/platform/common/port_card.c',
+    'src/platform/common/port_bootpkg.c',
     'src/platform/common/port_module_stage.c',
     'src/platform/common/port_services.c',
     'src/platform/common/port_module_session.c',

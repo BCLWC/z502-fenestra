@@ -64,6 +64,7 @@ struct FxPortState {
     _Atomic uint64_t observation_boot, observation_disconnect;
     _Atomic uint32_t boot_settled, task_start_error, loader_started;
     void *feature_state;
+    _Atomic(const void *) active_bootpkg;
     FxCoreRuntime *runtime;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");

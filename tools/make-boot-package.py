@@ -249,7 +249,7 @@ def main():
                         help="omit FXMC01 menu declaration cache section")
     args = parser.parse_args()
     directory = args.dir.resolve()
-    paths = sorted(directory.glob("*.wlm"))
+    paths = sorted(p for p in directory.iterdir() if p.is_file() and p.suffix.lower() == ".wlm")
     if not paths:
         raise SystemExit(f"no .wlm files under {directory}")
     identity = None
