@@ -276,39 +276,42 @@ static int start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModule *e
     memset(session, 0, (size_t)(sbase - (uintptr_t)session) + (size_t)layout.image);
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
-    s->owners[i] = &services->platform;
-    s->services[i] = services;
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
     mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, 1u, mem);
     if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
-    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation,
-        (uint64_t)bytes + session_bytes + sizeof(*services), 3u, 1u);
     if (mod_r == FX_OK) mod_r = fx_port_services_init(services, i + 1u, 1u, caps);
-    if (mod_r == FX_OK) services->platform.accounting = &services->accounting.state;
-    if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
-    if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
-    if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
     if (mod_r != FX_OK) {
+        fx_port_release(services); fx_port_release(session); fx_port_release(w);
         atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
-        fx_native_module_fault(&services->platform, mod_r);
         return 0;
     }
+    services->platform.accounting = &services->accounting.state;
+    services->platform.capacity = fx_port_core_capacity(s);
+    fx_account_owner_bind(&services->platform);
+    mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    s->owners[i] = &services->platform; s->services[i] = services;
+    (void)fx_account_acquire(&services->accounting.allocation, (uint64_t)bytes + session_bytes + sizeof(*services), 3u, 1u);
+    if (mod_r != FX_OK) { atomic_store_explicit(&s->modules, i + 1u, memory_order_release); fx_native_module_fault(&services->platform, mod_r); return 0; }
     FxLoadTiming *lt = fx_port_core_load_timing(s);
     uint64_t t_st = fx_load_ticks_now();
     mod_r = fx_port_worker_start_wait(w, bytes, session, session_bytes, entry, i + 1u, 1u, caps,
-        (FxServiceBackend){services, fx_port_service_call, fx_port_service_stop},
-        fx_port_core_loader_wait(s), &s->workers[i]);
+        (FxServiceBackend){services, fx_port_service_call, fx_port_service_stop}, fx_port_core_loader_wait(s), &s->workers[i]);
     lt->start_ticks += fx_load_ticks_now() - t_st;
     atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
-    if (mod_r != FX_OK) {
-        fx_native_module_fault(&services->platform, mod_r);
-        return 0;
-    }
-    LoadWait wait = {s, s->workers[i], &services->platform, 0u};
+    if (mod_r != FX_OK) fx_native_module_fault(&services->platform, mod_r);
+    return 0;
+}
+
+static void wait_workers_ready(FxPortState *s, uint32_t count) {
+    FxLoadTiming *lt = fx_port_core_load_timing(s);
     uint64_t t_wt = fx_load_ticks_now();
-    mod_r = fx_load_sequence_wait((FxLoadSequence){&wait, load_poll, load_yield, load_cancelled});
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (!s->workers[i] || !s->owners[i]) continue;
+        LoadWait wait = {s, s->workers[i], s->owners[i], 0u};
+        if (fx_load_sequence_wait((FxLoadSequence){&wait, load_poll, load_yield, load_cancelled}) == FX_INTERRUPTED &&
+            fx_startup_service_shutting_down(fx_port_core_startup(s))) break;
+    }
     lt->wait_ticks += fx_load_ticks_now() - t_wt;
-    return mod_r == FX_INTERRUPTED && fx_startup_service_shutting_down(fx_port_core_startup(s));
 }
 
 static int load_one_entry(FxPortState *s, Directory *dir, FxBootPkg *pkg,
@@ -411,6 +414,8 @@ void fx_port_load_once(FxPortState *s) {
         FxStartupService *startup = fx_port_core_startup(s);
         for (uint32_t i = 0u; i < inventory.count && !fx_startup_service_shutting_down(startup); ++i)
             if (load_one_entry(s, &directory, active_pkg, platform, i, &inventory.entries[i])) break;
+        if (s->workers && inventory.count)
+            wait_workers_ready(s, inventory.count);
         uint32_t loading = 1u;
         (void)atomic_compare_exchange_strong(&s->phase, &loading, 2u);
     }

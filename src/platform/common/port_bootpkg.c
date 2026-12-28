@@ -96,13 +96,15 @@ static FxResult bp_parse_entries(FxBootPkg *out, uint32_t count, uint32_t total_
     return FX_OK;
 }
 
-static uint32_t bp_read_all(int32_t fd, uint8_t *dst, uint32_t want) {
+static uint32_t bp_read_aligned_tail(int32_t fd, uint8_t *dst_512, uint32_t want) {
     uint32_t got = 0u;
+    FxPortRawCardReadFn fn = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
+    if (fx_port_card_read_aligned(fn, fd, dst_512, want, &got) != 0u) return 1u;
+    if (got == want) return 0u;
     while (got < want) {
         uint32_t chunk = 0u;
-        uint32_t rc = fx_port_card_read_bounced(
-            FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn), fd, dst + got, want - got, &chunk);
-        if (rc || !chunk || chunk > want - got) return 1u;
+        if (fx_port_card_read_bounced(fn, fd, dst_512 + got, want - got, &chunk) || !chunk || chunk > want - got)
+            return 1u;
         got += chunk;
     }
     return 0u;
@@ -119,34 +121,43 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
     int32_t fd = fx_port_card_open(path, 0u, 0u);
     FxCapacityClaim claim = fx_file_observe_open(observer, fd);
     if (fd < 0) return FX_EMPTY;
-    uint8_t hdr[FX_BOOTPKG_HEADER_BYTES];
-    if (bp_read_all(fd, hdr, FX_BOOTPKG_HEADER_BYTES)) {
+    uint8_t head[512] __attribute__((aligned(512)));
+    uint32_t head_got = 0u;
+    FxPortRawCardReadFn rfn = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
+    uint32_t head_rc = fx_port_card_read_aligned(rfn, fd, head, 512u, &head_got);
+    if (head_rc || head_got < FX_BOOTPKG_HEADER_BYTES) {
         uint32_t cl = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         fx_file_observe_close(observer, &claim, cl);
         return cl ? FX_CLOSE : FX_IO;
     }
-    uint32_t ver = bp_u32(hdr + 8u), hbytes = bp_u32(hdr + 12u), count = bp_u32(hdr + 16u);
-    uint32_t ebytes = bp_u32(hdr + 20u), tbytes = bp_u32(hdr + 24u), total = bp_u32(hdr + 28u);
-    int hdr_ok = !memcmp(hdr, "FXBPKG01", 8u) && ver == 1u &&
+    uint32_t ver = bp_u32(head + 8u), hbytes = bp_u32(head + 12u), count = bp_u32(head + 16u);
+    uint32_t ebytes = bp_u32(head + 20u), tbytes = bp_u32(head + 24u), total = bp_u32(head + 28u);
+    int hdr_ok = !memcmp(head, "FXBPKG01", 8u) && ver == 1u &&
                  hbytes == FX_BOOTPKG_HEADER_BYTES && ebytes == FX_BOOTPKG_ENTRY_BYTES &&
                  count >= 1u && count <= FX_BOOTPKG_MAX_ENTRIES &&
                  tbytes == count * FX_BOOTPKG_ENTRY_BYTES &&
                  total >= hbytes + tbytes && total <= FX_BOOTPKG_MAX_BYTES &&
-                 !memcmp(hdr + 40u, identity, 32u);
-    uint8_t *raw = hdr_ok ? (uint8_t *)bp_alloc(total) : 0;
+                 !memcmp(head + 40u, identity, 32u);
+    void *raw_alloc = hdr_ok ? bp_alloc(total + 512u + 128u) : 0;
+    uint8_t *raw = raw_alloc ? (uint8_t *)(((uintptr_t)raw_alloc + 64u + 511u) & ~(uintptr_t)511u) : 0;
     uint32_t rd_err = 0u;
     if (raw) {
-        memcpy(raw, hdr, FX_BOOTPKG_HEADER_BYTES);
-        rd_err = bp_read_all(fd, raw + FX_BOOTPKG_HEADER_BYTES, total - FX_BOOTPKG_HEADER_BYTES);
+        uint32_t copy_n = total < head_got ? total : head_got;
+        memcpy(raw, head, copy_n);
+        if (total > copy_n)
+            rd_err = (copy_n == 512u)
+                ? bp_read_aligned_tail(fd, raw + 512u, total - 512u)
+                : 1u;
     }
     uint32_t cl = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
     fx_file_observe_close(observer, &claim, cl);
     if (!hdr_ok) return cl ? FX_CLOSE : FX_INTEGRITY;
-    if (!raw) return cl ? FX_CLOSE : FX_BUDGET;
-    if (rd_err || cl) { bp_free(raw); return cl ? FX_CLOSE : FX_IO; }
+    if (!raw_alloc) return cl ? FX_CLOSE : FX_BUDGET;
+    if (rd_err || cl) { bp_free(raw_alloc); return cl ? FX_CLOSE : FX_IO; }
     uint8_t digest[32];
     fx_sha256(raw + FX_BOOTPKG_HEADER_BYTES, total - FX_BOOTPKG_HEADER_BYTES, digest);
-    if (memcmp(digest, hdr + 72u, 32u) != 0) { bp_free(raw); return FX_INTEGRITY; }
+    if (memcmp(digest, head + 72u, 32u) != 0) { bp_free(raw_alloc); return FX_INTEGRITY; }
+    out->raw_alloc = raw_alloc;
     out->raw = raw;
     out->raw_bytes = total;
     FxResult r = bp_parse_entries(out, count, total);
@@ -164,7 +175,7 @@ void fx_port_bootpkg_release(FxBootPkg *pkg) {
     FxPortState *s = fx_port_state();
     if (s && atomic_load_explicit(&s->active_bootpkg, memory_order_acquire) == pkg)
         atomic_store_explicit(&s->active_bootpkg, 0, memory_order_release);
-    if (pkg->raw) bp_free(pkg->raw);
+    if (pkg->raw_alloc) bp_free(pkg->raw_alloc);
     memset(pkg, 0, sizeof(*pkg));
 }
 

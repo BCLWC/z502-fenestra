@@ -57,6 +57,37 @@ static inline uint32_t fx_port_card_read_bounced(FxPortRawCardReadFn raw_read, i
     return 0u;
 }
 
+/* Single-shot aligned card read for callers owning a 512 B-aligned buffer with
+ * at least 64 B cache-line padding on both ends (avoids the bounce loop). */
+static inline uint32_t fx_port_card_read_aligned(FxPortRawCardReadFn raw_read, int32_t fd,
+                                                 void *dst_aligned, uint32_t bytes, uint32_t *done) {
+    if (!raw_read || !dst_aligned || !done || (((uintptr_t)dst_aligned) & 511u) != 0u)
+        return UINT32_C(0x80000001);
+    *done = 0u;
+    if (!bytes) return 0u;
+    uint32_t total = 0u;
+    while (total < bytes) {
+        uint32_t rem = bytes - total;
+        uint32_t got = 0u;
+        uint8_t *p = (uint8_t *)dst_aligned + total;
+        fx_port_dma_sync_buf(p, rem);
+        uint32_t rc = raw_read(fd, p, rem, &got);
+        fx_port_dma_sync_buf(p, got <= rem ? got : rem);
+        if (rc) {
+            *done = total;
+            return rc;
+        }
+        if (got > rem) {
+            *done = bytes + 1u;
+            return UINT32_C(0x80000001);
+        }
+        total += got;
+        if (!got || (got & 511u) != 0u) break;
+    }
+    *done = total;
+    return 0u;
+}
+
 static inline uint32_t fx_port_card_write_bounced(FxPortRawCardWriteFn raw_write, int32_t fd,
                                                   const void *src, uint32_t bytes,
                                                   uint32_t *done, void *reserved) {

@@ -257,13 +257,14 @@ static void z63_on_loader_tick(FxPortState *s) {
 static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-    atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
-    fx_z63_module_services_stop_all();
-    fx_z63_font_detach(s);
 #ifdef FX_CARD_PORT_INPUTS
+    /* Flush dirty GATE.CFG before slow module stop can consume the shutdown I/O window. */
     if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))
         (void)fx_z63_gate_save_to_card(s);
 #endif
+    atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    fx_z63_module_services_stop_all();
+    fx_z63_font_detach(s);
 }
 
 const FxPortFeatureHooks fx_z63_feature_hooks = {

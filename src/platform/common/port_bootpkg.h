@@ -22,6 +22,7 @@ typedef struct {
 } FxBootPkgEntry;
 
 typedef struct {
+    void *raw_alloc;
     uint8_t *raw;
     uint32_t raw_bytes;
     uint32_t count;
