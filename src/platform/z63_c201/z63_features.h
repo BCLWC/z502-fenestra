@@ -107,7 +107,7 @@ typedef struct {
 typedef struct {
     int32_t fd;
     uint64_t owner_token;
-    uint32_t used;
+    _Atomic uint32_t used; /* 0 free, 1 open, 2 reserved while the card opens the file */
 } FxZ63FileSlot;
 
 typedef struct {

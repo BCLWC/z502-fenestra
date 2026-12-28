@@ -129,7 +129,17 @@ uint32_t test_card_close(int32_t fd);
 '''
 
 MAIN_TEST = r'''
-int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+#include "fenestra_resources.h"
+static void (*g_during_open)(void);
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) {
+    if (g_during_open) {
+        void (*hook)(void) = g_during_open;
+        g_during_open = 0;
+        hook();
+    }
+    if (p && strstr(p, "RACE.BIN")) return 60 + (int32_t)(uint8_t)p[12];
+    return mock_open(p, f, a);
+}
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
@@ -296,6 +306,40 @@ static void test_menu2(void) {
     assert(!g_fs.menu2.slots[0].list_labels && g_released == released + 1);
 }
 
+static FxResult file_call(uint64_t token, uint32_t cmd, const char *name, uint64_t handle, FxServiceReply *a) {
+    uint64_t cookie = 1u;
+    FxServiceRequest q;
+    FxFileRequest r;
+    memset(&q, 0, sizeof(q)); memset(&r, 0, sizeof(r)); memset(a, 0, sizeof(*a));
+    r.mode = FX_FILE_READ_ONLY;
+    r.handle = handle;
+    if (name) strcpy(r.name, name);
+    q.arg[2] = cmd; q.bytes = sizeof(r); memcpy(q.data, &r, sizeof(r));
+    return fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &q, a);
+}
+
+static uint64_t g_second_handle;
+static void second_module_opens(void) {
+    FxServiceReply a;
+    assert(file_call(22u, FX_FILE_OPEN, "2_RACE.BIN", 0u, &a) == FX_OK);
+    g_second_handle = a.value[0];
+}
+
+/* A card open sleeps, so another module can open its own file meanwhile. Both must keep their file. */
+static void test_file_open_race(void) {
+    FxServiceReply a;
+    memset(g_fs.files, 0, sizeof(g_fs.files));
+    g_during_open = second_module_opens;
+    assert(file_call(11u, FX_FILE_OPEN, "1_RACE.BIN", 0u, &a) == FX_OK);
+    uint64_t first = a.value[0];
+    assert(first && g_second_handle && first != g_second_handle);
+    assert(file_call(11u, FX_FILE_CLOSE, 0, first, &a) == FX_OK);
+    assert(file_call(22u, FX_FILE_CLOSE, 0, g_second_handle, &a) == FX_OK);
+    /* an open that fails gives its slot back */
+    for (uint32_t i = 0u; i < 3u * Z63_FILE_SLOTS; ++i)
+        assert(file_call(11u, FX_FILE_OPEN, "MISSING.BIN", 0u, &a) == FX_EMPTY);
+}
+
 static void test_file_and_callbacks(void) {
     fx_z63_core_svcs_init(&g_fs);
     assert(fx_z63_file_rel_allowed("LANG.CFG", 8u) == 1);
@@ -329,6 +373,7 @@ int main(void) {
     test_gate();
     test_menu2();
     test_file_and_callbacks();
+    test_file_open_race();
     printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
     return 0;
 }

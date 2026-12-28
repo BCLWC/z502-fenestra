@@ -183,7 +183,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
 static FxZ63FileSlot *file_by_handle(FxZ63FeatureState *fs, uint64_t handle, uint64_t token) {
     if (!handle || handle > Z63_FILE_SLOTS) return 0;
     FxZ63FileSlot *sl = &fs->files[handle - 1u];
-    return (sl->used && sl->owner_token == token && sl->fd >= 0) ? sl : 0;
+    return (sl->used == 1u && sl->owner_token == token && sl->fd >= 0) ? sl : 0;
 }
 
 FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
@@ -195,7 +195,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (fs) {
             for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
-                if (fs->files[i].used && fs->files[i].owner_token == token) {
+                if (fs->files[i].used == 1u && fs->files[i].owner_token == token) {
                     if (fs->files[i].fd >= 0)
                         (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fs->files[i].fd);
                     fs->files[i].fd = -1;
@@ -213,8 +213,13 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (r.mode != FX_FILE_READ_ONLY) return FX_CAPABILITY;
         if (!fx_z63_file_rel_allowed(r.name, (uint32_t)sizeof(r.name))) return FX_ARGUMENT;
         int slot = -1;
-        for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
-            if (!fs->files[i].used) { slot = (int)i; break; }
+        /* Reserve before the open: it sleeps, and another module may be opening a file at the same time. */
+        for (uint32_t i = 0u; i < Z63_FILE_SLOTS && slot < 0; ++i) {
+            uint32_t zero = 0u;
+            if (atomic_compare_exchange_strong_explicit(&fs->files[i].used, &zero, 2u,
+                    memory_order_acquire, memory_order_relaxed))
+                slot = (int)i;
+        }
         if (slot < 0) return FX_BUDGET;
         char path[160];
         static const char base[] = "A:\\FENESTRA\\";
@@ -225,8 +230,14 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             path[pos++] = (r.name[i] == '/') ? '\\' : r.name[i];
         path[pos] = '\0';
         int32_t fd = fx_port_card_open(path, 0u, 0u);
-        if (fd < 0) return FX_EMPTY;
-        fs->files[slot] = (FxZ63FileSlot){.fd = fd, .owner_token = token, .used = 1u};
+        FxZ63FileSlot *sl = &fs->files[slot];
+        if (fd < 0) {
+            atomic_store_explicit(&sl->used, 0u, memory_order_release);
+            return FX_EMPTY;
+        }
+        sl->fd = fd;
+        sl->owner_token = token;
+        atomic_store_explicit(&sl->used, 1u, memory_order_release);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
     }
