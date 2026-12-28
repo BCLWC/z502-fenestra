@@ -3,6 +3,7 @@
  * save/restore, and rollback tests with mock RAM. */
 #include <assert.h>
 #include <string.h>
+#include <unistd.h>
 #include "services.h"
 #include "ms_addrs.h"
 #include "port_rec_beep.h"
@@ -45,6 +46,8 @@ static uint32_t played_lens[32];
 static uint32_t stock_ptr_calls, stock_len_calls;
 static TestCb pending_cb;
 static uint32_t pending_sound_id;
+static int contend;
+extern const FxZ63ModuleService fx_z502_rec_beep_service;
 static uint8_t test_wav_a[768];
 static uint8_t test_wav_b[576];
 
@@ -53,6 +56,14 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *owner, uint64_t addr, void
     if (write) return FX_ARGUMENT;
     if (!addr || !bytes) return FX_ARGUMENT;
     memcpy(buf, (const void *)(uintptr_t)addr, bytes);
+    if (contend) {
+        /* The worker is preempted here with the lock held: a stop from the shutdown task must sleep, and give up
+         * in the end, instead of spinning. */
+        contend = 0;
+        const uint32_t before = delay_ms_total;
+        fx_z502_rec_beep_service.stop();
+        assert(delay_ms_total > before && delay_ms_total - before <= 1000u);
+    }
     return FX_OK;
 }
 
@@ -189,6 +200,7 @@ static FxResult preview(uint32_t kind, uint32_t reserved) {
 static void tick(unsigned n) { while (n--) fx_z63_module_services_tick(); }
 
 int main(void) {
+    alarm(5); /* a lock that spins forever fails here */
     for (uint32_t i = 0; i < sizeof(test_wav_a); ++i) test_wav_a[i] = (uint8_t)(i + 0x11u);
     for (uint32_t i = 0; i < sizeof(test_wav_b); ++i) test_wav_b[i] = (uint8_t)(i + 0x55u);
 
@@ -328,5 +340,12 @@ int main(void) {
            st.tone == FX_Z502_REC_BEEP_TONE_CLASSIC && st.volume == FX_Z502_REC_BEEP_VOL_DEFAULT);
     assert(fx_z502_rec_beep_slot_ptr(10u) == 0x1111000au);
     assert(dispatch(FX_RESOURCE_DETACH, 15u) == FX_OK);
+
+    /* The lock is busy while a new sound is copied in. */
+    token = 16u;
+    assert(dispatch(FX_RESOURCE_ATTACH, token) == FX_OK);
+    contend = 1;
+    assert(publish_wav(0u, test_wav_a, sizeof(test_wav_a)) == FX_OK && !contend);
+    assert(dispatch(FX_RESOURCE_DETACH, 16u) == FX_OK);
     return 0;
 }

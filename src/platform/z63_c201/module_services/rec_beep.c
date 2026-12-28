@@ -32,7 +32,8 @@ enum {
     RECBEEP_MSG_DONE    = 0x04102005u,
     RECBEEP_STEP_MS     = 5u,
     RECBEEP_SETTLE_MS   = 15u,
-    RECBEEP_STOP_DEADLINE_TICKS = 150u
+    RECBEEP_STOP_DEADLINE_TICKS = 150u,
+    RECBEEP_LOCK_TICKS  = 500u
 };
 
 enum { Q_IDLE = 0u, Q_PENDING = 1u };
@@ -54,7 +55,7 @@ static _Atomic uint32_t s_tone;
 static _Atomic uint32_t s_volume = FX_Z502_REC_BEEP_VOL_DEFAULT;
 static _Atomic uint32_t s_lock;
 static _Atomic uint32_t s_cb_done;
-static uint32_t s_waiting; /* protected by s_lock */
+static _Atomic uint32_t s_waiting; /* set under s_lock, cleared by the movie task without it */
 static _Atomic uint32_t s_start_plays;
 static _Atomic uint32_t s_stop_plays;
 static _Atomic uint32_t s_previews;
@@ -84,12 +85,6 @@ static int rb_try_lock(void) {
             memory_order_acquire, memory_order_relaxed);
 }
 
-static void rb_lock(void) {
-    uint32_t expected = 0u;
-    while (!atomic_compare_exchange_weak_explicit(&s_lock, &expected, 1u,
-            memory_order_acquire, memory_order_relaxed))
-        expected = 0u;
-}
 static void rb_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
 
 static void rb_barrier(void) {
@@ -173,6 +168,15 @@ static uint32_t rb_stock_slot_len(uint32_t id) { return fx_test_rec_beep_slot_le
 static uint32_t rb_call_play(uint32_t sound_id, RecBeepCb cb) { return fx_test_rec_beep_play(sound_id, cb); }
 static void rb_delay_ms(uint32_t ms) { fx_test_rec_beep_delay(ms); }
 #endif
+
+/* Module workers and the shutdown task wait here, and a publish copies the samples with the lock held. They run on
+ * one core with different priorities, so waiting must sleep: a spin in the shutdown task would keep the preempted
+ * holder from ever running again. The loader tick and the movie command only ever try the lock. */
+static int rb_lock(void) {
+    for (uint32_t waited = 0u; waited < RECBEEP_LOCK_TICKS; ++waited, rb_delay_ms(1u))
+        if (rb_try_lock()) return 1;
+    return 0;
+}
 
 static uint8_t *rb_align64(uint8_t *p) {
     return (uint8_t *)(((uintptr_t)p + 63u) & ~(uintptr_t)63u);
@@ -315,12 +319,14 @@ static uint32_t rb_wait_steps(uint32_t slot) {
     return (cap_ms + RECBEEP_STEP_MS - 1u) / RECBEEP_STEP_MS;
 }
 
+/* Enters with the lock held and returns with it released: the movie task never waits for the lock. */
 static uint32_t rb_play_sync_one(uint32_t slot) {
-    if (!rb_fire_one(slot, rb_done_cb)) return 0u;
-    /* The movie task sleeps here. Never leave a worker spinning on its lock. */
-    s_waiting = 1u;
+    const uint32_t fired = rb_fire_one(slot, rb_done_cb);
     const uint32_t steps = rb_wait_steps(slot);
+    /* The movie task sleeps here. s_waiting keeps workers and the tick away from the sound being played. */
+    atomic_store_explicit(&s_waiting, fired ? 1u : 0u, memory_order_release);
     rb_unlock();
+    if (!fired) return 0u;
     for (uint32_t i = 0u; i < steps; ++i) {
         const uint32_t done = atomic_load_explicit(&s_cb_done, memory_order_acquire);
         if (done) break;
@@ -329,8 +335,7 @@ static uint32_t rb_play_sync_one(uint32_t slot) {
     /* An idle player also describes a dropped request. Only DONE confirms completion. */
     const uint32_t ok = atomic_load_explicit(&s_cb_done, memory_order_acquire) == 1u;
     if (ok) rb_delay_ms(RECBEEP_SETTLE_MS);
-    rb_lock();
-    s_waiting = 0u;
+    atomic_store_explicit(&s_waiting, 0u, memory_order_release);
     return ok;
 }
 
@@ -394,7 +399,7 @@ static FxResult rb_config_set(const FxServiceRequest *q, FxServiceReply *a) {
         cfg.volume < FX_Z502_REC_BEEP_VOL_MIN || cfg.volume > FX_Z502_REC_BEEP_VOL_MAX)
         return FX_ARGUMENT;
     if (!rb_ready()) return FX_STATE;
-    rb_lock();
+    if (!rb_lock()) return FX_BUSY;
     if (s_waiting) { rb_unlock(); return FX_BUSY; }
     if (!rb_ensure_builtin(cfg.tone)) { rb_unlock(); return FX_BUDGET; }
     atomic_store_explicit(&s_mode, cfg.mode, memory_order_release);
@@ -416,7 +421,7 @@ static FxResult rb_publish_wav(FxPlatformOwner *owner, const FxServiceRequest *q
         (uint64_t)p.frame_count * 4u != p.pcm_bytes || p.reserved[0] || p.reserved[1])
         return FX_ARGUMENT;
     if (!rb_ready()) return FX_STATE;
-    rb_lock();
+    if (!rb_lock()) return FX_BUSY;
     if (s_waiting) { rb_unlock(); return FX_BUSY; }
     if (!s.pcm[p.slot]) {
         uint8_t *raw = rb_alloc_pcm_mem(p.slot);
@@ -438,7 +443,7 @@ static FxResult rb_clear_wav(const FxServiceRequest *q, FxServiceReply *a) {
     if (q->bytes != sizeof(c)) return FX_ARGUMENT;
     memcpy(&c, q->data, sizeof(c));
     if (c.reserved || c.slot > FX_Z502_REC_BEEP_SLOT_BOTH) return FX_ARGUMENT;
-    rb_lock();
+    if (!rb_lock()) return FX_BUSY;
     if (s_waiting) { rb_unlock(); return FX_BUSY; }
     if (c.slot == FX_Z502_REC_BEEP_SLOT_BOTH) {
         s.custom_mask = 0u;
@@ -458,7 +463,7 @@ static FxResult rb_preview_op(const FxServiceRequest *q) {
     memcpy(&p, q->data, sizeof(p));
     if (p.reserved || p.kind > FX_Z502_REC_BEEP_PREVIEW_STOP) return FX_ARGUMENT;
     if (!rb_ready()) return FX_STATE;
-    rb_lock();
+    if (!rb_lock()) return FX_BUSY;
     if (s_waiting) { rb_unlock(); return FX_BUSY; }
     const uint32_t tone = atomic_load_explicit(&s_tone, memory_order_acquire);
     if (!rb_ensure_builtin(tone)) { rb_unlock(); return FX_BUDGET; }
@@ -492,7 +497,6 @@ uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg) {
         } else {
             atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
         }
-        rb_unlock();
     }
     return rb_stock_movie_cmd(cmd, arg);
 }
@@ -506,7 +510,7 @@ FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServ
     if (q->bytes) return FX_ARGUMENT;
     if (op == FX_Z502_REC_BEEP_OP_QUERY) return rb_reply_status(a);
     if (op == FX_Z502_REC_BEEP_OP_CLEAR) {
-        rb_lock();
+        if (!rb_lock()) return FX_BUSY;
         atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
         s.q_state = Q_IDLE;
         rb_unlock();
@@ -516,12 +520,13 @@ FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServ
 }
 
 void fx_z502_rec_beep_stop(void) {
-    rb_lock();
+    const int locked = rb_lock();
     atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
     atomic_store_explicit(&s_tone, FX_Z502_REC_BEEP_TONE_CLASSIC, memory_order_release);
     atomic_store_explicit(&s_volume, FX_Z502_REC_BEEP_VOL_DEFAULT, memory_order_release);
     atomic_store_explicit(&s_slot_ready[0], 0u, memory_order_release);
     atomic_store_explicit(&s_slot_ready[1], 0u, memory_order_release);
+    if (!locked) return;
     s.custom_mask = 0u;
     s.custom_len[0] = s.custom_len[1] = 0u;
     s.was_recording = 0u;
