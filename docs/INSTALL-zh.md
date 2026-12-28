@@ -1,4 +1,4 @@
-# Z50II Fenestra 安装与使用教程（v1.0.0-beta.4）
+# Z50II Fenestra 安装与使用教程（v1.0.0-beta.5）
 
 > [!WARNING]
 > **风险提示与免责声明（请先阅读）**
@@ -14,9 +14,9 @@
 | 相机 | Nikon Z50II，固件 **C 1.03**（菜单 → 设定 → 固件版本 查看，必须完全一致） |
 | 存储卡 | SD / SDXC 卡，**建议先备份数据并在相机内格式化一次**（FAT32 与 exFAT 均已支持启动与配置持久化） |
 | 电池 | 电量建议 >50%，刷写 Loader 过程中切勿关机、拔电池或拔卡 |
-| 下载 | 本 Release 的 `z502-fenestra-v1.0.0-beta.4-card.zip` 和 `z502-c103-loader.zplugin` |
+| 下载 | 本 Release 的 `z502-fenestra-v1.0.0-beta.5-card.zip` 和 `z502-c103-loader.zplugin` |
 
-> 如果你之前已经刷过 `v1.0.0-beta.1` / `beta.2` / `beta.3` 的 `z502-c103-loader.zplugin`，**不需要重刷 Loader**，直接跳到「三、拷贝卡文件」更新卡内文件即可。
+> 如果你之前已经刷过 `v1.0.0-beta.1` ～ `beta.4` 的 `z502-c103-loader.zplugin`，**不需要重刷 Loader**，直接跳到「三、拷贝卡文件」更新卡内文件即可。如需尝鲜 Loader v0.1.7（已通过宿主机与 QEMU 验证、待真机复验），可前往 [z502-loader v0.1.7](https://github.com/BCLWC/z502-loader/releases/tag/v0.1.7)。
 
 ## 二、刷入 Loader（仅首次需要，只需一次）
 
@@ -30,18 +30,17 @@ Loader 是一个约 8 KiB 的引导补丁，开机时自动从 SD 卡读取 `FEN
 
 ## 三、拷贝卡文件
 
-1. 解压 `z502-fenestra-v1.0.0-beta.4-card.zip`。
-2. 把里面的 `FENESTRA` 文件夹拷到 SD 卡**根目录**（若升级旧版，直接覆盖 `BOOT.BIN`、`PORTS/P_824B1C.BIN`、`BOOTPKG.BIN` 和 `PLUGINS/`，你原有的 `SND/`、`LUTS/`、`AI_MODELS/` 与 `.CFG` 设置可保留）：
+1. 解压 `z502-fenestra-v1.0.0-beta.5-card.zip`。
+2. 把里面的 `FENESTRA` 文件夹拷到 SD 卡**根目录**（**从旧版升级请务必同时覆盖 `BOOT.BIN`、`PORTS/P_824B1C.BIN`、`BOOTPKG.BIN` 和 `PLUGINS/`**，因为 `v1.0.0-beta.5` 同时包含 `BOOT.BIN` 与 `P_824B1C.BIN` 的防卡死修复；若从 `beta.3` / `beta.4` 升级且卡里仍有旧的 `PLUGINS/COLORLUT.WLM`，请一并删除；你原有的 `SND/`、`LUTS/`、`AI_MODELS/` 与 `.CFG` 设置可保留）：
 
 ```text
 SD卡根目录/
 └── FENESTRA/
-    ├── BOOT.BIN            Core（共享运行时）
-    ├── BOOTPKG.BIN         单包冷启动插件镜像（加速冷启动）
-    ├── PORTS/P_824B1C.BIN  Z50II C1.03 平台层
+    ├── BOOT.BIN            Core（共享运行时，含虚拟 NVM 锁防死锁修复）
+    ├── BOOTPKG.BIN         单包冷启动插件镜像（含 12 个插件，加速冷启动）
+    ├── PORTS/P_824B1C.BIN  Z50II C1.03 平台层（含 11 项防卡死/UAF/GUI 栈缩减修复）
     ├── PLUGINS/*.WLM       独立插件副本（删掉 BOOTPKG.BIN 时回退读此目录）
     ├── SND/                放自定义快门声 / 录像提示音 WAV
-    ├── LUTS/               放 .cube 和 RECIPES.TXT
     └── AI_MODELS/          放用户自行准备的对焦模型文件（默认空目录，不含任何原厂模型）
 ```
 
@@ -54,14 +53,15 @@ SD卡根目录/
 2. 进入后选 **Enable / 启用**，显示 `Next On` 后正常关机再开机。
 3. 再次开机后插件会自动并行加载，在 Fenestra 的各分类（照片 / 视频 / 拍摄辅助 / 系统）里即可开关功能；进入 **扩展功能 → 关于 Fenestra** 可查看 Port 版本与冷启动耗时（`xxxms PKG/DIR`）。
 
-## 五、插件说明与验证状态（共 13 个）
+## 五、插件说明与验证状态（共 12 个）
+
+> **说明**：`COLORLUT.WLM` 在真机测试中仍存在偶发卡死问题，`v1.0.0-beta.5` 打包镜像已暂时移除 `COLORLUT.WLM`，待后续排查稳定后再重新合入发行包。
 
 | 文件 | 菜单位置 | 功能 | 当前验证状态 |
 | --- | --- | --- | --- |
 | `SHUTTR.WLM` | 照片 → 自定义快门声 / 电子快门声音 | 用 SD 卡 WAV 替换快门声（1–5 档音量）；「电子快门声音」开启后在静音模式下也发声（类 Z8） | **真机已实测** |
-| `COLORLUT.WLM` | 照片 → Color LUT（v0.2.0） | 直出 JPEG 套 3D LUT 配方，新增**相机色彩硬件快速模式**（同时保留精确逐像素模式），作者 [@JackyHii](https://github.com/JackyHii) | Host / QEMU 验证（硬件快速模式待真机广泛反馈） |
 | `H265RATE.WLM` | 视频 → H.265 码率（v0.2.0） | 解锁 H.265 10-bit 4:2:0 / N-Log 更高视频码率档位（支持 1x–2.5x 与上限选择） | Host / QEMU 验证（待更多真机实测） |
-| `PRECAP.WLM` | 照片 → RAW 预拍摄（v0.2.0） | C30 / C15 预拍摄模式下支持切回 RAW/NEF 录制 | Host / QEMU 验证（待更多真机实测） |
+| `PRECAP.WLM` | 照片 → RAW 预拍摄（v0.2.0） | C30 / C15 预拍摄模式下支持切回 RAW/NEF 录制（本版已修复 EXPEED 7 DDR 地址窗与双成员组扫描并加入实时阶段计数） | Host 验证（待真机实测反馈） |
 | `AFMODEL.WLM` | 拍摄辅助 → 对焦模型（v0.2.0） | 从 `FENESTRA/AI_MODELS/` 热切换用户自有对焦模型文件（本包不含任何原厂模型权重） | Host / QEMU 验证（待更多真机实测） |
 | `HUDDEMO.WLM` | 拍摄辅助 → HUD 叠加层（v0.2.0） | 取景安全框 + 中心十字 | Host / QEMU 验证，`.CFG` 真机写入验证 |
 | `GRID.WLM` | 拍摄辅助 → 解锁构图网格 | 解锁更多构图线 | Host / QEMU 验证，`.CFG` 真机写入验证 |
@@ -75,10 +75,6 @@ SD卡根目录/
 ### 自定义快门声
 
 把 16-bit PCM WAV 放到 `FENESTRA/SND/`，命名为 `SHUT1.WAV` … `SHUT8.WAV`；或在同目录写 `PLAYLIST.TXT`，每行一个文件名（最多 8 个）。
-
-### Color LUT（@JackyHii）
-
-把 `.cube` 和 `RECIPES.TXT` 放进 `FENESTRA/LUTS/`，菜单里先选 `Load list` 再选配方。`v0.2.0` 默认在支持硬件调色的机型上走快速硬件模式（`Mode: fast`），也可切回逐像素精确模式（`Mode: exact`）。详细写法见 [color_lut README](https://github.com/BCLWC/z502-plugins/blob/main/plugins/color_lut/README.md)。
 
 ### 对焦模型热切换（`AFMODEL.WLM`）
 
@@ -94,5 +90,5 @@ SD卡根目录/
 ## 七、反馈与致谢
 
 - 反馈问题请在 [Issues](https://github.com/BCLWC/z502-fenestra/issues) 附上：相机固件版本、SD 卡容量与格式、操作步骤、`关于 Fenestra` 显示的版本与毫秒数、卡内 `FENESTRA/` 文件列表。
-- 致谢上游 [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra)、[Make-Z63-Great-Again/M6GA-Fenestra](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra)（含 `v0.5.0-beta.1` 冷启动与并发优化）、[M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader)、[emf37/z5ii-qemu](https://github.com/emf37/z5ii-qemu)、[Wayne-u/z52-fxcore](https://github.com/Wayne-u/z52-fxcore)（色彩硬件拟合实现，经许可使用）以及 3D Color LUT 贡献者 [@JackyHii](https://github.com/JackyHii)。
+- 致谢上游 [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra)、[Make-Z63-Great-Again/M6GA-Fenestra](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra)（含 `v0.5.0-beta.1` 冷启动与并发优化）、[M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader)、[emf37/z5ii-qemu](https://github.com/emf37/z5ii-qemu)、[Wayne-u/z52-fxcore](https://github.com/Wayne-u/z52-fxcore)（色彩硬件拟合实现，经许可使用）以及防卡死专项审计（`fix/freeze-audit` 12 项核心修复）与 3D Color LUT 贡献者 [@JackyHii](https://github.com/JackyHii)。
 - 许可证：PolyForm Noncommercial 1.0.0（[LICENSE](../LICENSE)）+ 商业摄影例外（[EXCEPTIONS.md](../EXCEPTIONS.md)）。禁止收费售卖软件或提供有偿代刷/代装服务。
