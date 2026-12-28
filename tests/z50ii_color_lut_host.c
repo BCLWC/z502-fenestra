@@ -451,6 +451,26 @@ static void pictures(void) {
     encode(&good);
     check_negative();
     largest_block = UINT32_MAX;
+
+    /* room for one table and the cache only: the cache gives way to the next table and comes back with it */
+    load(0);
+    assert(st.cache_bytes && blocks == 2);
+    heap_left = 2;
+    assert(begin(0) == FX_OK && query() == FX_OK && !st.cache_bytes && st.active_grid == 33 && blocks == 2);
+    shoot(); keep(); encode(&good);
+    check_negative();                           /* still the table in use, without its cache */
+    assert(chunks() == FX_OK && commit() == FX_OK && query() == FX_OK && st.cache_bytes && blocks == 2);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    /* not even that is enough: the table in use stays */
+    heap_left = 1;
+    assert(begin(0) == FX_BUDGET && query() == FX_OK && st.active_grid == 33 && blocks == 1);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    largest_block = UINT32_MAX;
+    heap_left = 99;
+    load(0);
+    assert(st.cache_bytes && blocks == 2);
 }
 
 /* A picture that is encoded again much later, after others in other buffers, still has its one table. */
@@ -697,8 +717,10 @@ static void live_view(void) {
     pass(300);
     assert(begin(0) == FX_OK && blocks == 3);
     assert(chunks() == FX_OK && commit() == FX_OK && blocks == 2);
-    heap_left = 2;                              /* there is really none */
+    heap_left = 1;                              /* there is really none */
     assert(begin(0) == FX_BUDGET);
+    heap_left = 99;                             /* that took the cache; the next table brings it back */
+    assert(begin(0) == FX_OK && chunks() == FX_OK && commit() == FX_OK && blocks == 2);
     heap_left = 4;
     assert(view(1) == FX_BUDGET && blocks == 2);
     heap_left = 2;
