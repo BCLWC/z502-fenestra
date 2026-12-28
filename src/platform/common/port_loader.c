@@ -424,7 +424,9 @@ void fx_port_load_once(FxPortState *s) {
     const FxPortHal *hal = fx_port_hal();
     if (hal->features && hal->features->on_modules_started)
         hal->features->on_modules_started(s);
-    if (!fx_startup_service_shutting_down(fx_port_core_startup(s))) fx_port_refresh_core(s);
+    if (!(hal->features && hal->features->override_core_menu) &&
+        !fx_startup_service_shutting_down(fx_port_core_startup(s)))
+        fx_port_refresh_core(s);
 }
 
 FxResult fx_port_start_modules(void *context) {

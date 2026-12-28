@@ -698,6 +698,169 @@ int main(void) {
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_z63_removable_media_ram_boot_flag(self):
+        """z63_on_state_init keeps FX_STARTUP_FLAG in RAM so stale B_*.FLG never locks out plugins."""
+        cc = shutil.which('clang') or shutil.which('gcc') or shutil.which('cc')
+        if not cc:
+            self.skipTest('no host C compiler available')
+        src_code = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/platform/z63_c201/z63_features.h"
+
+static FxPortState g_port;
+static FxStartupService g_startup;
+static FxPlatform g_base_platform;
+static FxNamedBinding g_base_bindings[1];
+
+typedef struct {
+    uint8_t data[3][64];
+    uint32_t size[3];
+    uint32_t reads[3];
+    uint32_t creates[3];
+    uint32_t removes[3];
+} FakeCard;
+
+static FakeCard g_card;
+
+static FxResult card_read(void *ctx, uint32_t id, uint8_t *out, uint32_t cap, uint32_t *bytes) {
+    FakeCard *c = ctx;
+    assert(id <= FX_STARTUP_CFG1);
+    ++c->reads[id];
+    if (!c->size[id]) { *bytes = 0u; return FX_EMPTY; }
+    uint32_t n = c->size[id] < cap ? c->size[id] : cap;
+    memcpy(out, c->data[id], n);
+    *bytes = n;
+    return FX_OK;
+}
+static FxResult card_create(void *ctx, uint32_t id, const uint8_t *in, uint32_t bytes) {
+    FakeCard *c = ctx;
+    assert(id <= FX_STARTUP_CFG1 && bytes == 64u);
+    ++c->creates[id];
+    memcpy(c->data[id], in, 64u);
+    c->size[id] = 64u;
+    return FX_OK;
+}
+static FxResult card_remove(void *ctx, uint32_t id) {
+    FakeCard *c = ctx;
+    assert(id <= FX_STARTUP_CFG1);
+    ++c->removes[id];
+    memset(c->data[id], 0, 64u);
+    c->size[id] = 0u;
+    return FX_OK;
+}
+
+/* Stubs required to link z63_features.c on host */
+extern const FxPortFeatureHooks fx_z63_feature_hooks;
+FxPortState *fx_port_state(void) { return &g_port; }
+void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
+void fx_port_release(void *p) { free(p); }
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+const FxPlatform *fx_platform_target(void) { return &g_base_platform; }
+void fx_port_set_text_font_id(FxPortState *s, uint8_t f) { (void)s; (void)f; }
+FxResult fx_startup_service_request(FxStartupService *s, uint32_t cmd) { (void)s; (void)cmd; return FX_OK; }
+void fx_z63_gate_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_gate_boot_from_card(FxPortState *s) { (void)s; }
+int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
+void fx_z63_font_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_font_autoload(FxPortState *s) { (void)s; }
+void fx_z63_font_detach(FxPortState *s) { (void)s; }
+void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
+FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_font_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_callback_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_card_config_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_file_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_module_service_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+void fx_z63_module_services_stop_all(void) {}
+void fx_z63_module_services_tick(void) {}
+int fx_z63_lookup_text_lang(FxPortState *s, int32_t l, int32_t i, const uint16_t **t, uint32_t *b) { (void)s;(void)l;(void)i;(void)t;(void)b; return 0; }
+int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, const uintptr_t cb[5], FxNativeEntry *o, uint32_t cap, uint32_t *cnt) { (void)s;(void)p;(void)cb;(void)o;(void)cap;(void)cnt; return 0; }
+FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t i, int *h) { (void)s;(void)g;(void)i;(void)h; return 0; }
+uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *p, uint32_t r, int *e, int *h) { (void)s;(void)p;(void)r;(void)e;(void)h; return 0u; }
+
+int main(void) {
+    g_base_bindings[0].name = "camera.dummy";
+    g_base_platform.bindings = g_base_bindings;
+    g_base_platform.count = 1u;
+
+    /* Pre-seed a stale B_824B1C.FLG on the simulated SD card */
+    memset(&g_card, 0, sizeof(g_card));
+    memset(g_card.data[FX_STARTUP_FLAG], 0xAB, 64u);
+    g_card.size[FX_STARTUP_FLAG] = 64u;
+
+    /* Boot 1: init, inspect, enable AUTO, arm, then simulate sudden power pull (no clean shutdown) */
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_startup, 0, sizeof(g_startup));
+    fx_startup_init_profile(&g_startup.journal, 0, 502103u);
+    g_startup.io = (FxStartupIO){&g_card, card_read, card_create, card_remove};
+    assert(fx_z63_feature_hooks.on_state_init(&g_port) == 1);
+
+    assert(fx_startup_inspect(&g_startup.journal, &g_startup.io) == FX_OK);
+    assert(g_startup.journal.abnormal_flag == 0u);
+    assert(g_card.reads[FX_STARTUP_FLAG] == 0u);
+
+    assert(fx_startup_configure(&g_startup.journal, &g_startup.io, FX_STARTUP_DEMO | FX_STARTUP_AUTO) == FX_OK);
+    assert(g_card.creates[FX_STARTUP_CFG0] == 1u);
+    assert(fx_startup_arm(&g_startup.journal, &g_startup.io, 12345u) == FX_OK);
+    fx_startup_running(&g_startup.journal);
+    assert(g_card.creates[FX_STARTUP_FLAG] == 0u);
+    assert(g_card.removes[FX_STARTUP_FLAG] == 0u);
+    fx_z63_feature_hooks.on_state_free(&g_port);
+
+    /* Boot 2 after sudden power loss + stale B_*.FLG still on card: AUTO remains intact */
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_startup, 0, sizeof(g_startup));
+    fx_startup_init_profile(&g_startup.journal, 0, 502103u);
+    g_startup.io = (FxStartupIO){&g_card, card_read, card_create, card_remove};
+    assert(fx_z63_feature_hooks.on_state_init(&g_port) == 1);
+
+    assert(fx_startup_inspect(&g_startup.journal, &g_startup.io) == FX_OK);
+    assert(g_startup.journal.abnormal_flag == 0u);
+    assert((g_startup.journal.desired & FX_STARTUP_AUTO) != 0u);
+    assert(fx_startup_arm(&g_startup.journal, &g_startup.io, 67890u) == FX_OK);
+    fx_startup_running(&g_startup.journal);
+    assert(fx_startup_clean_shutdown(&g_startup.journal, &g_startup.io, 1) == FX_OK);
+    assert(g_startup.journal.phase == FX_STARTUP_STOPPED);
+    assert(g_card.reads[FX_STARTUP_FLAG] == 0u);
+    assert(g_card.creates[FX_STARTUP_FLAG] == 0u);
+    assert(g_card.removes[FX_STARTUP_FLAG] == 0u);
+    fx_z63_feature_hooks.on_state_free(&g_port);
+
+    printf("Z63 RAM BOOT FLAG HOST PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'ram_flag_harness.c'
+            src.write_text(src_code, encoding='utf-8')
+            exe = tdir / ('ram_flag_harness.exe' if os.name == 'nt' else 'ram_flag_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra',
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                f'-I{ROOT / "src/platform/z63_c201"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/startup.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_features.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -177,12 +177,13 @@ static void loader(void *context) {
                 FxNativeModules *m = atomic_load_explicit(&s->management, memory_order_acquire);
                 if (m) fx_module_manager_resume(&m->manager);
             }
-            if (cur_sd_ep != last_sd_ep || old_phase != atomic_load(&startup->phase) ||
-                old_desired != atomic_load(&startup->desired) || old_error != atomic_load(&startup->error) ||
-                old_abnormal != atomic_load(&startup->abnormal_flag) ||
-                old_cfg_err != atomic_load(&startup->config_error) ||
-                old_cmd != atomic_load(&startup->command) || old_mphase != atomic_load(&s->phase) ||
-                old_nvm != current_nvm_status(s))
+            if ((!(hal->features && hal->features->override_core_menu)) &&
+                (cur_sd_ep != last_sd_ep || old_phase != atomic_load(&startup->phase) ||
+                 old_desired != atomic_load(&startup->desired) || old_error != atomic_load(&startup->error) ||
+                 old_abnormal != atomic_load(&startup->abnormal_flag) ||
+                 old_cfg_err != atomic_load(&startup->config_error) ||
+                 old_cmd != atomic_load(&startup->command) || old_mphase != atomic_load(&s->phase) ||
+                 old_nvm != current_nvm_status(s)))
                 fx_port_refresh_core(s);
             last_sd_ep = cur_sd_ep;
         }

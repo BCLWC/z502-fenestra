@@ -114,6 +114,54 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
     }
 }
 
+/* Removable-media recovery (matching M6GA-Fenestra a83d688 / skip_boot_flag)
+ * without changing the frozen Core ABI: keep FX_STARTUP_FLAG (B_<TAG6>.FLG)
+ * purely in RAM so fast shutdown, battery pull, or card swaps to copy LUT/WAV
+ * files never leave a stale crash marker on the card that locks out plugins.
+ * Dual-slot settings (S_<TAG6>.0 / .1) still persist on the card normally. */
+static FxResult z63_startup_io_read(void *context, uint32_t id, uint8_t *data,
+                                    uint32_t capacity, uint32_t *bytes) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs) return FX_STATE;
+    if (id == FX_STARTUP_FLAG) {
+        if (!bytes) return FX_ARGUMENT;
+        *bytes = 0u;
+        if (!data || capacity < FX_STARTUP_RECORD) return FX_ARGUMENT;
+        if (!fs->ram_boot_flag_present) return FX_EMPTY;
+        memcpy(data, fs->ram_boot_flag, FX_STARTUP_RECORD);
+        *bytes = FX_STARTUP_RECORD;
+        return FX_OK;
+    }
+    return fs->startup_io_orig.read
+        ? fs->startup_io_orig.read(context, id, data, capacity, bytes) : FX_STATE;
+}
+
+static FxResult z63_startup_io_create(void *context, uint32_t id,
+                                      const uint8_t *data, uint32_t bytes) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs) return FX_STATE;
+    if (id == FX_STARTUP_FLAG) {
+        if (!data || bytes != FX_STARTUP_RECORD) return FX_ARGUMENT;
+        memcpy(fs->ram_boot_flag, data, FX_STARTUP_RECORD);
+        fs->ram_boot_flag_present = 1u;
+        return FX_OK;
+    }
+    return fs->startup_io_orig.create
+        ? fs->startup_io_orig.create(context, id, data, bytes) : FX_STATE;
+}
+
+static FxResult z63_startup_io_remove(void *context, uint32_t id) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs) return FX_STATE;
+    if (id == FX_STARTUP_FLAG) {
+        memset(fs->ram_boot_flag, 0, sizeof(fs->ram_boot_flag));
+        fs->ram_boot_flag_present = 0u;
+        return FX_OK;
+    }
+    return fs->startup_io_orig.remove
+        ? fs->startup_io_orig.remove(context, id) : FX_STATE;
+}
+
 static int z63_on_state_init(FxPortState *s) {
     FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
     if (!fs) return 0;
@@ -172,6 +220,14 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_menu_svc_init(fs);
     fx_z63_core_svcs_init(fs);
     s->feature_state = fs;
+    FxStartupService *startup = fx_port_core_startup(s);
+    if (startup && startup->io.read && startup->io.create && startup->io.remove &&
+        startup->io.read != z63_startup_io_read) {
+        fs->startup_io_orig = startup->io;
+        startup->io.read = z63_startup_io_read;
+        startup->io.create = z63_startup_io_create;
+        startup->io.remove = z63_startup_io_remove;
+    }
     return 1;
 }
 
@@ -228,7 +284,6 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (fx_startup_service_shutting_down(startup)) return;
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
-        fx_port_refresh_core(s);
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
@@ -256,11 +311,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         !fs->font.autoload_done &&
         atomic_load_explicit(&s->boot_settled, memory_order_acquire)) {
         fx_z63_font_autoload(s);
-        fx_port_refresh_core(s);
     }
     if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
-        fx_port_refresh_core(s);
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {

@@ -160,12 +160,19 @@ typedef struct FxZ63FeatureState {
     FxNativeMenu about_menu;
     uint8_t cat_built[6];
     uint8_t own_built, about_built;
+    /* Bit c of cat_stale / own_stale: the page was published once and its
+     * menu2 rows changed since; refresh it in place (never memset) on lookup. */
+    _Atomic uint8_t cat_stale, own_stale;
+    uint32_t own_last_owner;
     _Atomic uint8_t list_built, list_active;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
     FxNativeRow donor_row;
     uint16_t status_buf[64];
     uint16_t about_port_buf[64];
     uint16_t about_loader_buf[64];
+    FxStartupIO startup_io_orig;
+    uint8_t ram_boot_flag[FX_STARTUP_RECORD];
+    uint8_t ram_boot_flag_present;
 } FxZ63FeatureState;
 
 /* Accessor helper */

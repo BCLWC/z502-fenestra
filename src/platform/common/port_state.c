@@ -160,8 +160,12 @@ void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     const FxPortHal *hal = fx_port_hal();
     if (hal->ui.current_page() != page) return;
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
+    int drawn = 0;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
-    if (hal->ui.current_page() == page) {
+    int live = (hal->ui.current_page() == page);
+    if (live && hal->features && hal->features->override_core_menu && !page->unknown[2])
+        live = 0;
+    if (live) {
         (void)fx_port_page_opened(page);
         void *content = (void *)page->content;
         const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
@@ -179,10 +183,17 @@ void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
                 FX_PORT_FN(hal->ui.menu_draw.dirty, void (*)(void *, uint32_t))(canvases[i], 1u);
                 (void)FX_PORT_FN(hal->ui.menu_draw.dispatch, uint32_t (*)(void *, void *, void *))(canvases[i], 0, 0);
             }
+        drawn = 1;
+    }
+    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
+    /* Submit compositor outside GUI_MUTEX: Nikon's stock GUI draw wrapper
+     * acquires the compositor busy flag BEFORE GUI_MUTEX, so calling
+     * GUI_COMPOSITOR_SUBMIT while holding GUI_MUTEX creates an AB-BA lock
+     * inversion that stalls up to 10 s and races compositor state. */
+    if (drawn) {
         FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
             (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
     }
-    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
 }
 
 /* --- Core ABI v3 opaque Core-owned runtime accessors --- */
