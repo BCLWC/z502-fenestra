@@ -364,6 +364,51 @@ class Z63Milestone2HostTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_gate_lookup_survives_a_row_that_goes_away(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        main = r'''
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+
+/* The row's module unregisters it between two lookups. */
+static uint32_t g_lookups;
+FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id) {
+    (void)id;
+    return g_lookups++ ? 0 : &fs->menu2.slots[0];
+}
+uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t code) { (void)fs; return code; }
+
+int main(void) {
+    g_fs.menu2.slots[0].gate_code = Z63_MENU2_GATE_BASE + 3u;
+    assert(fx_z63_gate_lookup_code(&g_fs, "somebody.plugin") == Z63_MENU2_GATE_BASE + 3u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "somebody.plugin") == 0u);
+    printf("PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'harness.c'
+            src.write_text(HARNESS + main, encoding='utf-8')
+            exe = tdir / ('harness.exe' if os.name == 'nt' else 'harness')
+            res = subprocess.run([
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}', f'-I{ROOT / "src/platform/common"}',
+                str(src), str(ROOT / 'src/memory.c'), str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                '-o', str(exe),
+            ], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+
     def test_menu2_concurrency_and_status_diag(self) -> None:
         cc = shutil.which('clang')
         if not cc:
