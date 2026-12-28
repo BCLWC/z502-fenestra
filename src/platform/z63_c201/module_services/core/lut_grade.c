@@ -3,7 +3,8 @@
 #include "lut_grade.h"
 #include <stdatomic.h>
 
-enum { PLACES = 4u, TOP = 4095, MATRIX_MAX = 4096, CHROMA_MAX = 1024, LUMA_MAX = 512 };
+/* What the registers hold: 13 signed bits for the matrix, 10 for the hue sectors. One more and the number turns negative. */
+enum { PLACES = 4u, TOP = 4095, MATRIX_MAX = 4095, CHROMA_MAX = 511 };
 
 static int32_t clamp(int32_t v, int32_t limit) { return v < -limit ? -limit : v > limit ? limit : v; }
 static int32_t rounded(int32_t v, uint32_t shift)
@@ -24,7 +25,7 @@ int fx_lut_grade_valid(const ColorLutGrade *g)
         for (uint32_t i = 0; i < 65u; ++i) if (g->curve[k][i] > TOP) return 0;
     for (uint32_t k = 0; k < 6u; ++k)
         for (uint32_t i = 0; i < 32u; ++i)
-            if (g->chroma[k][i] != clamp(g->chroma[k][i], k < 4u ? CHROMA_MAX : LUMA_MAX)) return 0;
+            if (g->chroma[k][i] != clamp(g->chroma[k][i], CHROMA_MAX)) return 0;
     return 1;
 }
 
@@ -69,7 +70,7 @@ void fx_lut_grade_chroma(const ColorLutGrade *g, int16_t *const rows[6])
         out[5] += own[5];
         for (uint32_t k = 0; k < 6u; ++k)       /* without colour there is nothing left to turn */
             rows[k][i] = (int16_t)(g->flags & COLOR_LUT_GRADE_MONO ? (k == 0u || k == 3u ? 256 : 0)
-                                                                   : clamp(out[k], k < 4u ? CHROMA_MAX : LUMA_MAX));
+                                                                   : clamp(out[k], CHROMA_MAX));
     }
 }
 

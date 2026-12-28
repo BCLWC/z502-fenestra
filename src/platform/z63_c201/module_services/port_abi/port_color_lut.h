@@ -61,11 +61,11 @@ typedef struct { uint32_t offset, bytes; uint8_t data[COLOR_LUT_CHUNK_MAX]; } Co
  * from +Cb towards +Cr: Cb' = a*Cb + b*Cr, Cr' = c*Cb + d*Cr, Y' = Y + e*Cb + f*Cr. */
 enum { COLOR_LUT_GRADE_VALID = 1u, COLOR_LUT_GRADE_MONO = 2u };         /* MONO: the matrix leaves no colour */
 typedef struct {
-    int16_t matrix[9];                  /* times 1024, rows add up to 1024 */
+    int16_t matrix[9];                  /* times 1024, within +-4095, rows add up to 1024 */
     uint16_t reserved0;
     uint16_t curve[3][65];              /* 0..4095 */
     uint16_t reserved1;
-    int16_t chroma[6][32];              /* a..f times 256; a..d within +-1024, e and f within +-512 */
+    int16_t chroma[6][32];              /* a..f times 256, within +-511: the registers have 10 bits */
     uint32_t flags;
 } ColorLutGrade;
 typedef struct { uint32_t crc32, reserved; } ColorLutCommit;            /* CRC-32 (IEEE 802.3) of the whole table */

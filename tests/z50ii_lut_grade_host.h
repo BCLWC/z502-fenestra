@@ -103,6 +103,26 @@ static void load_grade(uint32_t k) {
     assert(st.active_grid == COLOR_LUT_GRID_GRADE && st.active_crc32 == crc() && !st.staged);
 }
 
+/* The registers of the camera keep 13 signed bits of the matrix and 10 of the hue sectors: at every limit the number has to
+ * come back from them as it was, also after it met the camera's own. */
+static int kept(int v, int bits) { const int half = 1 << (bits - 1); return ((v + half) & (2 * half - 1)) - half; }
+static void grade_registers(void) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+        ColorLutGrade g = grade_of(0);
+        int16_t m[9] = {4095, -3071, 0, -3071, 4095, 0, 0, -3071, 4095}, rows[6][32], *const at_[6] = {rows[0], rows[1], rows[2], rows[3], rows[4], rows[5]};
+        const int16_t most[9] = {4095, -3071, 0, 0, 4095, -3071, -3071, 0, 4095};
+        memcpy(g.matrix, most, sizeof(most));
+        for (int k = 0; k < 6; ++k) for (int i = 0; i < 32; ++i) { g.chroma[k][i] = (int16_t)(sign * 511); rows[k][i] = (int16_t)(i & 1 ? 461 : -461); }
+        assert(fx_lut_grade_valid(&g));
+        fx_lut_grade_matrix(&g, m);
+        fx_lut_grade_chroma(&g, at_);
+        for (int i = 0; i < 9; ++i) assert(kept(m[i], 13) == m[i]);
+        for (int k = 0; k < 6; ++k) for (int i = 0; i < 32; ++i) assert(kept(rows[k][i], 10) == rows[k][i] && rows[k][i] * (i & 1 ? sign : -sign) > 0);
+        g.matrix[0] = 4096; g.matrix[1] = -3072;
+        assert(!fx_lut_grade_valid(&g));
+    }
+}
+
 /* the numbers themselves, against the same in floating point */
 static void grade_arithmetic(void) {
     for (uint32_t round_ = 0; round_ < 400; ++round_) {
@@ -137,7 +157,7 @@ static void grade_arithmetic(void) {
         fx_lut_grade_chroma(&g, at_);
         for (int i = 0; i < 32; ++i) for (int k = 0; k < 6; ++k) {
             double v = (g.chroma[k & ~1][i] * (double)old[k & 1][i] + g.chroma[k | 1][i] * (double)old[2 + (k & 1)][i]) / 256 + (k > 3 ? old[k][i] : 0);
-            const double top = k < 4 ? 1024 : 512;
+            const double top = 511;
             v = v > top ? top : v < -top ? -top : v;
             assert(v - rows[k][i] <= 0.51 && rows[k][i] - v <= 0.51);
         }
@@ -167,7 +187,7 @@ static void grade_protocol(void) {
     assert(chunk(636, 166) == FX_BOUNDS && commit() == FX_INTEGRITY && chunk(636, 164) == FX_STATE && !blocks);
     /* each kind of number that the hardware must not get */
     static const struct { uint32_t at, value; } bad[] = {
-        {0, 1100}, {18, 1}, {20 + 2 * 64, 4096}, {20 + 390, 1}, {412, 1025}, {412 + 4 * 64, 513}, {412 + 5 * 64, (uint16_t)-513}, {796, 0}, {796, 5}, {798, 1}};
+        {0, 1100}, {18, 1}, {20 + 2 * 64, 4096}, {20 + 390, 1}, {412, 512}, {412, (uint16_t)-512}, {412 + 3 * 64, 512}, {412 + 4 * 64, 512}, {412 + 5 * 64, (uint16_t)-512}, {796, 0}, {796, 5}, {798, 1}};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
         g = grade_of(5);
         wire_grade(&g);
@@ -290,6 +310,7 @@ static void grade_photos(void) {
 }
 
 static void grades(void) {
+    grade_registers();
     grade_arithmetic();
     neutral();
     grade_protocol();
