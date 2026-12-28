@@ -1,6 +1,7 @@
 /* The picture of the third row. What a pixel looks like depends only on its place and the scene, so nothing has to be
  * saved: a pixel that still looks like that is ours and is made clear again, any other one belongs to the camera. */
 #include "z50ii_imenu_row.h"
+#include "boot_report.h"
 #include "z50ii_imenu_font.h"
 #include "fenestra_memory.h"
 
@@ -89,6 +90,14 @@ static void line_of(const RowScene *s, const Layout *p, uint32_t y, uint8_t *col
     }
 }
 
+static int not_here(uint32_t why, uint32_t x, uint32_t value)
+{
+    fx_z502_boot_report_row(ROW_WHY, why);
+    fx_z502_boot_report_row(ROW_X_AT, x);
+    fx_z502_boot_report_row(ROW_VALUE, value);
+    fx_z502_boot_report_row_count(ROW_MISSES);
+    return 0;
+}
 /* The line between the two rows, from edge to edge; the dark title above; nothing at the sides and below. */
 int row_menu_here(const DsLayer *l)
 {
@@ -99,9 +108,16 @@ int row_menu_here(const DsLayer *l)
     ds_cam_barrier();
     const uint8_t *line = l->alpha + (size_t)MIDDLE * l->alpha_stride, *title = l->alpha + (size_t)TITLE * l->alpha_stride;
     const uint8_t *below = l->alpha + (size_t)BELOW * l->alpha_stride, *y = l->colour + (size_t)MIDDLE * l->colour_stride;
-    if (line[ROW_X - 6u] | line[ROW_X + ROW_W + 6u] | title[ROW_X - 6u] | title[ROW_X + ROW_W + 6u]) return 0;
-    for (uint32_t x = ROW_X; x < ROW_X + ROW_W; x += 16u)
-        if (line[x] < SEEN || y[x * 2u] < BRIGHT || title[x] < SEEN || below[x]) return 0;      /* x is even: the first Y */
+    if (line[ROW_X - 6u] | line[ROW_X + ROW_W + 6u] | title[ROW_X - 6u] | title[ROW_X + ROW_W + 6u])
+        return not_here(1u, 0u, (uint32_t)line[ROW_X - 6u] << 24 | (uint32_t)line[ROW_X + ROW_W + 6u] << 16 |
+                                (uint32_t)title[ROW_X - 6u] << 8 | title[ROW_X + ROW_W + 6u]);
+    for (uint32_t x = ROW_X; x < ROW_X + ROW_W; x += 16u) {
+        if (line[x] < SEEN) return not_here(2u, x, line[x]);
+        if (y[x * 2u] < BRIGHT) return not_here(3u, x, y[x * 2u]);                              /* x is even: the first Y */
+        if (title[x] < SEEN) return not_here(4u, x, title[x]);
+        if (below[x]) return not_here(5u, x, below[x]);
+    }
+    fx_z502_boot_report_row_count(ROW_HITS);
     return 1;
 }
 

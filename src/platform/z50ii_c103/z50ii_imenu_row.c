@@ -10,6 +10,7 @@
 #include "services.h"
 #include "port_imenu_row.h"
 #include "z50ii_imenu_row.h"
+#include "boot_report.h"
 #include <stdatomic.h>
 
 enum { BUFFERS = 6u, SETTLE_MS = 350u, OLD = 2u };
@@ -33,7 +34,7 @@ static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_o
 static void unlock(void) { atomic_store_explicit(&lock, 0u, memory_order_release); }
 
 /* The two rows of the photo i menu are on the screen, with nothing above them. */
-static int grid_open(void)
+static int grid_here(void)
 {
     if (FW_AT(uint32_t, Z502_IMENU_STATE) != 0u || FW_AT(uint32_t, Z502_IMENU_STATE + 4u) != Z502_IMENU_SCREEN ||
         FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u) return 0;
@@ -48,6 +49,13 @@ static int grid_open(void)
     if (!p) return 0;
     p = fw_view(*(const volatile uint64_t *)(const volatile void *)p, 4u);
     return p && *(const volatile uint32_t *)(const volatile void *)p >> 16 == Z502_IMENU_PAGE;
+}
+static int grid_open(void)
+{
+    const int open = grid_here();
+    fx_z502_boot_report_screen(FW_AT(uint32_t, Z502_IMENU_STATE), FW_AT(uint32_t, Z502_IMENU_STATE + 4u),
+                               FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN), (uint32_t)open);
+    return open;
 }
 
 /* ---- picture ---- */
@@ -238,6 +246,7 @@ void fx_z502_imenu_draw(void)
 static void forget(void)
 {
     atomic_store(&total, 0u);
+    fx_z502_boot_report_row(ROW_ITEMS, 0u);
     atomic_store(&focus, 0u);
     atomic_store(&busy, 0u);
     atomic_store(&wanted, 0u);
@@ -280,6 +289,7 @@ static FxResult take_list(const FxServiceRequest *q)
             if (v.active) atomic_store(&last_on, v.active);
             atomic_store(&busy, 0u);
             atomic_store(&total, v.total);
+            fx_z502_boot_report_row(ROW_ITEMS, v.total);
         }
     }
     unlock();
