@@ -70,7 +70,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 10)
+        self.assertEqual(len(files), 11)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 40)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 8)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 48)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -109,7 +109,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
-                                         'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_rec_beep_')):
+                                         'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
+                                         'fx_z502_rec_beep_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -189,10 +190,13 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(defs['Z502_LUT_PLACES'].count('{'), 5)
         self.assertEqual(int(defs['Z502_LUT_STOCK_SHOW'], 0), 0x402bf29c)
         self.assertEqual(defs['Z502_LUT_LIVE_PLACES'], '{0x40cda72c,0x97d792dc},{0x40cda7b8,0x97d792b9}')
+        self.assertEqual(defs['Z502_GRADE_PLACES'].count('{'), 8)
+        self.assertEqual(int(defs['Z502_GRADE_PHOTO_1'], 0), 0x41025920)
+        self.assertEqual(int(defs['Z502_GRADE_MOVIE'], 0), int(spec['grid']['mode_addr'], 0))
         # The preview inside a raw file and the smallest thumbnail stay as they are.
         self.assertFalse({0x40e7a7e8, 0x40e7b570} & {int(r['site'], 0) for r in spec['routes']})
         for i, row in enumerate(spec['routes']):
-            if not row['symbol'].startswith('fx_z502_color_lut_'):
+            if not row['symbol'].startswith(('fx_z502_color_lut_', 'fx_z502_lut_grade_')):
                 continue
             for change in ('missing', 'duplicate', 'link', 'symbol', 'path', 'before', 'call_gate'):
                 bad = copy.deepcopy(spec)
@@ -206,14 +210,28 @@ class Z50IIPortContractTests(unittest.TestCase):
                                              before=hex(int(row['before'], 0) ^ 1), call_gate=True)[change]
                 with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
                     bcf._z50ii_color_lut_defines(bad)
-        for key, value in (('stock_encode', '0x40e4b7bc'), ('stock_show', '0x402bf2a0')):
+        for key, value in (('stock_encode', '0x40e4b7bc'), ('stock_show', '0x402bf2a0'),
+                           ('grade_photo_2', '0x41025bd8'), ('movie_mode', '0xa03413bdc')):
             bad = copy.deepcopy(spec)
             bad['color_lut'][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 bcf._z50ii_color_lut_defines(bad)
 
     COLOR_LUT_SOURCES = ['core/color_lut.c', 'core/lut_table.c', 'core/lut_live.c', 'core/lut_preview.c',
-                         '../../z50ii_c103/z50ii_color_lut.c']
+                         'core/lut_grade.c', '../../z50ii_c103/z50ii_color_lut.c',
+                         '../../z50ii_c103/z50ii_lut_grade.c']
+
+    def test_color_lut_routes_match_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        self.assertEqual(bcf._z50ii_color_lut_defines(spec, data), bcf._z50ii_color_lut_defines(spec))
+        broken = bytearray(data)
+        broken[0x40e736c4 - BASE] ^= 1
+        with self.assertRaises(ValueError):
+            bcf._z50ii_color_lut_defines(spec, broken)
 
     def test_color_lut_pictures_and_rollback(self) -> None:
         self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES)
@@ -309,7 +327,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 40)
+        self.assertEqual(len(routes), 48)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -475,7 +493,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 40)
+        self.assertEqual(len(assembled['routes']), 48)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

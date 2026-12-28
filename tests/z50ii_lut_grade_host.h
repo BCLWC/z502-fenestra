@@ -1,0 +1,309 @@
+/* Part of z50ii_color_lut_host.c: grades, with a make-believe camera that prepares its colour hardware like the real one. */
+#include "lut_grade.h"
+uint64_t fx_z502_lut_grade_live_1(void *, void *const *), fx_z502_lut_grade_live_1b(void *, void *const *);
+uint64_t fx_z502_lut_grade_live_2(void *, void *const *), fx_z502_lut_grade_live_2b(void *, void *const *);
+uint64_t fx_z502_lut_grade_photo_1(void *, void *const *), fx_z502_lut_grade_photo_2(void *, void *const *);
+
+/* what one output of the hardware has loaded */
+typedef struct { int16_t matrix[9]; uint16_t curve[3][65]; int16_t chroma[6][32]; } Colours;
+static const uint32_t block_1[3] = {0x1ea, 0x26, 0x3ae}, block_2[3] = {0x794, 0, 0x87c}, flag_2[3] = {0x3c6d, 0x34d0, 0x3d5a};
+enum { MAIN, SECOND, PHOTO, STEP_1 = 0x410, STEP_2 = 0x3d80 };
+static Colours own;                             /* what the camera wants itself, for live view and photos */
+static _Atomic uint32_t steps, forced;
+static _Thread_local uint32_t phase, fresh;     /* fresh: the camera has a reason of its own to write */
+static _Thread_local int idle;                  /* a step that does nothing at all */
+
+static void write_1(uint8_t *out, int which) { memcpy(out + block_1[which], own.matrix, 18); }
+static void write_2(uint8_t *out, int which, int everything) {
+    uint8_t *b = out + block_2[which], *f = out + flag_2[which];
+    memset(f, 0, 22);
+    if (!everything && !fresh) return;
+    if (phase == 0 || phase == 4) { for (int k = 0; k < 3; ++k) memcpy(b + 0x9de + 0x82 * k, own.curve[k], 130); memset(f + 14, 1, 8); }
+    if (phase == 0 || phase == 3) { for (int k = 0; k < 6; ++k) memcpy(b + 0x40 + 0x80 * k, own.chroma[k], 64); memset(f, 1, 12); }
+}
+uint64_t fx_test_step(uint32_t step, void *in, void *const *out) {
+    ++steps;
+    if (idle) return 1;
+    const int everything = ((uint8_t *)in)[0x38];
+    if (step == Z502_GRADE_LIVE_1 || step == Z502_GRADE_LIVE_1B) write_1(out[1], MAIN);
+    if (step == Z502_GRADE_LIVE_1B) write_1(out[2], SECOND);
+    if (step == Z502_GRADE_LIVE_2 || step == Z502_GRADE_LIVE_2B) { write_2(out[0], MAIN, everything); forced += everything; }
+    if (step == Z502_GRADE_LIVE_2B) write_2(out[1], SECOND, everything);
+    if (step == Z502_GRADE_PHOTO_1) write_1(out[1], PHOTO);
+    if (step == Z502_GRADE_PHOTO_2) write_2(out[0], PHOTO, 1);
+    return 1;
+}
+static void hardware_1(Colours *h, const uint8_t *out, int which) { memcpy(h->matrix, out + block_1[which], 18); }
+static void hardware_2(Colours *h, const uint8_t *out, int which) {
+    const uint8_t *b = out + block_2[which], *f = out + flag_2[which];
+    for (int k = 0; k < 3; ++k) if (f[14 + k]) memcpy(h->curve[k], b + 0x9de + 0x82 * k, 130);
+    for (int k = 0; k < 6; ++k) if (f[1 + 2 * k]) memcpy(h->chroma[k], b + 0x40 + 0x80 * k, 64);
+}
+
+typedef struct { uint8_t bytes[0xb00]; } Thing;
+static void pointer(void *base, uint32_t at_, const void *to) { const uint64_t v = (uintptr_t)to; memcpy((uint8_t *)base + at_, &v, 8); }
+static void number_at(void *base, uint32_t at_, uint32_t v) { memcpy((uint8_t *)base + at_, &v, 4); }
+
+/* one live view picture through both steps */
+static void live_picture(Colours h[2], int two, uint32_t kind) {
+    static _Thread_local _Alignas(8) uint8_t a1[STEP_1], b1[STEP_1], a2[STEP_2], b2[STEP_2];
+    static _Thread_local _Alignas(8) Thing picture_, info, in;
+    pointer(&picture_, 0xa58, &info);
+    number_at(&info, 0x3c0, kind);
+    pointer(&in, 0, &picture_);
+    void *const out_1[3] = {&info, a1, b1}, *const out_2[2] = {a2, b2};
+    assert((two ? fx_z502_lut_grade_live_1b : fx_z502_lut_grade_live_1)(&in, out_1) == 1);
+    assert((two ? fx_z502_lut_grade_live_2b : fx_z502_lut_grade_live_2)(&in, out_2) == 1);
+    assert(!in.bytes[0x38]);
+    for (int i = 0; i <= two; ++i) { hardware_1(h + i, i ? b1 : a1, i); hardware_2(h + i, i ? b2 : a2, i); }
+}
+/* the two steps of a photo; front or back stage */
+typedef struct { _Alignas(8) Thing photo, info, in; uint8_t out_1[STEP_1], out_2[STEP_2]; } Photo;
+static void photo_step(Photo *p, int back, int step, uint32_t kind, Colours *h) {
+    memset(&p->in, 0, sizeof(p->in));
+    if (back) { pointer(&p->in, 0, &p->photo); pointer(&p->photo, 0x590, &p->info); number_at(&p->info, 0x2f4, kind); }
+    else { pointer(&p->in, step == 1 ? 0x30 : 0x40, &p->photo); pointer(&p->photo, 0xa58, &p->info); number_at(&p->info, 0x3c0, kind); }
+    void *const out[2] = {step == 1 ? (void *)&p->info : p->out_2, p->out_1};
+    assert((step == 1 ? fx_z502_lut_grade_photo_1 : fx_z502_lut_grade_photo_2)(&p->in, out) == 1);
+    if (step == 1) hardware_1(h, p->out_1, PHOTO); else hardware_2(h, p->out_2, PHOTO);
+}
+
+/* grade k; with a neutral camera it is what the hardware gets */
+static ColorLutGrade grade_of(uint32_t k) {
+    ColorLutGrade g = {.flags = COLOR_LUT_GRADE_VALID};
+    for (uint32_t i = 0; i < 9; ++i) g.matrix[i] = (int16_t)(i % 4 ? -(int)k : 1024 + 2 * (int)k);
+    for (uint32_t c = 0; c < 3; ++c) for (uint32_t i = 0; i < 65; ++i) g.curve[c][i] = (uint16_t)(i * 62 + k);
+    for (uint32_t r = 0; r < 6; ++r) for (uint32_t i = 0; i < 32; ++i) g.chroma[r][i] = (int16_t)((r == 0 || r == 3 ? 256 : 0) + (int)k);
+    return g;
+}
+static void neutral(void) {
+    memset(&own, 0, sizeof(own));
+    for (uint32_t i = 0; i < 9; i += 4) own.matrix[i] = 1024;
+    for (uint32_t c = 0; c < 3; ++c) for (uint32_t i = 0; i < 65; ++i) own.curve[c][i] = (uint16_t)(i == 64 ? 4095 : 64 * i);
+    for (uint32_t i = 0; i < 32; ++i) own.chroma[0][i] = own.chroma[3][i] = 256;
+}
+/* which grade the hardware shows, 0: the camera's own, ~0: a mixture */
+static uint32_t showing(const Colours *h) {
+    const uint32_t k = (uint32_t)-h->matrix[1];
+    if (!memcmp(h, &own, sizeof(own))) return 0;
+    const ColorLutGrade g = grade_of(k);
+    return !memcmp(h->matrix, g.matrix, 18) && !memcmp(h->curve, g.curve, sizeof(g.curve)) && !memcmp(h->chroma, g.chroma, sizeof(g.chroma)) ? k : ~0u;
+}
+static void wire_grade(const ColorLutGrade *g) { memcpy(wire, g, sizeof(*g)); wire_bytes = sizeof(*g); wire_grid = COLOR_LUT_GRID_GRADE; }
+static FxResult begin_grade(void) {
+    const ColorLutBegin b = {COLOR_LUT_KIND_GRADE, COLOR_LUT_DOMAIN_PHOTO, wire_grid, wire_bytes, 0, 0};
+    return call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b));
+}
+
+#ifndef LUT_THREADS
+static void load_grade(uint32_t k) {
+    const ColorLutGrade g = grade_of(k);
+    wire_grade(&g);
+    assert(begin_grade() == FX_OK && chunks() == FX_OK && commit() == FX_OK);
+    assert(st.active_grid == COLOR_LUT_GRID_GRADE && st.active_crc32 == crc() && !st.staged);
+}
+
+/* the numbers themselves, against the same in floating point */
+static void grade_arithmetic(void) {
+    for (uint32_t round_ = 0; round_ < 400; ++round_) {
+        ColorLutGrade g = grade_of(0);
+        int16_t m[9], was[9], rows[6][32], old[6][32], *const at_[6] = {rows[0], rows[1], rows[2], rows[3], rows[4], rows[5]};
+        uint16_t c[65];
+#define SOME(range) ((int)((seed = seed * 1103515245u + 12345u) >> 16) % (2 * (range) + 1) - (range))
+        for (int i = 0; i < 9; i += 3) {
+            g.matrix[i] = (int16_t)SOME(700); g.matrix[i + 1] = (int16_t)SOME(700); g.matrix[i + 2] = (int16_t)(1024 - g.matrix[i] - g.matrix[i + 1]);
+            m[i] = (int16_t)SOME(500); m[i + 1] = (int16_t)SOME(500); m[i + 2] = (int16_t)(1024 - m[i] - m[i + 1]);
+        }
+        for (int k = 0; k < 6; ++k) for (int i = 0; i < 32; ++i) { g.chroma[k][i] = (int16_t)SOME(k < 4 ? 500 : 200); rows[k][i] = (int16_t)SOME(k < 4 ? 300 : 100); }
+        for (int i = 0; i < 65; ++i) { g.curve[1][i] = (uint16_t)(2048 + SOME(2047)); c[i] = (uint16_t)(2048 + SOME(2047)); }
+        assert(fx_lut_grade_valid(&g));
+        memcpy(was, m, sizeof(m)); memcpy(old, rows, sizeof(rows));
+        fx_lut_grade_matrix(&g, m);
+        for (int r = 0; r < 3; ++r) {
+            assert(m[3 * r] + m[3 * r + 1] + m[3 * r + 2] == 1024);
+            for (int k = 0; k < 3; ++k) {
+                double v = 0;
+                for (int j = 0; j < 3; ++j) v += g.matrix[3 * r + j] * (double)was[3 * j + k] / 1024;
+                assert(v - m[3 * r + k] < 2.1 && m[3 * r + k] - v < 2.1);
+            }
+        }
+        uint16_t made[65];
+        memcpy(made, c, sizeof(c));
+        fx_lut_grade_curve(&g, 1, made);
+        for (int i = 0; i < 65; ++i) {
+            const double x = c[i] / 64.0, part = x - (int)x, v = c[i] >= 4095 ? g.curve[1][64] : g.curve[1][(int)x] * (1 - part) + g.curve[1][(int)x + 1] * part;
+            assert(v - made[i] <= 0.51 && made[i] - v <= 0.51);
+        }
+        fx_lut_grade_chroma(&g, at_);
+        for (int i = 0; i < 32; ++i) for (int k = 0; k < 6; ++k) {
+            double v = (g.chroma[k & ~1][i] * (double)old[k & 1][i] + g.chroma[k | 1][i] * (double)old[2 + (k & 1)][i]) / 256 + (k > 3 ? old[k][i] : 0);
+            const double top = k < 4 ? 1024 : 512;
+            v = v > top ? top : v < -top ? -top : v;
+            assert(v - rows[k][i] <= 0.51 && rows[k][i] - v <= 0.51);
+        }
+        g.flags |= COLOR_LUT_GRADE_MONO;
+        fx_lut_grade_chroma(&g, at_);
+        for (int i = 0; i < 32; ++i) for (int k = 0; k < 6; ++k) assert(rows[k][i] == (k == 0 || k == 3 ? 256 : 0));
+    }
+}
+
+static void grade_protocol(void) {
+    ColorLutGrade g = grade_of(5);
+    wire_grade(&g);
+    for (int field = 0; field < 6; ++field) {
+        ColorLutBegin b = {COLOR_LUT_KIND_GRADE, COLOR_LUT_DOMAIN_PHOTO, 1, 800, 0, 0};
+        const uint32_t wrong[6] = {3, 2, 2, 798, 1, 1};
+        const FxResult want[6] = {FX_CAPABILITY, FX_CAPABILITY, FX_CAPABILITY, FX_ARGUMENT, FX_ARGUMENT, FX_ARGUMENT};
+        ((uint32_t *)&b)[field] = wrong[field];
+        assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == want[field]);
+    }
+    assert(chunk(0, 6) == FX_STATE);
+    for (unsigned i = 0; i < 8; ++i) for (int how = 0; how < 2; ++how) {       /* photos by table do not depend on it */
+        grade_live[i] = how ? 0 : grade_places[i].stock;
+        assert(begin_grade() == FX_STATE && query() == FX_OK && st.kinds == 2 && st.reason == COLOR_LUT_READY);
+        grade_live[i] = 0x94000001;
+    }
+    assert(begin_grade() == FX_OK && chunk(0, 635) == FX_ARGUMENT && chunk(2, 2) == FX_BOUNDS && chunk(0, 636) == FX_OK);
+    assert(chunk(636, 166) == FX_BOUNDS && commit() == FX_INTEGRITY && chunk(636, 164) == FX_STATE && !blocks);
+    /* each kind of number that the hardware must not get */
+    static const struct { uint32_t at, value; } bad[] = {
+        {0, 1100}, {18, 1}, {20 + 2 * 64, 4096}, {20 + 390, 1}, {412, 1025}, {412 + 4 * 64, 513}, {412 + 5 * 64, (uint16_t)-513}, {796, 0}, {796, 5}, {798, 1}};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        g = grade_of(5);
+        wire_grade(&g);
+        wire[bad[i].at] = (uint8_t)bad[i].value; wire[bad[i].at + 1] = (uint8_t)(bad[i].value >> 8);
+        assert(begin_grade() == FX_OK && chunks() == FX_OK && commit() == FX_INTEGRITY && !fx_lut_grade_now());
+    }
+}
+
+static void settle(Colours h[2], int two, uint32_t want) {
+    for (uint32_t i = 0; i < 8; ++i) { phase = i % 4 + 1; live_picture(h, two, 0); }
+    phase = 0;
+    assert(showing(h) == want && (!two || showing(h + 1) == want));
+}
+static void grade_live_view(void) {
+    static Colours h[2];
+    h[0] = h[1] = own;
+    /* off: not a single byte of the camera's work is touched */
+    steps = forced = 0;
+    for (int i = 0; i < 40; ++i) live_picture(h, i & 1, 0);
+    assert(steps == 80 && !forced && !showing(h));
+    load_grade(5);
+    assert(blocks == 0 && view(0) == FX_OK && !vs.on);
+    settle(h, 0, 0);
+    assert(!forced && view(1) == FX_OK && vs.on && vs.built == vs.total);
+    settle(h, 0, 5);                            /* spread over four pictures */
+    /* then the camera is left in peace, and its own changes get the grade once */
+    uint32_t had = forced;
+    for (int i = 0; i < 100; ++i) live_picture(h, 0, 0);
+    assert(forced == had && showing(h) == 5);
+    fresh = 1;
+    for (int i = 0; i < 5; ++i) live_picture(h, 0, 0);
+    fresh = 0;
+    assert(forced == had && showing(h) == 5);
+    /* another one, the second output, HEIF, movies, off and on */
+    load_grade(9);
+    settle(h, 0, 9);
+    settle(h, 1, 9);
+    for (int i = 0; i < 3; ++i) live_picture(h, 1, 1);
+    assert(!showing(h) && !showing(h + 1));
+    live_picture(h, 1, 0);
+    assert(showing(h) == 9 && showing(h + 1) == 9);
+    movie = 1; live_picture(h, 1, 0); assert(!showing(h) && !showing(h + 1));
+    movie = 0; live_picture(h, 1, 0); assert(showing(h) == 9);
+    assert(view(0) == FX_OK); live_picture(h, 1, 0); assert(!showing(h));
+    assert(view(1) == FX_OK); live_picture(h, 1, 0); assert(showing(h) == 9);
+    /* a step that writes nothing leaves nothing half done, and is not asked for ever */
+    load_grade(11);
+    idle = 1; had = forced;
+    for (int i = 0; i < 100; ++i) live_picture(h, 0, 0);
+    idle = 0;
+    live_picture(h, 0, 0);
+    assert(forced == had && fresh == 0);
+    fresh = 1; live_picture(h, 0, 0); fresh = 0;
+    assert(showing(h) == 11);
+    h[0] = own;
+    load_grade(12);
+    assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK && dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
+    settle(h, 1, 0);
+    assert(query() == FX_OK && !st.active_grid);
+}
+
+static void grade_photos(void) {
+    static Photo p[12];
+    Colours h[12];
+    h[0] = own;
+    for (int back = 0; back < 2; ++back) for (int s = 1; s < 3; ++s) photo_step(p, back, s, 0, h);
+    assert(!showing(h) && query() == FX_OK);
+    load_grade(3);
+    const uint32_t done = st.applied, left = st.skipped;
+    for (int back = 0; back < 2; ++back) {
+        h[0] = own;
+        for (int s = 1; s < 3; ++s) photo_step(p, back, s, 0, h);
+        assert(showing(h) == 3);
+        for (int s = 1; s < 3; ++s) photo_step(p, back, s, 1, h);      /* HEIF, the same place in memory */
+        assert(!showing(h));
+    }
+    assert(query() == FX_OK && st.applied == done + 1 && st.skipped == left + 1 && st.skip == COLOR_LUT_SKIP_FORMAT);
+    /* a burst on its way while other grades are chosen: each photo has one grade, that of its first step */
+    for (uint32_t i = 0; i < 6; ++i) {
+        h[i] = own;
+        photo_step(p + i, 1, 1, 0, h + i);
+        if (i == 1 || i == 3) load_grade(10 + i);
+    }
+    for (uint32_t i = 6; i--;) photo_step(p + i, 1, 2, 0, h + i);
+    for (uint32_t i = 0; i < 6; ++i) assert(showing(h + i) == (i < 2 ? 3u : i < 4 ? 11u : 13u));
+    photo_step(p, 1, 1, 0, h);
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !st.active_grid);
+    photo_step(p + 1, 1, 1, 0, h + 1); photo_step(p, 1, 2, 0, h); photo_step(p + 1, 1, 2, 0, h + 1);
+    assert(showing(h) == 13 && !showing(h + 1));
+    load_grade(4);
+    photo_step(p + 1, 1, 2, 0, h + 1);          /* decided before */
+    assert(!showing(h + 1));
+    /* unreadable: left alone, both steps */
+    unreadable = &p[2].photo.bytes[0x590];
+    h[2] = own; photo_step(p + 2, 1, 1, 0, h + 2); photo_step(p + 2, 1, 2, 0, h + 2);
+    unreadable = 0;
+    assert(!showing(h + 2));
+
+    /* a table and a grade are never in use together */
+    make(33, 1);
+    load(0);
+    assert(st.active_grid == 33 && !fx_lut_grade_now() && blocks == 2);
+    h[3] = own; photo_step(p + 3, 1, 1, 0, h + 3); photo_step(p + 3, 1, 2, 0, h + 3);
+    shoot(); keep(); encode(&good); check_negative();
+    assert(!showing(h + 3));
+    show_table();
+    load_grade(6);
+    assert(!fx_color_lut_wanted() && !fx_lut_live_on() && !blocks);
+    shoot(); keep(); encode(&good);
+    assert(same());
+    /* a table that is on its way changes nothing, nor does a grade that turns out to be damaged */
+    make(9, 1);
+    assert(begin(0) == FX_OK && chunks() == FX_OK && fx_lut_grade_now());
+    const ColorLutGrade g = grade_of(7);
+    wire_grade(&g);
+    assert(begin_grade() == FX_OK && !blocks && chunks() == FX_OK);
+    assert(call(COLOR_LUT_COMMIT, &(ColorLutCommit){0, 0}, 8) == FX_INTEGRITY && query() == FX_OK && st.active_grid == 1);
+    h[4] = own; photo_step(p + 4, 1, 1, 0, h + 4); photo_step(p + 4, 1, 2, 0, h + 4);
+    assert(showing(h + 4) == 6 && call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
+}
+
+static void grades(void) {
+    grade_arithmetic();
+    neutral();
+    grade_protocol();
+    grade_live_view();
+    grade_photos();
+    /* a camera with colours of its own: they are still there below the grade */
+    for (int i = 0; i < 32; ++i) { own.chroma[0][i] = 236; own.chroma[2][i] = -23; own.chroma[4][i] = 25; }
+    load_grade(0);
+    Photo *p = calloc(1, sizeof(*p));
+    Colours h = {0};
+    photo_step(p, 1, 1, 0, &h); photo_step(p, 1, 2, 0, &h);
+    assert(!memcmp(h.matrix, own.matrix, 18) && !memcmp(h.chroma, own.chroma, sizeof(own.chroma)));
+    free(p);
+    neutral();
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
+}
+#endif

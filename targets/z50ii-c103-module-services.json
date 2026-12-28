@@ -229,6 +229,62 @@
       "path": "lut_live"
     },
     {
+      "site": "0x40e5dc8c",
+      "before": "0x94071ab6",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_live_1",
+      "path": "grade_live_1"
+    },
+    {
+      "site": "0x40e5dc64",
+      "before": "0x94071b01",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_live_1b",
+      "path": "grade_live_1b"
+    },
+    {
+      "site": "0x40e5de3c",
+      "before": "0x94071b86",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_live_2",
+      "path": "grade_live_2"
+    },
+    {
+      "site": "0x40e5de20",
+      "before": "0x94071bd3",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_live_2b",
+      "path": "grade_live_2b"
+    },
+    {
+      "site": "0x40e60654",
+      "before": "0x940714b3",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_photo_1",
+      "path": "grade_front_1"
+    },
+    {
+      "site": "0x40e7352c",
+      "before": "0x9406c8fd",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_photo_1",
+      "path": "grade_back_1"
+    },
+    {
+      "site": "0x40e607f4",
+      "before": "0x940714f8",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_photo_2",
+      "path": "grade_front_2"
+    },
+    {
+      "site": "0x40e736c4",
+      "before": "0x9406c944",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_photo_2",
+      "path": "grade_back_2"
+    },
+    {
       "site": "0x40f6ea48",
       "before": "0x97fffc5b",
       "link": true,
@@ -393,7 +449,14 @@
   },
   "color_lut": {
     "stock_encode": "0x40e4b7b8",
-    "stock_show": "0x402bf29c"
+    "stock_show": "0x402bf29c",
+    "grade_live_1": "0x41024764",
+    "grade_live_1b": "0x41024868",
+    "grade_live_2": "0x41024c54",
+    "grade_live_2b": "0x41024d6c",
+    "grade_photo_1": "0x41025920",
+    "grade_photo_2": "0x41025bd4",
+    "movie_mode": "0xa03413bd8"
   },
   "rec_beep": {
     "movie_cmd_fn": "0x40f6dbb4",

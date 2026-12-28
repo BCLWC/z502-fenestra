@@ -1,0 +1,32 @@
+/* The other kind of camera.color.lut: a grade for the camera's own colour hardware (ColorLutGrade in port_color_lut.h).
+ * After z52-fxcore by Wayne-u (https://github.com/Wayne-u/z52-fxcore), used with permission. See NOTICE. */
+#ifndef FENESTRA_LUT_GRADE_H
+#define FENESTRA_LUT_GRADE_H
+#include <stdint.h>
+#include "fenestra_platform.h"
+#include "port_color_lut.h"
+
+int fx_lut_grade_valid(const ColorLutGrade *g);
+
+/* What the camera would use, changed to the same plus the grade. */
+void fx_lut_grade_matrix(const ColorLutGrade *g, int16_t matrix[9]);
+void fx_lut_grade_curve(const ColorLutGrade *g, uint32_t channel, uint16_t curve[65]);
+void fx_lut_grade_chroma(const ColorLutGrade *g, int16_t *const rows[6]);
+
+/* Requests, one at a time. set: FX_BUSY when all places are being read, 0 ends the grade. */
+FxResult fx_lut_grade_set(const ColorLutGrade *g);
+void fx_lut_grade_live(int on);
+int fx_lut_grade_is_live(void);
+
+/* The tasks that prepare pictures. A grade has a number, 0: none. take: 0 when that one is gone already. */
+uint32_t fx_lut_grade_now(void);
+const ColorLutGrade *fx_lut_grade_take(uint32_t number);
+void fx_lut_grade_give(const ColorLutGrade *g);
+
+typedef struct { uint32_t photos, frames, skipped, skip; } LutGradeCount;
+void fx_lut_grade_count(LutGradeCount *out);
+void fx_lut_grade_photo(uint32_t skip);         /* COLOR_LUT_SKIP_NONE: has the grade */
+void fx_lut_grade_frame(void);
+
+uint32_t fx_lut_grade_place(void);              /* from the Port, like fx_color_lut_place */
+#endif

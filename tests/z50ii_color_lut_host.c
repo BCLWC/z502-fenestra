@@ -41,12 +41,18 @@ static const struct { uint32_t site, stock; } places[] = {Z502_LUT_PLACES};
 static uint32_t live[5] = {0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001};
 static const struct { uint32_t site, stock; } show_places[] = {Z502_LUT_LIVE_PLACES};
 static uint32_t show_live[2] = {0x94000001, 0x94000001};
+static const struct { uint32_t site, stock; } grade_places[] = {Z502_GRADE_PLACES};
+static uint32_t grade_live[8] = {0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001};
+static uint8_t movie;
 static const void *unreadable;
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     for (unsigned i = 0; i < 5; ++i)
         if (at == places[i].site) { assert(bytes == 4); return (const uint8_t *)&live[i]; }
     for (unsigned i = 0; i < 2; ++i)
         if (at == show_places[i].site) { assert(bytes == 4); return (const uint8_t *)&show_live[i]; }
+    for (unsigned i = 0; i < 8; ++i)
+        if (at == grade_places[i].site) { assert(bytes == 4); return (const uint8_t *)&grade_live[i]; }
+    if (at == Z502_GRADE_MOVIE) { assert(bytes == 1); return &movie; }
     return at == (uintptr_t)unreadable ? 0 : (const uint8_t *)(uintptr_t)at;
 }
 
@@ -269,7 +275,7 @@ static void detach(void) { assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX
 
 static void protocol(void) {
     assert(query() == FX_OK && st.reason == COLOR_LUT_READY && !st.active_grid && !st.staged && !blocks);
-    assert(st.kinds == 2 && st.domains == 1 && st.grid_max == 33);
+    assert(st.kinds == 6 && st.domains == 1 && st.grid_max == 33);
     make(17, 1);
     for (int field = 0; field < 6; ++field) {
         ColorLutBegin b = {COLOR_LUT_KIND_3D_YCC, COLOR_LUT_DOMAIN_PHOTO, 17, wire_bytes, 0, 0};
@@ -763,6 +769,7 @@ static void rollback(void) {
     }
 }
 
+#include "z50ii_lut_grade_host.h"
 int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     assert(dispatch(FX_RESOURCE_ATTACH, 8, 0, 0, 0) == FX_BUSY && dispatch(FX_RESOURCE_CALL, 8, COLOR_LUT_QUERY, 0, 0) == FX_STALE);
@@ -771,11 +778,13 @@ int main(void) {
     burst();
     live_view();
     rollback();
+    grades();
     return 0;
 }
 #else
 /* Two encoder tasks against a module that loads, restores and leaves. A picture is either done or as it was. */
 #include <pthread.h>
+#include "z50ii_lut_grade_host.h"
 static _Atomic int finished;
 static void *camera(void *arg) {
     seed = (uint32_t)(uintptr_t)arg;
@@ -800,6 +809,38 @@ static void *viewer(void *arg) {
     }
     return 0;
 }
+/* Each photo has one grade as a whole, or none. Live view may change between its pictures, not within a table. */
+static _Atomic unsigned graded_photos, graded_views, turns[2];
+static void *photographer(void *arg) {
+    static _Thread_local Photo p[3];
+    const int back = (int)(uintptr_t)arg;
+    Colours h[3];
+    for (int i = 0; i < 2000 || !finished; ++i, ++turns[back]) {
+        h[i % 3] = own;
+        photo_step(p + i % 3, back, 1, 0, h + i % 3);
+        if (i % 7 == 0) sched_yield();
+        if (i < 2) continue;
+        const int k = (i + 1) % 3;      /* two behind */
+        photo_step(p + k, back, 2, 0, h + k);
+        const uint32_t which = showing(h + k);
+        assert(which != ~0u);
+        graded_photos += which != 0;
+    }
+    return 0;
+}
+static void *finder(void *arg) {
+    (void)arg;
+    Colours h[2] = {own, own};
+    for (uint32_t i = 0; !finished; ++i) {
+        live_picture(h, i / 64 & 1, 0);
+        graded_views += showing(h) && showing(h) != ~0u;
+        for (int c = 1; c < 3; ++c) for (int k = 0; k < 65; k += 64) assert(h[0].curve[c][k] == h[0].curve[0][k] );
+        if (i % 16 == 0) sched_yield();
+    }
+    for (int i = 0; i < 4; ++i) live_picture(h, 0, 0);
+    assert(showing(h) != ~0u);
+    return 0;
+}
 static FxResult watch_too(void) { return view(1); }
 static FxResult again(FxResult (*f)(void)) { FxResult r; while ((r = f()) == FX_BUSY) sched_yield(); return r; }
 static FxResult begin0(void) { return begin(0); }
@@ -807,12 +848,27 @@ static FxResult restore(void) { return call(COLOR_LUT_RESTORE, 0, 0); }
 static uint32_t at;
 static FxResult next(void) { return chunk(at, wire_bytes - at < 636 ? wire_bytes - at : 636); }
 int main(void) {
-    pthread_t t[3];
+    pthread_t t[6];
+    neutral();
     make(9, 1);
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[i], 0, camera, (void *)(i + 1)));
     assert(!pthread_create(&t[2], 0, viewer, 0));
+    for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[3 + i], 0, photographer, (void *)i));
+    assert(!pthread_create(&t[5], 0, finder, 0));
     for (int i = 0; i < 40; ++i) {
+        for (uint32_t k = 0; k < 12; ++k) {
+            const ColorLutGrade g = grade_of(1 + (uint32_t)i * 12 % 100 + k);
+            wire_grade(&g);
+            assert(again(begin_grade) == FX_OK);
+            for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
+            assert(again(commit) == FX_OK && st.active_grid == 1);
+            if (k % 3 == 0) assert(again(watch_too) == FX_OK);
+            /* somebody chooses in the menu: a photo never sees three other grades between its steps */
+            const unsigned had[2] = {turns[0], turns[1]};
+            while (turns[0] - had[0] < 3 || turns[1] - had[1] < 3) sched_yield();
+        }
+        make(9, 1);
         assert(again(begin0) == FX_OK);
         for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
         assert(again(commit) == FX_OK && st.active_grid == 9);
@@ -829,7 +885,8 @@ int main(void) {
         }
     }
     finished = 1;
-    for (int i = 0; i < 3; ++i) pthread_join(t[i], 0);
+    for (int i = 0; i < 6; ++i) pthread_join(t[i], 0);
+    assert(graded_photos > 100 && graded_views > 20);
     assert(seen_live > 20 && query() == FX_OK && st.applied > 0 && !st.skipped);
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
     pass(300);

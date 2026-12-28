@@ -639,31 +639,49 @@ def _z50ii_highlight_defines(spec, original=None):
 
 
 def _z50ii_color_lut_defines(spec, original=None):
-    """Bind the five still JPEG calls of the hardware encoder and the two calls that show live view, all plain BLs."""
-    stock, show = (int(spec['color_lut'][key], 0) for key in ('stock_encode', 'stock_show'))
-    if any(at < BASE or at % 4 for at in (stock, show)):
-        raise ValueError('invalid color LUT encoder or display address')
-    groups = {'fx_z502_color_lut_encode': (stock, {}, ('lut_main', 'lut_preview', 'lut_medium', 'lut_small', 'lut_main_alt')),
-              'fx_z502_color_lut_show': (show, {}, ('lut_live_again', 'lut_live'))}
+    """Bind plain BLs: five still JPEG calls of the encoder, two that show live view, eight that prepare a colour grade."""
+    lut = spec['color_lut']
+    # role -> prefix of the symbol, names of its routes
+    roles = {
+        'stock_encode': ('fx_z502_color_lut_encode', ('lut_main', 'lut_preview', 'lut_medium', 'lut_small', 'lut_main_alt')),
+        'stock_show': ('fx_z502_color_lut_show', ('lut_live_again', 'lut_live')),
+        **{f'grade_{step}': (f'fx_z502_lut_grade_{step}', names) for step, names in (
+            ('live_1', ('grade_live_1',)), ('live_1b', ('grade_live_1b',)),
+            ('live_2', ('grade_live_2',)), ('live_2b', ('grade_live_2b',)),
+            ('photo_1', ('grade_front_1', 'grade_back_1')), ('photo_2', ('grade_front_2', 'grade_back_2')))},
+    }
+    stock = {role: int(lut[role], 0) for role in roles}
+    if any(at < BASE or at % 4 for at in stock.values()):
+        raise ValueError('invalid color LUT function address')
+    mode = int(lut['movie_mode'], 0)
+    if 'grid' in spec and mode != int(spec['grid']['mode_addr'], 0):
+        raise ValueError('color LUT movie mode differs from the one of the grid')
+    by_symbol = {symbol: (role, names) for role, (symbol, names) in roles.items()}
+    places = {role: {} for role in roles}
     for row in spec['routes']:
-        if row['symbol'] not in groups:
+        if row['symbol'] not in by_symbol:
             continue
-        target, sites, names = groups[row['symbol']]
+        role, names = by_symbol[row['symbol']]
         name, site, word = row.get('path'), int(row['site'], 0), int(row['before'], 0)
-        if (name not in names or name in sites
-                or site in [s for s, _ in sites.values()] or site < BASE or site % 4
+        if (name not in names or name in places[role]
+                or site in [s for s, _ in places[role].values()] or site < BASE or site % 4
                 or row['link'] is not True or row.get('call_gate')
-                or not 0 <= word < 1 << 32 or branch(site, target, True) != struct.pack('<I', word)):
+                or not 0 <= word < 1 << 32 or branch(site, stock[role], True) != struct.pack('<I', word)):
             raise ValueError(f'invalid color LUT route at {site:#x}')
         if original is not None and original[site - BASE:site - BASE + 4] != struct.pack('<I', word):
             raise ValueError(f'color LUT preimage mismatch at {site:#x}')
-        sites[name] = (site, word)
-    if any(len(sites) != len(names) for _, sites, names in groups.values()):
+        places[role][name] = (site, word)
+    if any(len(places[role]) != len(names) for role, (_, names) in roles.items()):
         raise ValueError('incomplete color LUT routes')
-    places, live = (','.join(f'{{{site:#x},{word:#x}}}' for site, word in sorted(sites.values()))
-                    for _, sites, _ in groups.values())
-    return [f'Z502_LUT_STOCK_ENCODE={stock:#x}', f'Z502_LUT_PLACES={places}',
-            f'Z502_LUT_STOCK_SHOW={show:#x}', f'Z502_LUT_LIVE_PLACES={live}', 'FX_Z502_MS_COLOR_LUT=20u']
+
+    def table(*chosen):
+        return ','.join(f'{{{site:#x},{word:#x}}}' for site, word in sorted(v for role in chosen for v in places[role].values()))
+
+    grade = [role for role in roles if role.startswith('grade_')]
+    return [f'Z502_LUT_STOCK_ENCODE={stock["stock_encode"]:#x}', f'Z502_LUT_PLACES={table("stock_encode")}',
+            f'Z502_LUT_STOCK_SHOW={stock["stock_show"]:#x}', f'Z502_LUT_LIVE_PLACES={table("stock_show")}',
+            *(f'Z502_{role.upper()}={stock[role]:#x}' for role in grade),
+            f'Z502_GRADE_PLACES={table(*grade)}', f'Z502_GRADE_MOVIE={mode:#x}', 'FX_Z502_MS_COLOR_LUT=20u']
 
 
 def _z50ii_wav_shutter_defines(spec, original=None):
@@ -1320,7 +1338,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/color_lut.c',
         'src/platform/z63_c201/module_services/core/lut_preview.c',
         'src/platform/z63_c201/module_services/core/lut_live.c',
+        'src/platform/z63_c201/module_services/core/lut_grade.c',
         'src/platform/z50ii_c103/z50ii_color_lut.c',
+        'src/platform/z50ii_c103/z50ii_lut_grade.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
 

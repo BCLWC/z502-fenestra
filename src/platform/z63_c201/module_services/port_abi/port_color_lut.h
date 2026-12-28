@@ -12,6 +12,11 @@
  * Live view shows the camera's own colours until LIVE asks for the table there too. Its colours are near the photo's,
  * not exactly the same, and only what the screen and the viewfinder show changes.
  *
+ * The other kind is a grade: settings for the camera's own colour hardware, fitted to a cube by the module. Near the
+ * cube, not exact, but without any time per picture or memory, and live view can have it as well. The camera gets the
+ * settings while it prepares a photo, together with its own. HEIF pictures and movies stay as they are. Only one of
+ * the two is in use: COMMIT of one ends the other.
+ *
  * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
  * picture is being processed, or BEGIN waits for memory of live view: repeat the request. After any other error in CHUNK or COMMIT start
  * again with BEGIN. All messages are little endian, without pointers; reserved fields are zero. */
@@ -27,12 +32,13 @@ enum {
     COLOR_LUT_STAGE_CHUNK,      /* ColorLutChunk, only the bytes in use */
     COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
     COLOR_LUT_RESTORE,          /* no data */
-    COLOR_LUT_LIVE              /* ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
+    COLOR_LUT_LIVE              /* A grade: `on` is all there is to it, `built` and `total` are 1, and COMMIT of another
+                                   grade keeps it. A table: ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
                                    of the table: repeat it until `built` is `total`, also after each COMMIT. After that it
                                    only asks. BEGIN can end live view when memory is short. FX_STATE: no
                                    table in use, or not installed; FX_BUDGET: no memory. An older Port: FX_ARGUMENT */
 };
-enum { COLOR_LUT_KIND_3D_YCC = 1u };                        /* bits of `kinds` are 1 << kind */
+enum { COLOR_LUT_KIND_3D_YCC = 1u, COLOR_LUT_KIND_GRADE = 2u };     /* bits of `kinds` are 1 << kind */
 enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u };
 enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture holds Cr before Cb */
 enum { COLOR_LUT_READY = 0u,
@@ -44,11 +50,24 @@ enum { COLOR_LUT_SKIP_NONE = 0u, COLOR_LUT_SKIP_UNREADABLE, COLOR_LUT_SKIP_FORMA
        COLOR_LUT_SKIP_MEMORY, COLOR_LUT_SKIP_LOCKED, COLOR_LUT_SKIP_SLOW };
 #define COLOR_LUT_GRID_MIN 2u
 #define COLOR_LUT_GRID_MAX 33u
+#define COLOR_LUT_GRID_GRADE 1u         /* `grid` and `active_grid` of a grade */
 #define COLOR_LUT_NODE_BYTES 6u
 #define COLOR_LUT_CHUNK_MAX 636u        /* 106 nodes */
 #define COLOR_LUT_VALUE_MAX 16352     /* chroma of 127.5, plus 128 */
 typedef struct { uint32_t kind, domain, grid, bytes, flags, reserved; } ColorLutBegin;
-typedef struct { uint32_t offset, bytes; uint8_t data[COLOR_LUT_CHUNK_MAX]; } ColorLutChunk;    /* whole nodes */
+typedef struct { uint32_t offset, bytes; uint8_t data[COLOR_LUT_CHUNK_MAX]; } ColorLutChunk;    /* whole nodes; of a grade: an even number of bytes */
+/* The whole data of a grade. Layout and meaning are those of z52_mipu_grade_t of z52-fxcore by Wayne-u.
+ * Linear RGB times `matrix`, each channel through its `curve`, then in YCbCr with the 32 hue sectors of the camera, sector 0
+ * from +Cb towards +Cr: Cb' = a*Cb + b*Cr, Cr' = c*Cb + d*Cr, Y' = Y + e*Cb + f*Cr. */
+enum { COLOR_LUT_GRADE_VALID = 1u, COLOR_LUT_GRADE_MONO = 2u };         /* MONO: the matrix leaves no colour */
+typedef struct {
+    int16_t matrix[9];                  /* times 1024, rows add up to 1024 */
+    uint16_t reserved0;
+    uint16_t curve[3][65];              /* 0..4095 */
+    uint16_t reserved1;
+    int16_t chroma[6][32];              /* a..f times 256; a..d within +-1024, e and f within +-512 */
+    uint32_t flags;
+} ColorLutGrade;
 typedef struct { uint32_t crc32, reserved; } ColorLutCommit;            /* CRC-32 (IEEE 802.3) of the whole table */
 typedef struct {
     uint32_t reason;                    /* COLOR_LUT_READY.. */
@@ -75,5 +94,5 @@ typedef struct {
 } ColorLutLiveStatus;
 _Static_assert(sizeof(ColorLutLive) == 8u && sizeof(ColorLutLiveStatus) == 40u, "camera.color.lut v1, live view");
 _Static_assert(sizeof(ColorLutBegin) == 24u && sizeof(ColorLutChunk) == 644u && sizeof(ColorLutCommit) == 8u &&
-               sizeof(ColorLutStatus) == 64u, "camera.color.lut v1");
+               sizeof(ColorLutStatus) == 64u && sizeof(ColorLutGrade) == 800u, "camera.color.lut v1");
 #endif

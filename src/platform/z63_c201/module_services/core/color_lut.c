@@ -1,4 +1,5 @@
 #include "color_lut.h"
+#include "lut_grade.h"
 #include "lut_live.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -13,6 +14,8 @@ static uint32_t *words;
 static LutCache cache;
 static uint32_t flags, active_crc;
 static uint32_t stage_bytes, stage_flags, stage_crc;
+static union { ColorLutGrade grade; uint8_t bytes[sizeof(ColorLutGrade)]; } coming;
+static uint32_t coming_on, graded;              /* a grade is being received; one is in use */
 typedef struct { uint64_t id, sum; uint32_t size, hash, whole, used; } Seen;
 static Seen seen[SEEN];
 static uint32_t seen_time;
@@ -28,6 +31,7 @@ static void drop_stage(void)
 {
     give(stage);
     stage = 0;
+    coming_on = 0u;
     set(&staged, 0u);
 }
 
@@ -35,7 +39,9 @@ static void stock(void)
 {
     atomic_store(&active, 0u);
     fx_lut_live_stop();
-    if (table) count(&generation);
+    (void)fx_lut_grade_set(0);
+    if (table || graded) count(&generation);
+    graded = 0u;
     give(table);
     give(words);
     table = 0;
@@ -59,6 +65,7 @@ static void open_lock(void)
 void fx_color_lut_stop(void)
 {
     atomic_store(&active, 0u);
+    (void)fx_lut_grade_set(0);
     fx_lut_live_stop();
     atomic_store(&drop, 1u);
     if (take_lock()) open_lock();
@@ -75,6 +82,18 @@ static uint32_t crc32(uint32_t crc, const uint8_t *data, uint32_t bytes)
     return ~crc;
 }
 
+static FxResult begin_grade(const ColorLutBegin *b)
+{
+    if (b->domain != COLOR_LUT_DOMAIN_PHOTO || b->grid != COLOR_LUT_GRID_GRADE) return FX_CAPABILITY;
+    if (b->flags || b->bytes != sizeof(coming)) return FX_ARGUMENT;
+    if (fx_lut_grade_place() != COLOR_LUT_READY) return FX_STATE;
+    drop_stage();
+    coming_on = 1u;
+    stage_bytes = b->bytes;
+    stage_crc = 0u;
+    return FX_OK;
+}
+
 static uint32_t size_of(uint32_t grid) { return grid * grid * grid * COLOR_LUT_NODE_BYTES; }
 
 static FxResult begin(const FxServiceRequest *q)
@@ -83,6 +102,7 @@ static FxResult begin(const FxServiceRequest *q)
     if (q->bytes != sizeof(b)) return FX_ARGUMENT;
     memcpy(&b, q->data, sizeof(b));
     if (b.reserved || (b.flags & ~(uint32_t)COLOR_LUT_SWAP_CHROMA)) return FX_ARGUMENT;
+    if (b.kind == COLOR_LUT_KIND_GRADE) return begin_grade(&b);
     if (b.kind != COLOR_LUT_KIND_3D_YCC || b.domain != COLOR_LUT_DOMAIN_PHOTO ||
         b.grid < COLOR_LUT_GRID_MIN || b.grid > COLOR_LUT_GRID_MAX) return FX_CAPABILITY;
     if (b.bytes != size_of(b.grid)) return FX_ARGUMENT;
@@ -94,6 +114,7 @@ static FxResult begin(const FxServiceRequest *q)
         if (!stage && fx_lut_live_leaving()) return FX_BUSY;        /* its memory is on the way */
     }
     if (!stage) return FX_BUDGET;
+    coming_on = 0u;
     stage->grid = b.grid;
     stage_bytes = b.bytes;
     stage_flags = b.flags;
@@ -106,11 +127,17 @@ static FxResult chunk(const FxServiceRequest *q)
 {
     ColorLutChunk c;
     const uint32_t head = (uint32_t)offsetof(ColorLutChunk, data), at = get(&staged);
-    if (!stage) return FX_STATE;
+    if (!stage && !coming_on) return FX_STATE;
     if (q->bytes < head || q->bytes > sizeof(c)) return FX_ARGUMENT;
     memcpy(&c, q->data, q->bytes);
-    if (!c.bytes || c.bytes != q->bytes - head || c.bytes % COLOR_LUT_NODE_BYTES) return FX_ARGUMENT;
+    if (!c.bytes || c.bytes != q->bytes - head || c.bytes % (coming_on ? 2u : COLOR_LUT_NODE_BYTES)) return FX_ARGUMENT;
     if (c.offset != at || c.bytes > stage_bytes - at) return FX_BOUNDS;
+    if (coming_on) {
+        memcpy(coming.bytes + at, c.data, c.bytes);
+        stage_crc = crc32(stage_crc, c.data, c.bytes);
+        set(&staged, at + c.bytes);
+        return FX_OK;
+    }
     LutNode *node = stage->node + at / COLOR_LUT_NODE_BYTES;
     for (uint32_t i = 0; i < c.bytes; i += COLOR_LUT_NODE_BYTES, ++node) {
         for (uint32_t k = 0; k < 3u; ++k) {
@@ -126,15 +153,39 @@ static FxResult chunk(const FxServiceRequest *q)
     return FX_OK;
 }
 
+/* The table ends first: no photo gets both. */
+static FxResult commit_grade(void)
+{
+    if (!fx_lut_grade_valid(&coming.grade)) { drop_stage(); return FX_INTEGRITY; }
+    if (fx_lut_grade_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    const int was_table = table != 0;
+    const FxResult r = fx_lut_grade_set(&coming.grade);
+    if (r != FX_OK) return r;                   /* FX_BUSY: all of it is still here */
+    atomic_store(&active, 0u);
+    if (was_table) fx_lut_live_stop();
+    give(table);
+    give(words);
+    table = 0;
+    words = 0;
+    graded = 1u;
+    active_crc = stage_crc;
+    drop_stage();
+    count(&generation);
+    return FX_OK;
+}
+
 static FxResult commit(const FxServiceRequest *q)
 {
     ColorLutCommit c;
     if (q->bytes != sizeof(c)) return FX_ARGUMENT;
     memcpy(&c, q->data, sizeof(c));
     if (c.reserved) return FX_ARGUMENT;
-    if (!stage) return FX_STATE;
+    if (!stage && !coming_on) return FX_STATE;
     if (get(&staged) != stage_bytes || c.crc32 != stage_crc) { drop_stage(); return FX_INTEGRITY; }
+    if (coming_on) return commit_grade();
     if (fx_color_lut_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    (void)fx_lut_grade_set(0);
+    graded = 0u;
     fx_lut_live_pause();
     give(table);
     table = stage;
@@ -152,6 +203,44 @@ static FxResult commit(const FxServiceRequest *q)
     return FX_OK;
 }
 
+static FxResult live_grade(const FxServiceRequest *q, FxServiceReply *a)
+{
+    ColorLutLive v;
+    LutGradeCount n;
+    if (q->bytes != sizeof(v)) return FX_ARGUMENT;
+    memcpy(&v, q->data, sizeof(v));
+    if (v.on > 1u || v.reserved) return FX_ARGUMENT;
+    fx_lut_grade_live(v.on != 0u);
+    fx_lut_grade_count(&n);
+    const ColorLutLiveStatus s = {.reason = fx_lut_grade_place(), .on = v.on, .built = 1u, .total = 1u, .frames = n.frames};
+    memcpy(a->data, &s, sizeof(s));
+    a->bytes = (uint32_t)sizeof(s);
+    return FX_OK;
+}
+
+static ColorLutStatus status(void)
+{
+    ColorLutStatus s = {
+        .reason = fx_color_lut_place(), .kinds = 1u << COLOR_LUT_KIND_3D_YCC, .domains = COLOR_LUT_DOMAIN_PHOTO,
+        .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = active_crc, .active_grid = table ? table->grid : 0u,
+        .generation = get(&generation), .staged = get(&staged),
+        .cache_bytes = words ? LUT_CACHE_WORDS(CACHE_BITS) * 4u : 0u,
+        .applied = get(&applied), .repeated = get(&repeated), .skipped = get(&skipped), .skip = get(&last_skip),
+        .last_format = get(&last_format), .last_size = get(&last_size), .last_us = get(&last_us),
+    };
+    if (fx_lut_grade_place() == COLOR_LUT_READY) s.kinds |= 1u << COLOR_LUT_KIND_GRADE;
+    if (graded) {
+        LutGradeCount n;
+        fx_lut_grade_count(&n);
+        s.active_grid = COLOR_LUT_GRID_GRADE;
+        s.applied = n.photos;
+        s.skipped = n.skipped;
+        s.skip = n.skip;
+        s.repeated = s.last_format = s.last_size = s.last_us = 0u;
+    }
+    return s;
+}
+
 FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     (void)owner;
@@ -163,16 +252,10 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
     else if (op == COLOR_LUT_STAGE_CHUNK) r = chunk(q);
     else if (op == COLOR_LUT_COMMIT) r = commit(q);
     else if (op == COLOR_LUT_RESTORE) { stock(); drop_stage(); }
+    else if (op == COLOR_LUT_LIVE && graded) r = live_grade(q, a);
     else if (op == COLOR_LUT_LIVE) r = fx_lut_live_call(table, get(&generation), q, a);
     if (r == FX_OK && op != COLOR_LUT_STAGE_CHUNK && op != COLOR_LUT_LIVE) {
-        const ColorLutStatus s = {
-            .reason = fx_color_lut_place(), .kinds = 1u << COLOR_LUT_KIND_3D_YCC, .domains = COLOR_LUT_DOMAIN_PHOTO,
-            .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = active_crc, .active_grid = table ? table->grid : 0u,
-            .generation = get(&generation), .staged = get(&staged),
-            .cache_bytes = words ? LUT_CACHE_WORDS(CACHE_BITS) * 4u : 0u,
-            .applied = get(&applied), .repeated = get(&repeated), .skipped = get(&skipped), .skip = get(&last_skip),
-            .last_format = get(&last_format), .last_size = get(&last_size), .last_us = get(&last_us),
-        };
+        const ColorLutStatus s = status();
         memcpy(a->data, &s, sizeof(s));
         a->bytes = (uint32_t)sizeof(s);
     }
