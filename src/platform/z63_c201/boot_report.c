@@ -111,10 +111,10 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
     for (uint32_t i = 0u; i < ROW_SEEN; ++i)
         number(names[i], atomic_load(&row_seen[i]));
     const uint32_t n = atomic_load(&screen_at);
-    put("\nscreens (state/screen/shooting/i menu):");
+    put("\nscreens (state/screen/shooting/page/i menu):");
     for (uint32_t i = n > SCREENS ? n - SCREENS : 0u; i < n; ++i) {
         const uint64_t v = atomic_load(&screens[i % SCREENS]);
-        number(" ", v >> 56 & 127u); hex("/", v >> 32 & 65535u); number("/", v >> 48 & 255u); hex("/", (uint32_t)v);
+        number(" ", v >> 56 & 127u); hex("/", v >> 32 & 65535u); number("/", v >> 48 & 255u); hex("/", (uint32_t)v >> 1); number("/", v & 1u);
     }
     put("\n");
 }

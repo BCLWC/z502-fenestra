@@ -4,8 +4,18 @@
 #define FENESTRA_Z50II_IMENU_ROW_H
 #include "core/display_scene.h"
 
-/* In pixels of the camera's 1024 x 768 screen layer: as wide as the camera's own rows, straight above their title. */
-enum { ROW_X = 224u, ROW_Y = 494u, ROW_W = 576u, ROW_H = 57u, ROW_TEXT = 48u };
+enum { ROW_TEXT = 48u, ROW_WIDEST = 720u };
+
+/* The camera has the menu twice: small in the 1024 x 768 layer of the viewfinder, and from edge to edge in the
+ * 720 x 480 layer of the rear screen. The row is as wide as the camera's own two and stands above their title. */
+typedef struct {
+    uint16_t x, y, w, h, text_y;
+    uint8_t line_y, line_a, mark_u, mark_v;         /* the camera's own colours there */
+    uint16_t side;                                  /* clear pixels beside the menu that are looked at, 0: none */
+    uint16_t lines[3], glass, clear[2];             /* where its lines, its dark title and clear lines are, 0: none */
+} RowPlace;
+extern const RowPlace row_finder, row_screen;
+const RowPlace *row_place(const DsLayer *l);        /* 0: neither of the two layers */
 
 typedef struct {
     uint8_t shown, focus;
@@ -23,4 +33,6 @@ void row_erase(const DsLayer *l, const RowScene *s);
 extern const uint32_t fx_z502_imenu_title;           /* text number of the title while the user is on the row */
 /* z63_c201/module_services/display_scene.c calls it when the camera puts a finished layer buffer on the screen */
 void fx_z502_imenu_row_layer(uint64_t unit);
+/* there too: like ds_cam_layer(), and also the layer of the rear screen */
+int fx_z502_imenu_layer(uint64_t unit, DsLayer *l);
 #endif

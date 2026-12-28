@@ -1322,7 +1322,8 @@ def _z50ii_imenu_row_defines(spec, original=None):
         'key_fn': 0x4045afdc, 'draw_fn': 0x404d9ce4, 'widget_fn': 0x403a44e0, 'mark_fn': 0x403ff3a4,
         'text_fn': 0x403ff35c, 'surface_fn': 0x4039de18, 'state': 0xa02841f20, 'cursor': 0xa0344b4d8,
         'widgets': 0xa0344b0e0, 'surface': 0xa0344b0a8, 'surface_fixed': 0xa0344b0d0,
-        'page_stack': 0xa033f8e18, 'screen': 0x59, 'page': 0x668,
+        'page_stack': 0xa033f8e18, 'screen': 0x59, 'page': 0x668, 'page_lcd': 0x61d,
+        'lcd_width': 720, 'lcd_height': 480,
     }
     if set(row) != set(values) or any(type(v) not in (int, str) or int(str(v), 0) != values[k] for k, v in row.items()):
         raise ValueError('invalid i menu row profile')
@@ -1350,6 +1351,9 @@ def _z50ii_imenu_row_defines(spec, original=None):
         (0x4039de18, 36, 'dce0ca0b213c8f7417b240c0f30326fba285fd049251149afa44e08710ee18da'),  # which surface
         (0x403e3464, 44, 'df23de132c1d6509de475dd9837eba623af8a03103fb6dee8da0922236e0e0a9'),  # page on top
         (0x403f27b8, 44, 'f348ab6034fdce143ed13186dedf135e24c714c628e6200c31ec5b6e77e5741b'),  # last entry of a stack
+        (0x404fa9f8, 148, '31a92d03f435a37578e11230d073eb6408abc9c00d2e279264929eacd39e8604'),  # which table of pages: viewfinder or rear screen
+        (0x429cae8c, 8, '9b93a45bacba78324261585d594ad2bf5a95d64d089b2083339540dafd6f7c6c'),  # the i menu's page on the rear screen
+        (0x429cb27c, 8, '129bba3ba7f3514d9b4e6e1d8cb9af1e27d791093f18359db255b10d0ebedbf5'),  # the i menu's page in the viewfinder
     )
     if original is not None:
         for address, length, digest in evidence:

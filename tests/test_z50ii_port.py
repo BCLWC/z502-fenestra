@@ -657,7 +657,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         bcf._z50ii_imenu_row_defines(spec, data)
-        for at in (0x40457f40, 0x4045afdc, 0x43956e70, 0x404d6160, 0x404d9ce4, 0x404e2d18, 0x4032f214):
+        for at in (0x40457f40, 0x4045afdc, 0x43956e70, 0x404d6160, 0x404d9ce4, 0x404e2d18, 0x4032f214, 0x404fa9f8, 0x429cae8c, 0x429cb27c):
             changed = bytearray(data)
             changed[at - BASE] ^= 1
             with self.subTest(at=hex(at)), self.assertRaisesRegex(ValueError, 'i menu row preimage'):

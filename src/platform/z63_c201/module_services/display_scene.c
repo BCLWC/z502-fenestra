@@ -31,21 +31,24 @@ static uint8_t *plane(uint64_t at, uint32_t bytes)
     return (uint8_t *)(uintptr_t)fw_view(at, bytes);
 #endif
 }
-static int layer_of(uint64_t u, DsLayer *l)
+static int layer_sized(uint64_t u, DsLayer *l, uint32_t width, uint32_t height, uint32_t colour, uint32_t alpha)
 {
-    const uint32_t size = WIDTH | (HEIGHT << 16);
+    const uint32_t size = width | (height << 16);
     if (!fw_register(u + 0x2200u) || !fw_register(u + 0x2600u)) return 0;
     if ((reg(u + 0x2200u) & 7u) != Z63_DS_FORMAT || reg(u + 0x2204u) != size || reg(u + 0x2400u) != size) return 0;
     if (!(reg(u + 0x2640u) & 1u) || reg(u + 0x2600u)) return 0;
-    if ((reg(u + 0x2580u) & 0xffffu) != Z63_DS_COLOUR_STRIDE ||
-        (reg(u + 0x25c0u) & 0xffffu) != Z63_DS_ALPHA_STRIDE) return 0;
+    if ((reg(u + 0x2580u) & 0xffffu) != colour ||
+        (reg(u + 0x25c0u) & 0xffffu) != alpha) return 0;
     const uint64_t c = reg(u + 0x2440u) | ((uint64_t)(reg(u + 0x2444u) & 15u) << 32);
     const uint64_t a = reg(u + 0x2500u) | ((uint64_t)(reg(u + 0x2504u) & 15u) << 32);
     if (c < Z63_DS_BUS || a < Z63_DS_BUS) return 0;
-    if (c < a + Z63_DS_ALPHA_STRIDE * HEIGHT && a < c + Z63_DS_COLOUR_STRIDE * HEIGHT) return 0;
-    *l = (DsLayer){plane(c - Z63_DS_BUS, Z63_DS_COLOUR_STRIDE * HEIGHT),
-                   plane(a - Z63_DS_BUS, Z63_DS_ALPHA_STRIDE * HEIGHT), Z63_DS_COLOUR_STRIDE, Z63_DS_ALPHA_STRIDE};
+    if (c < a + alpha * height && a < c + colour * height) return 0;
+    *l = (DsLayer){plane(c - Z63_DS_BUS, colour * height), plane(a - Z63_DS_BUS, alpha * height), colour, alpha};
     return l->colour && l->alpha;
+}
+static int layer_of(uint64_t u, DsLayer *l)
+{
+    return layer_sized(u, l, WIDTH, HEIGHT, Z63_DS_COLOUR_STRIDE, Z63_DS_ALPHA_STRIDE);
 }
 int ds_cam_layer(uint64_t unit, DsLayer *l)
 {
@@ -58,6 +61,19 @@ int ds_cam_layer(uint64_t unit, DsLayer *l)
     }
     return 0;
 }
+
+#ifdef Z502_IMENU_KEY_SITE
+/* The rear screen of the Z50II has a smaller layer than its viewfinder, in the same display unit. */
+int fx_z502_imenu_layer(uint64_t unit, DsLayer *l);
+int fx_z502_imenu_layer(uint64_t unit, DsLayer *l)
+{
+    enum { W = Z502_IMENU_LCD_WIDTH, H = Z502_IMENU_LCD_HEIGHT };
+    if (ds_cam_layer(unit, l)) return 1;
+    const uint64_t u = unit ? unit : Z63_DS_REAR;
+    if (u != Z63_DS_REAR || !fw_register(u + 0x2100u) || (reg(u + 0x2100u) & 3u) != 3u) return 0;
+    return layer_sized(u, l, W, H, W * 2u, W);
+}
+#endif
 
 typedef struct { uint16_t x0, y0, x1, y1; } Window;
 static Window window_at(uint64_t at)

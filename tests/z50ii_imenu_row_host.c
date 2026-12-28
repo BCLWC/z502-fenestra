@@ -89,12 +89,13 @@ uintptr_t fx_test_stock(uint64_t at)
 }
 
 /* ---- the layer: three buffers in turn ---- */
-enum { W = 1024, H = 768 };
-static uint8_t colour[3][W * H * 2], alpha[3][W * H], clean_c[W * H * 2], clean_a[W * H], blank_a[W * H];
+enum { FULL = 1024 * 768 };
+static uint32_t W = 1024, H = 768;
+static const RowPlace *at = &row_finder;
+static uint8_t colour[3][FULL * 2], alpha[3][FULL], clean_c[FULL * 2], clean_a[FULL], blank_a[FULL];
 static uint32_t front;
-const uint16_t ds_cam_width = W, ds_cam_height = H;
 static int layer_ok = 1;
-int ds_cam_layer(uint64_t unit, DsLayer *l)
+int fx_z502_imenu_layer(uint64_t unit, DsLayer *l)
 {
     (void)unit;
     if (!layer_ok) return 0;
@@ -112,8 +113,29 @@ static void flip(int how)       /* 0: the next buffer as it was; 1: drawn anew; 
     fx_z502_imenu_row_layer(Z63_DS_REAR);
 }
 static int clean(uint32_t b) { return !memcmp(colour[b], clean_c, sizeof clean_c) && !memcmp(alpha[b], clean_a, sizeof clean_a); }
-static int row_there(void) { return alpha[front][(ROW_Y + 1) * W + ROW_X + 9] == 240; }
-static int row_marked(void) { return alpha[front][(ROW_Y + 5) * W + ROW_X + 9] == 255; }
+static uint32_t dot(uint32_t x, uint32_t y) { return (at->y + y) * W + at->x + x; }
+static int row_there(void) { return alpha[front][dot(9, 1)] == at->line_a && colour[front][dot(8, 1) * 2] == at->line_y; }
+static int row_marked(void) { return alpha[front][dot(9, 5)] == 255; }
+static void fill(uint32_t y0, uint32_t y1, uint32_t x0, uint32_t x1, uint8_t a)
+{
+    for (uint32_t y = y0; y < y1; ++y) memset(clean_a + y * W + x0, a, x1 - x0);
+}
+static void bright(uint32_t y, uint32_t v) { for (uint32_t x = at->x & ~1u; x < (uint32_t)at->x + at->w; ++x) clean_c[(y * W + x) * 2 - (x & 1)] = (uint8_t)v; }
+static void restore(void) { for (uint32_t i = 0; i < 3; ++i) { memcpy(colour[i], clean_c, sizeof clean_c); memcpy(alpha[i], clean_a, sizeof clean_a); } }
+/* the camera's picture of the menu, as measured on both screens */
+static void screen(const RowPlace *p)
+{
+    at = p; W = p == &row_screen ? 720 : 1024; H = p == &row_screen ? 480 : 768;
+    grid_page = p == &row_screen ? 0x061d0005u : 0x06680005u;
+    surface_kind = p == &row_screen ? 1 : 4;
+    memset(clean_c, 0, sizeof clean_c); memset(clean_a, 0, sizeof clean_a);
+    for (uint32_t i = 0; i < W * H / 2; ++i) clean_c[i * 4 + 2] = clean_c[i * 4 + 3] = 128;
+    if (p == &row_screen) {
+        fill(280, 426, 0, 720, 128); fill(428, 476, 610, 712, 200); fill(236, 262, 215, 505, 255);
+        for (uint32_t y = 280; y <= 424; y += 72) { bright(y, 209); bright(y + 1, 209); }
+    } else { fill(552, 717, 224, 800, 128); bright(658, 211); }
+    restore();
+}
 
 /* ---- the module ---- */
 static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *data, uint32_t bytes, FxServiceReply *a)
@@ -152,20 +174,20 @@ static uint32_t key(uint32_t k)     /* 0: the firmware got it, else what the row
 static void open_menu(void) { menu_state[0] = 0; menu_state[1] = 0x59; stack.count = 2; cursor = 0; fx_z502_imenu_draw(); flip(1); }
 static void close_menu(void) { stack.count = 1; }
 
-int main(void)
+static void camera(void)
 {
-    for (uint32_t i = 0; i < W * H / 2; ++i) clean_c[i * 4 + 2] = clean_c[i * 4 + 3] = 128;
-    for (uint32_t i = 0; i < W * H; ++i) if (i / W >= 552 && i / W < 717 && i % W >= 224 && i % W < 800) clean_a[i] = 128;
-    for (uint32_t x = 224; x < 800; ++x) clean_c[(658 * W + x) * 2 - (x & 1)] = 211;
-    memset(blank_a, 0, sizeof blank_a);
-    for (uint32_t i = 0; i < 3; ++i) { memcpy(colour[i], clean_c, sizeof clean_c); memcpy(alpha[i], clean_a, sizeof clean_a); }
     pages[0] = P(live_page); pages[1] = P(grid_page); pages[2] = P(strip_page);
     stack.size = 8; stack.room = 32; stack.count = 1; stack.list = P(pages); stack_at = P(stack);
     title_entry[0] = P(title.number); records[0][0] = P(title_entry);
     for (uint32_t i = 0; i < 12; ++i) { cell[i].number = 100 + i; cell_entry[i][1] = P(cell[i].number); records[i + 1][0] = P(cell_entry[i]); }
     screen_of[1] = P(records); widgets_at = P(screen_of);
     key_route = draw_route = 0x97000000u; layer_route = 0x17000000u;
+}
 
+static void run(void)
+{
+    const uint32_t before = atomic_load(&steps);
+    close_menu(); cursor = 0;
     /* without a module everything is the firmware's */
     open_menu();
     assert(!key(KEY_UP) && cell[0].marked && !row_there() && clean(front));
@@ -202,7 +224,7 @@ int main(void)
     /* the last of several quick steps, when they have ended */
     assert(key(KEY_RIGHT) == 0x101 && key(SUB_RIGHT) == 0x101 && key(DIAL_FIRST + 1u) == 0x101 && cursor == 0);
     wait_ms(300); assert(ask_for(0, 0).flags == FX_IMENU_ROW_FOCUS);
-    wait_ms(100); r = ask_for(0, 0); assert(r.flags & FX_IMENU_ROW_CHOSEN && r.item == 3 && r.steps == 3);
+    wait_ms(100); r = ask_for(0, 0); assert(r.flags & FX_IMENU_ROW_CHOSEN && r.item == 3 && r.steps == before + 3);
     assert(!strcmp((fx_z502_imenu_row_tick(), shown.name), "Item 3 ..."));
     assert(!(ask_for(3, 1).flags & FX_IMENU_ROW_CHOSEN)); assert(!(ask_for(3, 0).flags & FX_IMENU_ROW_CHOSEN));
     fx_z502_imenu_row_tick(); assert(!strcmp(shown.name, "Item 3"));
@@ -254,11 +276,11 @@ int main(void)
     /* the camera's own marks on that place stay, before and after */
     flip(1);
     close_menu(); fx_z502_imenu_row_tick();
-    for (uint32_t b = 0; b < 3; ++b) memset(&alpha[b][(ROW_Y + 20) * W + ROW_X + 100], 0x77, 40);
+    for (uint32_t b = 0; b < 3; ++b) memset(&alpha[b][dot(100, 20)], 0x77, 40);
     open_menu(); flip(0);
-    alpha[front][(ROW_Y + 30) * W + ROW_X + 100] = 0x66;        /* drawn later, over the row */
+    alpha[front][dot(100, 30)] = 0x66;        /* drawn later, over the row */
     close_menu(); fx_z502_imenu_row_tick();
-    assert(alpha[front][(ROW_Y + 20) * W + ROW_X + 100] == 0x77 && alpha[front][(ROW_Y + 30) * W + ROW_X + 100] == 0x66);
+    assert(alpha[front][dot(100, 20)] == 0x77 && alpha[front][dot(100, 30)] == 0x66);
 
     /* the lock is taken: the display task leaves, the next tick does it */
     open_menu(); key(KEY_UP); assert(try_lock());
@@ -280,6 +302,45 @@ int main(void)
         const DsLayer l = {colour[0], alpha[0], W * 2, W};
         row_paint(&l, &s); assert(!clean(0)); row_erase(&l, &s); assert(clean(0));
     }
+}
+
+/* the camera goes over to its other screen while the row is there: the old buffers are left alone */
+static void change(const RowPlace *from, const RowPlace *to)
+{
+    screen(from); open_menu();
+    assert(dispatch(FX_RESOURCE_ATTACH, 5, 0, 0, 0, 0) == FX_OK && list(3, 1, 0, 3) == FX_OK);
+    fx_z502_imenu_row_tick(); assert(row_there());
+    screen(to); flip(0); assert(row_there());
+    for (int i = 0; i < 9; ++i) { flip(i % 3); assert(row_there()); }
+    close_menu(); fx_z502_imenu_row_tick(); assert(clean(0) && clean(1) && clean(2) && !atomic_load(&painted));
+    screen(from); open_menu(); assert(row_there());
+    screen(to); close_menu(); flip(0); assert(clean(0) && clean(1) && clean(2) && !atomic_load(&painted));
+    assert(dispatch(FX_RESOURCE_DETACH, 5, 0, 0, 0, 0) == FX_OK);
+}
+
+/* on the rear screen: the menu half drawn, or something else with a line at one of the places */
+static void not_the_menu(void)
+{
+    screen(&row_screen);
+    const DsLayer l = {colour[0], alpha[0], W * 2, W};
+    assert(row_menu_here(&l));
+    static const uint32_t line[] = {280, 352, 424}, gap[] = {278, 426};
+    for (uint32_t i = 0; i < 3; ++i) {
+        alpha[0][line[i] * W + 704] = 0; assert(!row_menu_here(&l)); restore();
+        colour[0][(line[i] * W + 320) * 2] = 20; assert(!row_menu_here(&l)); restore();
+    }
+    for (uint32_t i = 0; i < 2; ++i) { alpha[0][gap[i] * W + 160] = 90; assert(!row_menu_here(&l)); restore(); }
+    const DsLayer other = {colour[0], alpha[0], 1280, 640};
+    assert(!row_menu_here(&other));
+}
+
+int main(void)
+{
+    camera();
+    screen(&row_finder); run();
+    screen(&row_screen); run();
+    change(&row_finder, &row_screen); change(&row_screen, &row_finder);
+    not_the_menu();
     puts("i menu row: OK");
     return 0;
 }

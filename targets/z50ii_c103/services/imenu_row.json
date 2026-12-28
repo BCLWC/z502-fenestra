@@ -31,7 +31,10 @@
       "surface_fixed": "0xa0344b0d0",
       "page_stack": "0xa033f8e18",
       "screen": 89,
-      "page": 1640
+      "page": 1640,
+      "page_lcd": 1565,
+      "lcd_width": 720,
+      "lcd_height": 480
     }
   }
 }

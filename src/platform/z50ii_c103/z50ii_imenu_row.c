@@ -33,9 +33,10 @@ static _Atomic uint32_t painted, again;
 static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_order_acquire); }
 static void unlock(void) { atomic_store_explicit(&lock, 0u, memory_order_release); }
 
-/* The two rows of the photo i menu are on the screen, with nothing above them. */
-static int grid_here(void)
+/* The two rows of the photo i menu are on the screen, with nothing above them. *page: what is on top */
+static int grid_here(uint32_t *page)
 {
+    *page = 0u;
     if (FW_AT(uint32_t, Z502_IMENU_STATE) != 0u || FW_AT(uint32_t, Z502_IMENU_STATE + 4u) != Z502_IMENU_SCREEN ||
         FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u) return 0;
     const uint64_t stack = FW_AT(uint64_t, Z502_IMENU_PAGE_STACK);
@@ -48,13 +49,15 @@ static int grid_here(void)
     p = fw_view(list + (count - 1u) * 8u, 8u);
     if (!p) return 0;
     p = fw_view(*(const volatile uint64_t *)(const volatile void *)p, 4u);
-    return p && *(const volatile uint32_t *)(const volatile void *)p >> 16 == Z502_IMENU_PAGE;
+    if (p) *page = *(const volatile uint32_t *)(const volatile void *)p >> 16;
+    return *page == Z502_IMENU_PAGE || *page == Z502_IMENU_PAGE_LCD;      /* in the viewfinder, on the rear screen */
 }
 static int grid_open(void)
 {
-    const int open = grid_here();
+    uint32_t page;
+    const int open = grid_here(&page);
     fx_z502_boot_report_screen(FW_AT(uint32_t, Z502_IMENU_STATE), FW_AT(uint32_t, Z502_IMENU_STATE + 4u),
-                               FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN), (uint32_t)open);
+                               FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN), page << 1 | (uint32_t)open);
     return open;
 }
 
@@ -85,11 +88,12 @@ static void clear(const DsLayer *l, const RowScene *s)
     /* the camera may have copied a buffer that still had an earlier picture of the row */
     for (uint32_t i = 0u; i < OLD; ++i) if (memcmp(&old[i], s, sizeof *s)) row_erase(l, &old[i]);
 }
-static void clear_all(void)
+/* now: the layer in use, if it is known. Buffers of the other screen are left alone: the memory may be its by now. */
+static void clear_all(const DsLayer *now)
 {
     for (uint32_t i = 0u; i < BUFFERS; ++i) {
         if (!buffers[i].scene.shown) continue;
-        clear(&buffers[i].layer, &buffers[i].scene);
+        if (!now || now->alpha_stride == buffers[i].layer.alpha_stride) clear(&buffers[i].layer, &buffers[i].scene);
         buffers[i].scene.shown = 0u;
     }
     atomic_store(&painted, 0u);
@@ -100,21 +104,24 @@ static void refresh(uint64_t unit, int finished)
     RowScene s;
     DsLayer l;
     scene_now(&s);
+    const int known = (s.shown || atomic_load(&painted)) && fx_z502_imenu_layer(unit, &l);
     if (s.shown) {
-        if (!ds_cam_layer(unit, &l)) return;
+        if (!known) return;
         if (!row_menu_here(&l)) memset(&s, 0, sizeof s);
     }
     if (memcmp(&s, &shown, sizeof s)) {
         if (shown.shown) { old[old_at] = shown; old_at = (old_at + 1u) % OLD; }
         shown = s;
     }
-    if (!s.shown) { clear_all(); return; }
+    if (!s.shown) { clear_all(known ? &l : 0); return; }
+    for (uint32_t i = 0u; i < BUFFERS; ++i)         /* the camera went over to its other screen */
+        if (buffers[i].layer.alpha_stride != l.alpha_stride) buffers[i].scene.shown = 0u;
     uint32_t at = BUFFERS;
     for (uint32_t i = 0u; i < BUFFERS; ++i) {
         if (buffers[i].scene.shown && buffers[i].layer.colour == l.colour && buffers[i].layer.alpha == l.alpha) { at = i; break; }
         if (!buffers[i].scene.shown && at == BUFFERS) at = i;
     }
-    if (at == BUFFERS) { clear_all(); at = 0u; }
+    if (at == BUFFERS) { clear_all(&l); at = 0u; }
     if (!finished && buffers[at].scene.shown && !memcmp(&buffers[at].scene, &s, sizeof s)) return;
     if (buffers[at].scene.shown) clear(&l, &buffers[at].scene);
     buffers[at].layer = l;
