@@ -17,9 +17,24 @@ const FxRawPrecaptureLimits fx_raw_precapture_limits = {
 _Static_assert(Z502_PC_LEDGER >= 40u && Z502_PC_LEDGER <= 64u, "raw_precapture ledger size");
 
 /* ---- the firmware's memory, but only where it is mapped, writable and ours to read ---- */
+static int in_range(uint64_t at, uint64_t bytes, uint64_t lo, uint64_t hi)
+{
+    return bytes != 0u && at >= lo && at < hi && bytes <= hi - at;
+}
+
 static int in_mem(uint64_t at, uint64_t bytes)
 {
-    return at >= Z502_PC_RAM_LO && at < Z502_PC_RAM_HI && bytes <= Z502_PC_RAM_HI - at;
+    return in_range(at, bytes, Z502_PC_RAM_LO, Z502_PC_RAM_HI) ||
+           in_range(at, bytes, Z502_PC_EXT_LO, Z502_PC_EXT_HI) ||
+           in_range(at, bytes, Z502_PC_EXT_LO + Z502_PC_EXT_ALIAS,
+                    Z502_PC_EXT_HI + Z502_PC_EXT_ALIAS);
+}
+
+static inline void pc_barrier(void)
+{
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    __asm__ volatile("dmb ish" ::: "memory");
+#endif
 }
 
 static const volatile uint8_t *readable(uint64_t at, uint64_t bytes)
@@ -126,9 +141,15 @@ static int read_frame(uint64_t r, FxRawPrecaptureFrame *f)
     if (f->records > Z502_PC_RECORDS_MAX) return 0;
     uint32_t raw = 0u;
     for (uint32_t i = 0u; i < f->records; ++i) {
-        uint32_t rec;
-        if (!rd32(r + Z502_PC_R_REC_OFF + (uint64_t)i * Z502_PC_REC_STRIDE, &rec)) return 0;
+        const uint64_t grp = r + Z502_PC_R_REC_OFF + (uint64_t)i * Z502_PC_REC_STRIDE;
+        uint32_t rec, cnt = 0u;
+        if (!rd32(grp, &rec)) return 0;
         if ((rec & 0xfu) == Z502_PC_RAW_MEMBER_ID) raw = 1u;
+        if (rd32(grp - 4u, &cnt) && cnt == 2u) {
+            uint32_t rec1;
+            if (!rd32(grp + 4u, &rec1)) return 0;
+            if ((rec1 & 0xfu) == Z502_PC_RAW_MEMBER_ID) raw = 1u;
+        }
     }
     f->raw_member = raw;
     if (!f->m || !readable(f->m, Z502_PC_M_VIEW) || !rd32(f->m, &f->kind) ||
@@ -210,7 +231,7 @@ static int read_preview(uint64_t s, uint32_t src, uint32_t dst, Preview *pv)
         !rd32(yd + 0x10u, &w3) || !rd32(yd + 0x14u, &w4)) return 0;
     if (w0 | w1 | w2 | w3 | w4) return 0;
     if ((uint32_t)word != Z502_PC_JPEG_TYPE || !len || len > cap) return 0;
-    if (ptr < Z502_PC_RAM_LO || ptr >= Z502_PC_RAM_HI || len > Z502_PC_RAM_HI - ptr) return 0;
+    if (!in_mem(ptr, len)) return 0;
     pv->cap = cap;
     pv->len = len;
     pv->word = word;
@@ -223,8 +244,9 @@ static void write_preview(const Preview *pv)
 {
     *(volatile uint64_t *)(void *)(pv->dst + 8u) = pv->word;
     *(volatile uint32_t *)(void *)(pv->dst + 0u) = pv->cap;
-    *(volatile uint64_t *)(void *)(pv->dst + 16u) = pv->ptr;
     *(volatile uint32_t *)(void *)(pv->dst + 24u) = pv->len;
+    pc_barrier();
+    *(volatile uint64_t *)(void *)(pv->dst + 16u) = pv->ptr;
 }
 
 static int fill_still(uint64_t r, uint64_t m, uint64_t e)
@@ -257,11 +279,14 @@ static int fill_still(uint64_t r, uint64_t m, uint64_t e)
         if (!read_preview(s, k_src[i], k_dst[i], &pv[i])) return 0;
     *(volatile uint64_t *)(void *)(to + 0u) = desc;
     *(volatile uint64_t *)(void *)(to + 8u) = (uint64_t)wh;
-    *(volatile uint64_t *)(void *)(to + 16u) = pay;
     *(volatile uint32_t *)(void *)(to + 24u) = (uint32_t)cbr;
+    pc_barrier();
+    *(volatile uint64_t *)(void *)(to + 16u) = pay;
+    pc_barrier();
     for (uint32_t i = 0u; i < 3u; ++i) write_preview(&pv[i]);
     if (!tag) *(volatile uint32_t *)(void *)tag_at = Z502_PC_M_TAG_VAL;
     if (!crop) *(volatile uint64_t *)(void *)crop_at = Z502_PC_M_CROP_VAL;
+    pc_barrier();
     return 1;
 }
 

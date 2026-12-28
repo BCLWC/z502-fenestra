@@ -456,6 +456,11 @@
 #define Z502_PC_RAM_LO            MS_U64(0xa00000000)
 #define Z502_PC_RAM_HI            MS_U64(0xa40000000)
 #endif
+#ifndef Z502_PC_EXT_LO
+#define Z502_PC_EXT_LO            MS_U64(0x840000000)
+#define Z502_PC_EXT_HI            MS_U64(0x900000000)
+#define Z502_PC_EXT_ALIAS         MS_U64(0x400000000)
+#endif
 #define FX_Z502_MS_RAW_PRECAPTURE 18u
 
 /* --- camera.af.models (Z50II C1.03; overridden by _z50ii_af_models_defines) --- */

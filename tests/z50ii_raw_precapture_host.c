@@ -44,11 +44,15 @@ enum { MAX_FRAMES = 48u, NEG = MAX_FRAMES - 1u };
 #define PAYLOAD (ARENA_BASE + 0x78000u)
 #define PVBUF(i) (ARENA_BASE + 0x74000u + (uint64_t)(i) * 0x1000u)
 #define OUTSIDE_VA UINT64_C(0x70000000)
+#define EXT_VA UINT64_C(0x850000000)
+#define ALIAS_VA UINT64_C(0xc50000000)
 #define UNMAPPED_VA (ARENA_BASE + 0x100000u)
 #define WH5600 ((3728u << 16) | 5600u)
 #define ACR_BOX UINT64_C(0x0e8815d000080010)
 
 static _Alignas(16) uint8_t arena[0x90000];
+static _Alignas(16) uint8_t ext_buf[0x4000];
+static _Alignas(16) uint8_t alias_buf[0x4000];
 static uint32_t hsfc_mode;
 static uint32_t route[11], route_stock[11];
 static uint8_t outside[0x100];
@@ -81,6 +85,8 @@ const volatile uint8_t *fx_test_view(uint64_t at_va, uint64_t bytes)
     for (unsigned i = 0; i < 11u; ++i)
         if (at_va == sites[i] && bytes == 4u) return (const uint8_t *)&route[i];
     if (at_va >= OUTSIDE_VA && at_va + bytes <= OUTSIDE_VA + sizeof(outside)) return outside + (at_va - OUTSIDE_VA);
+    if (at_va >= EXT_VA && at_va + bytes <= EXT_VA + sizeof(ext_buf)) return ext_buf + (at_va - EXT_VA);
+    if (at_va >= ALIAS_VA && at_va + bytes <= ALIAS_VA + sizeof(alias_buf)) return alias_buf + (at_va - ALIAS_VA);
     return 0;
 }
 
@@ -726,6 +732,65 @@ int main(void)
     assert(keep_frame(40) == 0u && stock.keep_calls == 0u && get64(SP(40)) == E(40));
     w.keeps++;
     expect(RAW_PRECAPTURE_READY);
+
+    /* ---- 8c. EXPEED 7 external DDR (0x840..0x900) & cached alias (0xc40..0xd00) + 2-member group ---- */
+    {
+        /* Free 1 slot from the 40-entry ledger first (restore + fill frame 40). */
+        reset_stock(); stock.timer_ret = 0x9ac0u;
+        clear_slot(40); assert(restore_frame(40) == stock.timer_ret);
+        reset_stock(); stock.fill_ret = 1u; assert(fill_frame(40) == 1u);
+        w.restores++; w.fills++; w.inflight--;
+
+        /* Place m and s in cached alias (0xc50000000), payload and preview buffers in external DDR (0x850000000),
+         * and RAW member nibble in the 2nd slot (k=1) of a 2-member group. */
+        memset(ext_buf, 0, sizeof(ext_buf));
+        memset(alias_buf, 0, sizeof(alias_buf));
+        const uint64_t ext_m = ALIAS_VA + 0x100u;
+        const uint64_t ext_s = ALIAS_VA + 0x1000u;
+        const uint64_t ext_pay = EXT_VA + 0x200u;
+        const uint64_t ext_pv0 = EXT_VA + 0x1000u;
+        const uint64_t ext_pv1 = EXT_VA + 0x2000u;
+        const uint64_t ext_pv2 = EXT_VA + 0x3000u;
+        setup_frame(41, 0);
+        put64(REQ(41) + 0x18u, ext_m);
+        put64(REQ(41) + 0x20u, ext_m + Z502_PC_M_Q_OFF);
+        uint32_t kind = Z502_PC_M_KIND_OK, qual = Z502_PC_M_QUAL_IDLE;
+        memcpy(alias_buf + 0x100u, &kind, 4u);
+        memcpy(alias_buf + 0x100u + Z502_PC_M_QUAL_OFF, &qual, 4u);
+        put64(R(41) + Z502_PC_R_M_OFF, ext_m);
+        put64(R(41) + Z502_PC_R_S_OFF, ext_s);
+        put32(R(41) + Z502_PC_R_CNT_OFF, 1u);
+        put32(R(41) + Z502_PC_R_REC_OFF - 4u, 2u); /* group count = 2 */
+        put32(R(41) + Z502_PC_R_REC_OFF, 0x11u);   /* k=0: JPEG */
+        put32(R(41) + Z502_PC_R_REC_OFF + 4u, 0x22u); /* k=1: RAW */
+        put64(E(41) + Z502_PC_E_PAY_OFF, ext_pay);
+        const uint32_t src_off[3] = {Z502_PC_S_SRC_0, Z502_PC_S_SRC_1, Z502_PC_S_SRC_2};
+        const uint64_t pv_ptr[3] = {ext_pv0, ext_pv1, ext_pv2};
+        for (unsigned i = 0u; i < 3u; ++i) {
+            uint8_t *ys = alias_buf + 0x1000u + src_off[i];
+            uint32_t cap = 0x800u, len = 0x400u;
+            uint64_t word = (uint64_t)Z502_PC_JPEG_TYPE | ((uint64_t)0x04000600u << 32);
+            memcpy(ys - 8u, &cap, 4u);
+            memcpy(ys + 0u, &word, 8u);
+            memcpy(ys + 8u, &pv_ptr[i], 8u);
+            memcpy(ys + 0x10u, &len, 4u);
+        }
+        reset_stock(); stock.mark_ret = 0x4100u;
+        assert(mark_frame(41, 2u) == 0x4100u && stock.mark_qual == 1u);
+        w.marks++; w.inflight++;
+        reset_stock();
+        assert(keep_frame(41) == 0u && stock.keep_calls == 0u && get64(SP(41)) == E(41));
+        w.keeps++;
+        reset_stock(); stock.timer_ret = 0x9ac1u;
+        clear_slot(41); assert(restore_frame(41) == 0x9ac1u);
+        reset_stock(); stock.fill_ret = 1u;
+        assert(fill_frame(41) == 1u);
+        uint64_t out_pay = 0u;
+        memcpy(&out_pay, alias_buf + 0x1000u + Z502_PC_S_DESC_OFF + 16u, 8u);
+        assert(out_pay == ext_pay);
+        w.restores++; w.fills++; w.inflight--;
+        expect(RAW_PRECAPTURE_READY);
+    }
 
     /* ---- 9. final rollback ---- */
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
