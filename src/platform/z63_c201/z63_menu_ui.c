@@ -257,35 +257,31 @@ static FxNativePage *build_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     return &fs->own_menu.page;
 }
 
-static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
+/* Each of the two buffers has its own page ID, and Previous/Next go to the other one. The camera ignores a row that
+ * leads to the page it is on, so with one ID for both the list stayed on its first page. */
+static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs, uint32_t which) {
+    const uint32_t other = which ? Z63_PAGE_LIST : Z63_PAGE_LIST_ALT;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     uint32_t back = fs->menu2.list_parent ? fs->menu2.list_parent : FX_PORT_FENESTRA_ID;
     FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, back);
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = 0u, start = fs->menu2.list_page * Z63_LIST_PAGE_ITEMS;
     if (start > 0u)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_PREV, Z63_ROW_LIST_PREV, 0u, 0u, (uintptr_t)list_prev_action, Z63_PAGE_LIST};
+        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_PREV, Z63_ROW_LIST_PREV, 0u, 0u, (uintptr_t)list_prev_action, other};
     for (uint32_t i = start; i < sl->list_total && i < start + Z63_LIST_PAGE_ITEMS && n < FX_NATIVE_ROWS - 1u; ++i)
         entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_BASE + i, Z63_ROW_LIST_BASE + i, 0u, 0u, (uintptr_t)list_item_action, profile.stay};
     if (start + Z63_LIST_PAGE_ITEMS < sl->list_total)
-        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, Z63_PAGE_LIST};
+        entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, other};
     if (!n)
         entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_LIST_BACK, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     uint32_t title_id = Z63_TEXT_M2_BASE + fs->menu2.list_slot_idx * Z63_TEXT_M2_STRIDE;
     uintptr_t cb[5];
     fill_callbacks(cb);
-    const FxNativePage *cur = fx_port_hal()->ui.current_page();
-    uint8_t cur_idx = atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u;
-    uint8_t next_idx = (uint8_t)(cur_idx ^ 1u);
-    if (&fs->list_menus[next_idx].page == cur) {
-        if (&fs->list_menus[cur_idx].page == cur) return 0;
-        next_idx = cur_idx;
-    }
-    FxNativeMenu *menu = &fs->list_menus[next_idx];
+    FxNativeMenu *menu = &fs->list_menus[which];
     memset(menu, 0, sizeof(*menu));
-    if (fx_native_menu_build(menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
+    if (fx_native_menu_build(menu, &profile, which ? Z63_PAGE_LIST_ALT : Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
         return 0;
-    atomic_store_explicit(&fs->list_active, next_idx, memory_order_release);
+    atomic_store_explicit(&fs->list_active, (uint8_t)which, memory_order_release);
     atomic_store_explicit(&fs->list_built, 1u, memory_order_release);
     return &menu->page;
 }
@@ -344,11 +340,15 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         *handled = 1;
         return fs->own_built ? &fs->own_menu.page : build_own_page(s, fs);
     }
-    if (id == Z63_PAGE_LIST) {
+    if (id == Z63_PAGE_LIST || id == Z63_PAGE_LIST_ALT) {
         *handled = 1;
-        if (atomic_load_explicit(&fs->list_built, memory_order_acquire))
-            return &fs->list_menus[atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u].page;
-        return build_list_page(s, fs);
+        const uint32_t which = id == Z63_PAGE_LIST_ALT;
+        FxNativePage *page = &fs->list_menus[which].page;
+        if (atomic_load_explicit(&fs->list_built, memory_order_acquire) &&
+            (atomic_load_explicit(&fs->list_active, memory_order_acquire) & 1u) == which)
+            return page;
+        /* never rebuild what is on the screen: it stays until the other page has opened */
+        return fx_port_hal()->ui.current_page() == page ? page : build_list_page(s, fs, which);
     }
     if (id == Z63_PAGE_ABOUT) {
         *handled = 1;

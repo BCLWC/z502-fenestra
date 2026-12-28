@@ -69,9 +69,16 @@ static uint32_t worker_period_ms(const FxPortModuleWorker *w,const FxPlatformOwn
     uint32_t live=owner?atomic_load_explicit(&owner->period_ms,memory_order_acquire):0u;
     return live?live:(w->entry.period_ms?w->entry.period_ms:FX_MODULE_PERIOD_DEFAULT);
 }
+/* The budget is wall time: it runs on while the camera's own tasks have the processor. A module that is over it is
+ * gone until the next start, and 100 ms were too few now and then while the camera starts. A module that has not
+ * asked for a time of its own therefore gets more here; one that hangs is still ended. */
+#define WORKER_USUAL_BUDGET_MS 1000u
+_Static_assert(WORKER_USUAL_BUDGET_MS<=FX_MODULE_BUDGET_MAX,"the session takes no more");
 static uint32_t worker_budget_ms(const FxPortModuleWorker *w,const FxPlatformOwner *owner) {
     uint32_t live=owner?atomic_load_explicit(&owner->budget_ms,memory_order_acquire):0u;
-    return live?live:(w->entry.budget_ms?w->entry.budget_ms:FX_MODULE_BUDGET_DEFAULT);
+    if(live)return live;
+    uint32_t own=w->entry.budget_ms;
+    return own && own!=FX_MODULE_BUDGET_DEFAULT?own:WORKER_USUAL_BUDGET_MS;
 }
 static int worker_init_session(FxPortModuleWorker *w,FxPlatformOwner *platform) {
     if(platform->accounting) {

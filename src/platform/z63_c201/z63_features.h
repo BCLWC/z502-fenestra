@@ -14,6 +14,7 @@
 #define Z63_PAGE_ABOUT      0x7016u
 #define Z63_PAGE_CAT_ASSIST 0x7017u
 #define Z63_PAGE_CAT_DEBUG  0x7018u
+#define Z63_PAGE_LIST_ALT   0x7019u   /* list_menus[1]; Z63_PAGE_LIST is list_menus[0] */
 
 /* Row IDs for Z6III main menu and About page. */
 #define Z63_ROW_MASTER      0x7e01u
