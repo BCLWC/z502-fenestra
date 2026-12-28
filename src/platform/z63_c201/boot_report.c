@@ -154,10 +154,10 @@ static void save(void)
 /* ---- the tasks of the firmware ---- */
 /* C 1.03: the kernel's own data with the task blocks in it. A block: +0x10 its record, +0x18 state, +0x20 the block of its
  * processor, +0x28 the saved stack pointer; a record: +0x20 bytes and +0x28 address of the stack. */
-#define KERNEL UINT64_C(0xa04b40000)
-#define KERNEL_END UINT64_C(0xa04b78000)
-#define BLOCKS UINT64_C(0xa04b44a68)
-#define BLOCK_MARK UINT64_C(0xa04b418e8)          /* in the first one */
+#define KERNEL ((uint64_t)Z502_TASKS_KERNEL)
+#define KERNEL_END ((uint64_t)Z502_TASKS_KERNEL_END)
+#define BLOCKS ((uint64_t)Z502_TASKS_BLOCKS)
+#define BLOCK_MARK ((uint64_t)Z502_TASKS_MARK)      /* in the first one */
 enum { BLOCK = 0x78u, TASKS = 309u, PIECE = 16384u, STILL_S = 12u, DUMPS = 12u, PAGE_BYTES = 0x60u };
 typedef struct { uint64_t at; uint32_t bytes, none; } Piece;           /* what follows it, and where that was */
 typedef struct { uint8_t *data; uint32_t used, failed; int32_t fd; } Out;
