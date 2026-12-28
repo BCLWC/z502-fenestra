@@ -104,6 +104,9 @@ uint32_t fx_test_rec_beep_play(uint32_t sound_id, TestCb cb) {
 
 void fx_test_rec_beep_delay(uint32_t ms) {
     delay_ms_total += ms;
+    /* The loader can run while StartMovieRec waits for the audio task. */
+    fx_z63_module_services_tick();
+    if (play_async_mode == 3u) audio_busy = 0u;
     if (pending_cb && play_async_mode == 1u) {
         TestCb cb = pending_cb;
         uint32_t ev[2] = {pending_sound_id, 0u};
@@ -287,6 +290,16 @@ int main(void) {
     play_async_mode = 2u;
     assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
     assert(query_status().skipped == 1u);
+    play_async_mode = 0u;
+
+    /* A dropped request can leave the player idle without a completion. */
+    const uint32_t before_ms = delay_ms_total, before_cmd = movie_cmd_calls;
+    const uint32_t starts = query_status().start_plays;
+    play_async_mode = 3u;
+    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
+    assert(movie_cmd_calls == before_cmd + 1u && delay_ms_total - before_ms == 175u);
+    assert(query_status().start_plays == starts && query_status().skipped == 2u);
+    pending_cb = 0;
     play_async_mode = 0u;
 
     /* Any unpatched route or unmapped RAM reports ready=0 and refuses ops. */
