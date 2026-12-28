@@ -1054,7 +1054,7 @@ static uint32_t test_obj_dispatch(void *o, void *a, void *b) {
 static uint32_t test_device(uint32_t x) { (void)x; return 0u; }
 static void test_rect(uint32_t a, uint32_t b, uint32_t c, void *o) { (void)a;(void)b;(void)c; memset(o, 0, 8u); }
 static uint32_t test_empty(const void *r) { (void)r; return 1u; }
-void test_submit(void *c, uint32_t a, uint32_t b) { (void)c; (void)a; (void)b; assert(g_locked == 1); ++g_submit_calls; }
+void test_submit(void *c, uint32_t a, uint32_t b) { (void)c; (void)a; (void)b; assert(g_locked == 0); ++g_submit_calls; }
 
 static FxPortHal g_hal;
 const FxPortHal *fx_port_hal(void) { return &g_hal; }
