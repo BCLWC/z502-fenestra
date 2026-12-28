@@ -123,6 +123,7 @@ typedef struct {
     uint64_t enabled_mask, armed_mask, failed_rollback_mask;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
+    uint32_t save_wait; /* loader passes left before a failed save is tried again */
     int32_t last_result;
     FxZ63GateEventRing events;
 } FxZ63GateState;
