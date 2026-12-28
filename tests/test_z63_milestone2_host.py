@@ -57,7 +57,8 @@ static uint32_t mock_rename(const char *a, const char *b) { (void)a; (void)b; re
 
 FxPortState *fx_port_state(void) { return &g_port; }
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
-void fx_port_release(void *p) { free(p); }
+static int g_released;
+void fx_port_release(void *p) { ++g_released; free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
@@ -277,9 +278,22 @@ static void test_menu2(void) {
     memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
 
-    /* DETACH cleans up slots & frees list buffer */
+    /* DETACH cleans up slots. The GUI task may still be drawing a label it looked up before, so the list buffer
+     * stays with the slot, is cleared for its next user, and is released only when the menu is torn down. */
+    const uint16_t (*drawn)[FX_Z63_MENU2_LIST_LABEL_UTF16] =
+        (const uint16_t (*)[FX_Z63_MENU2_LIST_LABEL_UTF16])g_fs.menu2.slots[0].list_labels;
+    int released = g_released;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
-    assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
+    assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_total && g_released == released);
+    assert(drawn[1][0] == 'B');
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &own, 100u, &cookie, 0, 0) == FX_OK);
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    q.bytes = sizeof(row); memcpy(q.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 100u, &cookie, &q, &a) == FX_OK && a.value[0] == 1u);
+    assert(g_fs.menu2.slots[0].list_labels == (void *)drawn && drawn[1][0] == 0u && g_released == released);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 100u, &cookie, 0, 0) == FX_OK);
+    fx_z63_menu_svc_free(&g_fs);
+    assert(!g_fs.menu2.slots[0].list_labels && g_released == released + 1);
 }
 
 static void test_file_and_callbacks(void) {

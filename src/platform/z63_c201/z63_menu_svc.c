@@ -13,6 +13,8 @@
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG))
 
+#define Z63_MENU2_LABEL_BYTES (FX_Z63_MENU2_LIST_MAX * FX_Z63_MENU2_LIST_LABEL_UTF16 * 2u)
+
 static int id_eq(const char *a, const char *b) {
     for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
         if (a[i] != b[i]) return 0;
@@ -25,17 +27,22 @@ static int place_ok(uint32_t place) {
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
 }
 
-static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
-    FxZ63Menu2Slot *sl = &m->slots[idx];
+/* The GUI task looks labels up without the lock and draws from the pointer it got, so a slot keeps its label buffer
+ * when its module goes away. fx_z63_menu_svc_free() releases it after the menu is uninstalled. */
+static void reset_slot(FxZ63Menu2Slot *sl) {
     uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16] = sl->list_labels;
     sl->in_use = 0u;
     sl->list_total = 0u;
-    sl->list_labels = 0;
     atomic_thread_fence(memory_order_release);
-    if (labels) fx_port_release(labels);
+    memset(sl, 0, sizeof(*sl));
+    sl->list_labels = labels;
+}
+
+static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
+    FxZ63Menu2Slot *sl = &m->slots[idx];
     if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + 64u)
         m->gate_used &= ~(UINT64_C(1) << (sl->gate_code - Z63_MENU2_GATE_BASE));
-    memset(sl, 0, sizeof(*sl));
+    reset_slot(sl);
 }
 
 static uint32_t alloc_gate_code(FxZ63Menu2State *m) {
@@ -56,8 +63,12 @@ void fx_z63_menu_svc_init(FxZ63FeatureState *fs) {
 
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     if (!fs) return;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
-        if (fs->menu2.slots[i].in_use) free_slot(&fs->menu2, i);
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (sl->in_use) free_slot(&fs->menu2, i);
+        if (sl->list_labels) fx_port_release(sl->list_labels);
+        sl->list_labels = 0;
+    }
 }
 
 static int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
@@ -187,7 +198,8 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         return FX_BUDGET;
     }
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
-    memset(sl, 0, sizeof(*sl));
+    reset_slot(sl);
+    if (sl->list_labels) memset(sl->list_labels, 0, Z63_MENU2_LABEL_BYTES);
     sl->owner = owner ? owner->owner : 0u;
     sl->generation = owner ? owner->generation : 0u;
     sl->token = token;
@@ -264,7 +276,7 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
         return FX_STALE;
     }
     if (!chunk.total) {
-        /* Keep list_labels allocated until free_slot() so concurrent GUI lookups never UAF. */
+        /* list_labels stays allocated, see reset_slot(). */
         sl->list_total = 0u;
         sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
         atomic_thread_fence(memory_order_release);
@@ -272,13 +284,12 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
         return FX_OK;
     }
     if (!sl->list_labels) {
-        uint32_t bytes = FX_Z63_MENU2_LIST_MAX * FX_Z63_MENU2_LIST_LABEL_UTF16 * 2u;
-        sl->list_labels = fx_port_allocate(bytes);
+        sl->list_labels = fx_port_allocate(Z63_MENU2_LABEL_BYTES);
         if (!sl->list_labels) {
             menu2_unlock(&fs->menu2);
             return FX_BUDGET;
         }
-        memset(sl->list_labels, 0, bytes);
+        memset(sl->list_labels, 0, Z63_MENU2_LABEL_BYTES);
     }
     for (uint32_t i = 0u; i < chunk.count; ++i) {
         memcpy(sl->list_labels[chunk.offset + i], chunk.labels[i], sizeof(chunk.labels[i]));
@@ -348,7 +359,7 @@ static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwne
             menu2_unlock(&fs->menu2);
             return FX_STALE;
         }
-        /* Keep list_labels allocated until free_slot() so concurrent GUI lookups never UAF. */
+        /* list_labels stays allocated, see reset_slot(). */
         sl->list_total = 0u;
         sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
         atomic_thread_fence(memory_order_release);
