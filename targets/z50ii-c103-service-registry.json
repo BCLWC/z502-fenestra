@@ -155,8 +155,8 @@
       "version": 1,
       "symbol": "fx_z502_raw_precapture_service",
       "header": "port_raw_precapture.h",
-      "status": "in_progress",
-      "owner_branch": "z50ii-raw-precapture-20261227"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/raw_precapture.json"
     },
     {
       "slot": 19,

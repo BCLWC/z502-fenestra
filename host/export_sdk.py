@@ -100,6 +100,7 @@ PUBLIC_PORT_HEADERS = (
     'port_orientation.h',
     'port_photo_finish.h',
     'port_power_status.h',
+    'port_raw_precapture.h',
     'port_rec_beep.h',
     'port_record_sound.h',
     'port_scene_view.h',

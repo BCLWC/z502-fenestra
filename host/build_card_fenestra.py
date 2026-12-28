@@ -876,6 +876,185 @@ def _z50ii_rec_beep_defines(spec, original=None):
               0x2a1f03e0, 0xd65f03c0)
     return defines
 
+_RAW_PRECAPTURE_DEFINES = (
+    ('mode_addr', 'Z502_PC_MODE_ADDR'), ('mode_c15', 'Z502_PC_MODE_C15'), ('mode_c30', 'Z502_PC_MODE_C30'),
+    ('stock_mark', 'Z502_PC_STOCK_MARK'), ('stock_keep', 'Z502_PC_STOCK_KEEP'),
+    ('stock_timer', 'Z502_PC_STOCK_TIMER'), ('stock_fill', 'Z502_PC_STOCK_FILL'),
+    ('stock_pre_count', 'Z502_PC_STOCK_PRE_COUNT'),
+    ('req_m_offset', 'Z502_PC_REQ_M_OFF'), ('req_q_offset', 'Z502_PC_REQ_Q_OFF'), ('req_view', 'Z502_PC_REQ_VIEW'),
+    ('m_kind_ok', 'Z502_PC_M_KIND_OK'), ('m_q_offset', 'Z502_PC_M_Q_OFF'),
+    ('m_qual_offset', 'Z502_PC_M_QUAL_OFF'), ('m_qual_raw', 'Z502_PC_M_QUAL_RAW'),
+    ('m_qual_idle', 'Z502_PC_M_QUAL_IDLE'), ('m_tag_offset', 'Z502_PC_M_TAG_OFF'),
+    ('m_tag_val', 'Z502_PC_M_TAG_VAL'), ('m_crop_offset', 'Z502_PC_M_CROP_OFF'),
+    ('m_crop_val', 'Z502_PC_M_CROP_VAL'), ('m_sel_offset', 'Z502_PC_M_SEL_OFF'),
+    ('m_sel_refuse', 'Z502_PC_M_SEL_REFUSE'), ('m_view', 'Z502_PC_M_VIEW'),
+    ('r_e_offset', 'Z502_PC_R_E_OFF'), ('r_m_offset', 'Z502_PC_R_M_OFF'),
+    ('r_s_offset', 'Z502_PC_R_S_OFF'), ('r_cnt_offset', 'Z502_PC_R_CNT_OFF'),
+    ('r_rec_offset', 'Z502_PC_R_REC_OFF'), ('r_view', 'Z502_PC_R_VIEW'),
+    ('rec_stride', 'Z502_PC_REC_STRIDE'), ('raw_member_id', 'Z502_PC_RAW_MEMBER_ID'),
+    ('records_max', 'Z502_PC_RECORDS_MAX'), ('e_desc_offset', 'Z502_PC_E_DESC_OFF'),
+    ('e_wh_offset', 'Z502_PC_E_WH_OFF'), ('e_payload_offset', 'Z502_PC_E_PAY_OFF'),
+    ('e_view', 'Z502_PC_E_VIEW'), ('s_desc_offset', 'Z502_PC_S_DESC_OFF'),
+    ('s_desc_bytes', 'Z502_PC_S_DESC_BYTES'), ('s_view', 'Z502_PC_S_VIEW'),
+    ('jpeg_type', 'Z502_PC_JPEG_TYPE'), ('raw_writer_mode', 'Z502_PC_RAW_WRITER_MODE'),
+    ('dim_max', 'Z502_PC_DIM_MAX'), ('cbr_num', 'Z502_PC_CBR_NUM'), ('cbr_den', 'Z502_PC_CBR_DEN'),
+    ('cbr_align', 'Z502_PC_CBR_ALIGN'), ('ledger', 'Z502_PC_LEDGER'),
+    ('ram_lo', 'Z502_PC_RAM_LO'), ('ram_hi', 'Z502_PC_RAM_HI'),
+)
+
+
+def _z50ii_raw_precapture_defines(spec, original=None):
+    """Bind the 7 mark, keep, restore and 2 fill sites to the pre-release RAW still pipeline."""
+    rp = spec.get('raw_precapture')
+    keys = {key for key, _ in _RAW_PRECAPTURE_DEFINES} | {'s_preview_src', 's_preview_dst'}
+    if not isinstance(rp, dict) or set(rp) != keys:
+        raise ValueError('incomplete or unexpected raw_precapture block')
+    v = {}
+    for key, _ in _RAW_PRECAPTURE_DEFINES:
+        raw = rp[key]
+        if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+            raise ValueError(f'invalid raw_precapture value: {key}')
+        v[key] = int(raw, 0) if isinstance(raw, str) else raw
+
+    def words3(key):
+        raw = rp[key]
+        if not isinstance(raw, list) or len(raw) != 3:
+            raise ValueError(f'invalid raw_precapture preview list: {key}')
+        out = [int(x, 0) if isinstance(x, str) and not isinstance(x, bool) else x for x in raw]
+        if any(isinstance(x, bool) or not isinstance(x, int) or x < 8 or x % 4 for x in out):
+            raise ValueError(f'invalid raw_precapture preview offset: {key}')
+        return out
+
+    src, dst = words3('s_preview_src'), words3('s_preview_dst')
+    profile = TARGETS['z50ii-c103']
+    ram_lo, ram_hi = profile['ddr_range']
+    base, end = BASE, BASE + profile['bytes']
+    if (v['ram_lo'], v['ram_hi']) != (ram_lo, ram_hi) or not (ram_lo <= v['mode_addr'] <= ram_hi - 4 and v['mode_addr'] % 4 == 0):
+        raise ValueError('invalid raw_precapture mode or RAM bounds')
+    if not (0 < v['mode_c15'] <= 0xff and 0 < v['mode_c30'] <= 0xff and v['mode_c15'] != v['mode_c30']):
+        raise ValueError('invalid raw_precapture release modes')
+    stocks = [v[key] for key in ('stock_mark', 'stock_keep', 'stock_timer', 'stock_fill', 'stock_pre_count')]
+    if len(set(stocks)) != len(stocks) or any(a < base or a > end - 4 or a % 4 for a in stocks):
+        raise ValueError('invalid raw_precapture stock function')
+    if not (40 <= v['ledger'] <= 64):
+        raise ValueError('raw_precapture ledger must hold 40..64 frames')
+    if not (1 <= v['records_max'] <= 64 and v['rec_stride'] >= 4 and v['rec_stride'] % 4 == 0 and
+            v['r_rec_offset'] + v['records_max'] * v['rec_stride'] <= v['r_m_offset'] and
+            v['r_rec_offset'] + v['records_max'] * v['rec_stride'] <= v['r_view']):
+        raise ValueError('invalid raw_precapture record layout')
+    if not (0 < v['dim_max'] <= 0xffff and v['cbr_num'] > 0 and v['cbr_den'] > 0 and
+            0 <= v['cbr_align'] < 1 << 32 and v['cbr_align'] & 0x1ff == 0):
+        raise ValueError('invalid raw_precapture dimension or capacity limits')
+    if not (0 <= v['raw_member_id'] <= 15 and v['m_kind_ok'] > 0 and v['m_qual_raw'] != v['m_qual_idle'] and
+            v['m_qual_raw'] < 16 and v['m_qual_idle'] < 16 and v['m_sel_refuse'] > 0 and v['m_tag_val'] > 0 and
+            v['jpeg_type'] > 0 and v['raw_writer_mode'] > 0):
+        raise ValueError('invalid raw_precapture constants')
+    offsets = [v[key] for key, _ in _RAW_PRECAPTURE_DEFINES if key.endswith('_offset')] + [v['req_view'], v['m_view'], v['r_view'], v['e_view'], v['s_view']]
+    if any(x < 0 or x % 4 for x in offsets) or v['req_q_offset'] != v['req_m_offset'] + 8 or v['req_view'] < v['req_q_offset'] + 8:
+        raise ValueError('invalid raw_precapture request layout')
+    if (v['m_view'] < max(v['m_qual_offset'] + 4, v['m_tag_offset'] + 4, v['m_crop_offset'] + 8, v['m_sel_offset'] + 4) or
+            v['r_view'] < max(v['r_m_offset'] + 8, v['r_e_offset'] + 8, v['r_s_offset'] + 8, v['r_cnt_offset'] + 4) or
+            v['e_view'] < max(v['e_desc_offset'] + 8, v['e_wh_offset'] + 4, v['e_payload_offset'] + 8) or
+            v['s_view'] < max(v['s_desc_offset'] + v['s_desc_bytes'] + 3, max(src) + 0x14, max(dst) + 0x18) or
+            v['s_desc_bytes'] < 28 or len(set(src)) != 3 or len(set(dst)) != 3 or dst != sorted(dst)):
+        raise ValueError('invalid raw_precapture structure view')
+
+    marks, keep, restore, fill, sites = {}, [], [], [], set()
+    for row in spec.get('routes', []):
+        symbol = str(row.get('symbol', ''))
+        if not symbol.startswith('fx_z502_precapture_'):
+            continue
+        site, word = int(row['site'], 0), int(row['before'], 0)
+        if (row.get('link') is not True or row.get('call_gate') or site < base or site > end - 4 or site % 4
+                or site in sites or not 0 <= word < 1 << 32):
+            raise ValueError(f'invalid raw_precapture route at {site:#x}')
+        sites.add(site)
+        if symbol.startswith('fx_z502_precapture_mark_gate_'):
+            suffix = symbol.removeprefix('fx_z502_precapture_mark_gate_')
+            if not suffix.isdigit() or not 0 <= int(suffix) < 7 or int(suffix) in marks:
+                raise ValueError(f'invalid raw_precapture mark route at {site:#x}')
+            marks[int(suffix)] = row
+            dest = v['stock_mark']
+        elif symbol == 'fx_z502_precapture_keep_gate':
+            keep.append(row); dest = v['stock_keep']
+        elif symbol == 'fx_z502_precapture_restore_gate':
+            restore.append(row); dest = v['stock_timer']
+        elif symbol == 'fx_z502_precapture_fill_gate':
+            fill.append(row); dest = v['stock_fill']
+        else:
+            raise ValueError(f'invalid raw_precapture route at {site:#x}')
+        if branch(site, dest, True) != struct.pack('<I', word):
+            raise ValueError(f'raw_precapture stock branch mismatch at {site:#x}')
+    if (sorted(marks) != list(range(7)) or len(keep) != 1 or len(restore) != 1 or len(fill) != 2 or len(sites) != 11):
+        raise ValueError('incomplete raw_precapture routes')
+    fill.sort(key=lambda row: int(row['site'], 0))
+
+    defines = ['FX_Z502_RAW_PRECAPTURE=1']
+    for i in range(7):
+        defines.extend((f'Z502_PC_MARK_SITE_{i}={int(marks[i]["site"], 0):#x}',
+                        f'Z502_PC_MARK_STOCK_{i}={int(marks[i]["before"], 0):#x}'))
+    defines.extend((f'Z502_PC_KEEP_SITE={int(keep[0]["site"], 0):#x}', f'Z502_PC_KEEP_STOCK={int(keep[0]["before"], 0):#x}',
+                    f'Z502_PC_RESTORE_SITE={int(restore[0]["site"], 0):#x}',
+                    f'Z502_PC_RESTORE_STOCK={int(restore[0]["before"], 0):#x}'))
+    for i, row in enumerate(fill):
+        defines.extend((f'Z502_PC_FILL_SITE_{i}={int(row["site"], 0):#x}', f'Z502_PC_FILL_STOCK_{i}={int(row["before"], 0):#x}'))
+    for i in range(3):
+        defines.extend((f'Z502_PC_S_SRC_{i}={src[i]:#x}', f'Z502_PC_S_DST_{i}={dst[i]:#x}'))
+    for key, macro in _RAW_PRECAPTURE_DEFINES:
+        defines.append(f'{macro}={v[key]:#x}' if isinstance(rp[key], str) else f'{macro}={v[key]}')
+    if original is None:
+        return defines
+
+    def read(at, size):
+        if at < base or at + size > base + len(original):
+            raise ValueError(f'raw_precapture preimage mismatch at {at:#x}')
+        return original[at - base:at - base + size]
+
+    def check(at, *want):
+        for i, word in enumerate(want):
+            addr = at + 4 * i
+            if read(addr, 4) != struct.pack('<I', word):
+                raise ValueError(f'raw_precapture preimage mismatch at {addr:#x}')
+
+    for row in (*marks.values(), *keep, *restore, *fill):
+        check(int(row['site'], 0), int(row['before'], 0))
+    for i, checks in enumerate((
+            ((-0x34, 0x910003e0), (-0x18, 0x91099108), (-4, 0xf90013e8), (4, 0x2f00e5e0)),
+            ((-0x34, 0x910023e0), (-0x18, 0x91099108), (-4, 0xf90017e8)),
+            ((-0x130, 0x910992d8), (-0x120, 0xf900abf8), (-0x14, 0x9104c3e0), (-4, 0xb90163f3)),
+            ((-0x30, 0xf94037e8), (-0x2c, 0xa914dfe8), (-0x14, 0x9104c3e0), (-8, 0xb9000274), (-4, 0xb90163f4)),
+            ((-0x94, 0x910992c9), (-0x78, 0xa9145be8), (-0x74, 0xf900abe9), (-8, 0x9104c3e0), (-4, 0xaa1603e2)),
+            ((-0x30, 0x910992c8), (-0x28, 0x9104c3e0), (-0xc, 0xf900abe8), (-4, 0xb90163ea)),
+            ((-0x6c, 0x910023e0), (-0x20, 0x91099109), (-0xc, 0xf90017e9), (4, 0xd29ebb89)))):
+        site = int(marks[i]['site'], 0)
+        for offset, word in checks:
+            check(site + offset, word)
+    ks, rs = int(keep[0]['site'], 0), int(restore[0]['site'], 0)
+    check(ks - 0xc, 0xf972b268)
+    check(ks - 8, 0xb5000088, 0xf942a2e0)
+    check(ks + 4, 0xf902a2ff, 0x910003e0)
+    check(rs + 4, 0x910023e0)
+    for row, head in zip(fill, ((0x8b1b0e88, 0xf9425282, 0xaa1403e1, 0xf9425503, 0x2a0003f5),
+                                (0x8b1c0e88, 0xf9425282, 0xaa1403e1, 0xf9426503, 0x2a0003f6))):
+        site = int(row['site'], 0)
+        check(site - 0x10, *head[:4])
+        check(site + 4, head[4])
+    check(v['stock_mark'], 0xd10103ff, 0xa9015bf7, 0xa90253f5, 0xa9037bf3, 0xaa0003f3, 0xd287db16, 0xf2a079d6, 0xb9400a68)
+    check(v['stock_keep'], 0x17ffe47a, 0x7100041f)
+    check(v['stock_timer'], 0xb201f3e8, 0xd53be029, 0xf2955568, 0x9bc87d28, 0xd344fd08, 0xf9000008, 0xd65f03c0)
+    check(v['stock_fill'], 0xa9bc63f9, 0xa9015bf7, 0xa90253f5, 0xa9037bf3, 0xaa0103f5, 0xaa0403f3, 0xaa0303f6, 0xf942caa8)
+    check(v['stock_pre_count'], 0xd28f4908, 0xf2a079c8, 0xf2c00148, 0xf2e00008, 0xb9400108, 0x51000d08, 0x71000d1f, 0x54000568)
+    load = struct.unpack('<4I', read(v['stock_pre_count'], 16))
+    mode = 0
+    for i, word in enumerate(load):
+        if ((word >> 29) & 3) != (2 if i == 0 else 3) or ((word >> 21) & 3) != i or (word & 31) != 8:
+            raise ValueError(f'raw_precapture mode load differs at {v["stock_pre_count"]:#x}')
+        mode |= ((word >> 5) & 0xffff) << (16 * i)
+    if mode != v['mode_addr']:
+        raise ValueError('raw_precapture mode address differs from the stock frame count table')
+    return defines
+
+
 def _z50ii_h265_quality_defines(spec, original=None):
     """Pin Z50II C 1.03 H.265 rate table, row-copy tail route, callers, and HEVC L6.1 caps."""
     hq = spec['h265_quality']
@@ -1005,6 +1184,7 @@ def _load_module_service_routes(target, original):
         _z50ii_wav_shutter_defines(spec, original)
         _z50ii_rec_beep_defines(spec, original)
         _z50ii_h265_quality_defines(spec, original)
+        _z50ii_raw_precapture_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
     return out
 
@@ -1246,6 +1426,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
         port_defines.extend(_z50ii_h265_quality_defines(spec, original))
+        port_defines.extend(_z50ii_raw_precapture_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
@@ -1382,6 +1563,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/z502_quality.c',
+        'src/platform/z63_c201/module_services/raw_precapture.c',
+        'src/platform/z63_c201/module_services/core/raw_precapture.c',
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/core/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',

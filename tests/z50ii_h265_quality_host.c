@@ -19,6 +19,8 @@ const FxZ63ModuleService fx_z502_color_lut_service = {0};
 void fx_lut_live_tick(void) {}
 const FxZ63ModuleService fx_z502_rec_beep_service = {0};
 void fx_z502_rec_beep_tick(void) {}
+const FxZ63ModuleService fx_z502_raw_precapture_service = {0};
+void fx_z502_raw_precapture_tick(void) {}
 
 typedef struct {
     uint32_t codec, width_bits, height, fps_num, fps_den, u14, u18, bps, u20;
