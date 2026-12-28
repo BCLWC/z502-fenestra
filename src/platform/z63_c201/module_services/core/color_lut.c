@@ -99,6 +99,16 @@ static FxResult begin_grade(const ColorLutBegin *b)
 
 static uint32_t size_of(uint32_t grid) { return grid * grid * grid * COLOR_LUT_NODE_BYTES; }
 
+/* Photos are only slower without it. It starts empty: what it knew is about another table, or was given back. */
+static void take_cache(void)
+{
+    if (!words) words = fx_color_lut_take(LUT_CACHE_WORDS(CACHE_BITS) * 4u);
+    if (words && lut_cache_init(&cache, words, LUT_CACHE_WORDS(CACHE_BITS), CACHE_BITS) != LUT_OK) {
+        give(words);
+        words = 0;
+    }
+}
+
 static FxResult begin(const FxServiceRequest *q)
 {
     ColorLutBegin b;
@@ -115,6 +125,12 @@ static FxResult begin(const FxServiceRequest *q)
         fx_lut_live_stop();
         stage = fx_color_lut_take((uint32_t)sizeof(*stage));
         if (!stage && fx_lut_live_leaving()) return FX_BUSY;        /* its memory is on the way */
+    }
+    if (!stage && words) {  /* the next table matters more than the speed of this one; commit() takes it again */
+        give(words);
+        words = 0;
+        stage = fx_color_lut_take((uint32_t)sizeof(*stage));
+        if (!stage) take_cache();
     }
     if (!stage) return FX_BUDGET;
     coming_on = 0u;
@@ -196,11 +212,7 @@ static FxResult commit(const FxServiceRequest *q)
     set(&staged, 0u);
     flags = stage_flags;
     set(&active_crc, stage_crc);
-    if (!words) words = fx_color_lut_take(LUT_CACHE_WORDS(CACHE_BITS) * 4u);
-    if (words && lut_cache_init(&cache, words, LUT_CACHE_WORDS(CACHE_BITS), CACHE_BITS) != LUT_OK) {
-        give(words);
-        words = 0;
-    }
+    take_cache();
     count(&generation);
     atomic_store(&active, 1u);
     return FX_OK;
