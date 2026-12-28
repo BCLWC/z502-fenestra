@@ -128,7 +128,11 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.photo.finish", 1u, FX_Z63_MS_PHOTO_FINISH},
         {"camera.photo.log", 1u, FX_Z63_MS_PHOTO_LOG},
         {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
+#ifdef FX_Z502_ENGLISH_FALLBACK
+        {"camera.video.quality", 2u, FX_Z63_MS_H265_RATE},
+#else
         {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
+#endif
         {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
         {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
         {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},

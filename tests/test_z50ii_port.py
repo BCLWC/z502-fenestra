@@ -91,8 +91,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 40)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 41)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -109,7 +109,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
-                                         'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_rec_beep_')):
+                                         'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_rec_beep_', 'fx_z502_h265_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -303,13 +303,33 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_rec_beep_dispatch_and_rollback(self) -> None:
         self._run_service('rec_beep', bcf._z50ii_rec_beep_defines, ['rec_beep.c'])
 
+    def test_h265_quality_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_h265_quality_defines(spec))
+        self.assertEqual(int(defs['Z502_H265_RATE_TABLE'], 0), 0x428c0358)
+        self.assertEqual(int(defs['Z502_H265_RATE_ROWS'], 0), 61)
+        self.assertEqual(int(defs['Z502_H265_ENCODER_RET'], 0), 0x402fc4dc)
+        self.assertEqual(int(defs['Z502_H265_BUFFER_RET'], 0), 0x402fbd30)
+        self.assertEqual(int(defs['Z502_H265_GETBPS_RET'], 0), 0x402feae0)
+        self.assertEqual(defs['Z502_H265_MAX_TABLE_BPS'], '480000000u')
+        for key, val in [('max_table_bps', 500000000), ('rate_rows', 60), ('enc_state', '0x40000000')]:
+            bad = copy.deepcopy(spec)
+            bad['h265_quality'][key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_h265_quality_defines(bad)
+        self._run_service(
+            'h265_quality', bcf._z50ii_h265_quality_defines,
+            ['rewrite/h265_quality/src/z502_quality.c'],
+            flags=['-I' + str(ROOT / 'src/platform/z63_c201/module_services/rewrite/h265_quality/src')],
+        )
+
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 40)
+        self.assertEqual(len(routes), 41)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -472,10 +492,12 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[17]['spec'], 'targets/z50ii_c103/services/display_scene.json')
         self.assertEqual(slots[20]['binding'], 'camera.color.lut')
         self.assertEqual(slots[20]['status'], 'in_progress')
+        self.assertEqual(slots[14]['binding'], 'camera.video.quality')
+        self.assertEqual(slots[14]['status'], 'active')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 40)
+        self.assertEqual(len(assembled['routes']), 41)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

@@ -876,6 +876,64 @@ def _z50ii_rec_beep_defines(spec, original=None):
               0x2a1f03e0, 0xd65f03c0)
     return defines
 
+def _z50ii_h265_quality_defines(spec, original=None):
+    """Pin Z50II C 1.03 H.265 rate table, row-copy tail route, callers, and HEVC L6.1 caps."""
+    hq = spec['h265_quality']
+    routes = [r for r in spec['routes'] if r['symbol'] == 'fx_z502_h265_copy_row']
+    if len(routes) != 1 or routes[0].get('link') is not False or routes[0].get('call_gate'):
+        raise ValueError('invalid h265_quality route')
+    site, before = int(routes[0]['site'], 0), int(routes[0]['before'], 0)
+    stock_memcpy = int(hq['stock_memcpy'], 0)
+    b_word = 0x14000000 | (((stock_memcpy - site) >> 2) & 0x03ffffff)
+    if site % 4 != 0 or before != b_word:
+        raise ValueError('invalid h265_quality tail-call site or stock_memcpy')
+    table = int(hq['rate_table'], 0)
+    rows, row_bytes, rate_off = int(hq['rate_rows']), int(hq['row_bytes']), int(hq['rate_offset'])
+    buf_call = int(hq['buffer_call'], 0)
+    enc_call = int(hq['encoder_call'], 0)
+    bps_call = int(hq['get_bps_call'], 0)
+    enc_state = int(hq['enc_state'], 0)
+    mv_state = int(hq['movie_rec_state'], 0)
+    max_bps, min_bps = int(hq['max_table_bps']), int(hq['min_table_bps'])
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if (rows != 61 or row_bytes != 36 or rate_off != 28 or max_bps != 480000000 or min_bps != 10000000
+            or not (lo <= enc_state <= hi - 4 and enc_state % 4 == 0)
+            or not (lo <= mv_state <= hi - 4 and mv_state % 4 == 0)):
+        raise ValueError('invalid h265_quality parameters')
+    evidence = (
+        (0x428c0358, 2196, 'b6e4484f50bcab513aad735bf3832143198ce2668dc311ed639f4eebfb7f96c7'),
+        (0x402fb068, 40, '425c622e979e5e912aceec366109ac4286c3b8177b9431a798d81e265c5a5b36'),
+        (0x402fbd24, 20, 'bea43c6459a9d2fc26c67e9e6313151b9c5ac8a202caa8ab416f01f7297fa26f'),
+        (0x402fc4cc, 24, '3292e7efc255cb8a07ddcd8a96784086549197cf284b8e8691116d613b02b2e3'),
+        (0x402fead4, 24, '1d4a281a6a9a43f95c2cadcc0270cd37b46001266a7ac75afce948f59cf36ff3'),
+        (0x402fc490, 28, 'ce331a504b99c193fa4e69284071378dfce1965e1c4cb1fc9d867a99b9c92a68'),
+        (0x402fd250, 24, 'b45e8f20a4474dd5df178b4771ea6c22ae8aa43fc11c9ceca7cfa3eabb84dc0a'),
+        (0x40c33368, 20, '5cfe9a1e26fbef22002e176792f19d2288671e407ce1de09c4bf3db2564df01c'),
+        (0x40c333b4, 16, 'ec30a65046d7609e3ffe2412e7158b78d14867044c2ecf68c02a099159c7c56d'),
+        (0x40c33c90, 20, 'b82205c5f2a1f3259065596cc226d7f2c02f0478aac6ae75be3b2693dcf2055c'),
+        (0x40f6ea1c, 24, '70efd67fad4acfb82ac76dbc0f535b0ff6a919f5289949717e87b08298fad458'),
+        (0x40f6eb20, 56, 'c7566f0bf60fe0e689a43f3a1fad48823d5bf5942670ca6f2b103b5d69d6e9e2'),
+    )
+    if original is not None:
+        for addr, length, digest in evidence:
+            if hashlib.sha256(original[addr - BASE:addr - BASE + length]).hexdigest() != digest:
+                raise ValueError(f'h265_quality preimage mismatch at {addr:#x}')
+    return [
+        f'Z502_H265_COPY_SITE={site:#x}',
+        f'Z502_H265_COPY_STOCK={before:#x}',
+        f'Z502_H265_STOCK_MEMCPY={stock_memcpy:#x}',
+        f'Z502_H265_RATE_TABLE={table:#x}',
+        f'Z502_H265_RATE_ROWS={rows}',
+        f'Z502_H265_BUFFER_RET={buf_call + 4:#x}',
+        f'Z502_H265_ENCODER_RET={enc_call + 4:#x}',
+        f'Z502_H265_GETBPS_RET={bps_call + 4:#x}',
+        f'Z502_H265_ENC_STATE={enc_state:#x}',
+        f'Z502_H265_MOVIE_STATE={mv_state:#x}',
+        f'Z502_H265_MAX_TABLE_BPS={max_bps}u',
+        f'Z502_H265_MIN_TABLE_BPS={min_bps}u',
+    ]
+
+
 def _z50ii_display_scene_defines(spec, original=None):
     """Only C1.03 has been characterized. Pin both the parameter set and its stock evidence."""
     ds = spec.get('display_scene', {})
@@ -946,7 +1004,7 @@ def _load_module_service_routes(target, original):
         _z50ii_color_lut_defines(spec, original)
         _z50ii_wav_shutter_defines(spec, original)
         _z50ii_rec_beep_defines(spec, original)
-
+        _z50ii_h265_quality_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
     return out
 
@@ -1187,7 +1245,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_color_lut_defines(spec, original))
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
-
+        port_defines.extend(_z50ii_h265_quality_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
@@ -1323,7 +1381,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z50ii_c103/z50ii_color_lut.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
-
+        'src/platform/z63_c201/module_services/rewrite/h265_quality/src/z502_quality.c',
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/core/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',
@@ -1334,6 +1392,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         ROOT / 'src/platform/z63_c201/module_services',
         ROOT / 'src/platform/z63_c201/module_services/port_abi',
         ROOT / 'src/platform/z63_c201/module_services/core',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/common',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/h265_quality/src',
         native / 'bindings',
     ) if target == 'z50ii-c103' else ()
     port_c_sources = (

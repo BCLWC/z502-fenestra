@@ -117,10 +117,11 @@
     {
       "slot": 14,
       "binding": "camera.video.quality",
-      "version": 1,
+      "version": 2,
       "symbol": "fx_z63_h265_rate_service",
       "header": "port_video_rates.h",
-      "status": "reserved"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/h265_quality.json"
     },
     {
       "slot": 15,

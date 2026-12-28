@@ -1,0 +1,30 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "h265_quality",
+  "routes": [
+    {
+      "site": "0x402fb08c",
+      "before": "0x143d351d",
+      "link": false,
+      "symbol": "fx_z502_h265_copy_row"
+    }
+  ],
+  "section": {
+    "h265_quality": {
+      "rate_table": "0x428c0358",
+      "rate_rows": 61,
+      "row_bytes": 36,
+      "rate_offset": 28,
+      "stock_memcpy": "0x41248500",
+      "selector_entry": "0x402faf30",
+      "buffer_call": "0x402fbd2c",
+      "encoder_call": "0x402fc4d8",
+      "get_bps_call": "0x402feadc",
+      "enc_state": "0xa02fa4198",
+      "movie_rec_state": "0xa03ce8210",
+      "max_table_bps": 480000000,
+      "min_table_bps": 10000000
+    }
+  }
+}
