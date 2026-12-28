@@ -198,7 +198,7 @@ static int live(uint32_t screen, const volatile uint8_t *p, LutFrame *out)
         in.uv = in.y ? cached(uv, uv_bytes) : 0;
     }
     if (!in.y || !in.uv) { fx_lut_live_skip(COLOR_LUT_SKIP_MEMORY, size); return 0; }
-    return fx_lut_live_frame(&in, out);
+    return fx_lut_live_frame(screen, &in, out);
 }
 
 /* Takes the place of the function that shows a picture. The camera goes on with its own picture afterwards, for
@@ -208,7 +208,7 @@ uint64_t fx_z502_color_lut_show(uint32_t screen, void *post)
     LutFrame f;
     if (!fx_lut_live_on() || !live(screen, post ? fw_view((uint64_t)(uintptr_t)post, POST_BYTES) : 0, &f)) {
         const uint64_t r = show(screen, post);
-        if (fx_lut_live_leaving() && (screen == SCREEN_MONITOR || screen == SCREEN_FINDER)) fx_lut_live_replaced();
+        if (fx_lut_live_leaving() && (screen == SCREEN_MONITOR || screen == SCREEN_FINDER)) fx_lut_live_replaced(screen);
         return r;
     }
     volatile uint64_t *y = (volatile uint64_t *)(void *)((uint8_t *)post + POST_Y);

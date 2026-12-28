@@ -256,6 +256,7 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
     sl->enabled = next_en;
     memcpy(sl->options, upd.options, sizeof(upd.options));
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     return FX_OK;
 }
@@ -291,14 +292,18 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
         }
         memset(sl->list_labels, 0, Z63_MENU2_LABEL_BYTES);
     }
+    int changed = sl->list_total != chunk.total || sl->list_selected != chunk.selected;
     for (uint32_t i = 0u; i < chunk.count; ++i) {
+        chunk.labels[i][FX_Z63_MENU2_LIST_LABEL_UTF16 - 1u] = 0u;
+        if (!memcmp(sl->list_labels[chunk.offset + i], chunk.labels[i], sizeof(chunk.labels[i]))) continue;
+        changed = 1;
         memcpy(sl->list_labels[chunk.offset + i], chunk.labels[i], sizeof(chunk.labels[i]));
-        sl->list_labels[chunk.offset + i][FX_Z63_MENU2_LIST_LABEL_UTF16 - 1u] = 0u;
     }
     atomic_thread_fence(memory_order_release);
     sl->list_total = chunk.total;
     sl->list_selected = chunk.selected;
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    if (changed) atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     return FX_OK;
 }

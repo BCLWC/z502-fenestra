@@ -47,14 +47,17 @@ static void number_at(void *base, uint32_t at_, uint32_t v) { memcpy((uint8_t *)
 /* one live view picture through both steps */
 static void live_picture(Colours h[2], int two, uint32_t kind) {
     static _Thread_local _Alignas(8) uint8_t a1[STEP_1], b1[STEP_1], a2[STEP_2], b2[STEP_2];
-    static _Thread_local _Alignas(8) Thing picture_, info, in;
+    static _Thread_local _Alignas(8) Thing picture_, info, in, in_2;
+    static _Thread_local uint32_t number;
     pointer(&picture_, 0xa58, &info);
     number_at(&info, 0x3c0, kind);
     pointer(&in, 0, &picture_);
+    number_at(&in_2, 0, ++number);              /* the second step has another input: a number, then what the picture leads to */
+    pointer(&in_2, 8, &info);
     void *const out_1[3] = {&info, a1, b1}, *const out_2[2] = {a2, b2};
     assert((two ? fx_z502_lut_grade_live_1b : fx_z502_lut_grade_live_1)(&in, out_1) == 1);
-    assert((two ? fx_z502_lut_grade_live_2b : fx_z502_lut_grade_live_2)(&in, out_2) == 1);
-    assert(!in.bytes[0x38]);
+    assert((two ? fx_z502_lut_grade_live_2b : fx_z502_lut_grade_live_2)(&in_2, out_2) == 1);
+    assert(!in_2.bytes[0x38]);
     for (int i = 0; i <= two; ++i) { hardware_1(h + i, i ? b1 : a1, i); hardware_2(h + i, i ? b2 : a2, i); }
 }
 /* the two steps of a photo; front or back stage */

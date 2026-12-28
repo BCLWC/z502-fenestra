@@ -39,6 +39,28 @@ def _z50ii_fw_path() -> Path | None:
 
 
 class Z50IIPortContractTests(unittest.TestCase):
+    def test_font_engine_is_the_library_not_the_layout_beside_it(self) -> None:
+        """`open_font` calls the function in the first word of the engine. With the layout object, which the firmware
+        makes right after the library, that word is a pointer to data: the camera stopped, now and then, when a menu
+        with a text of Fenestra was drawn."""
+        engine = int(PROFILES['z50ii-c103']['port']['FONT_ENGINE_PTR'])
+        self.assertEqual(engine, 0xa02f98230)
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        fw = fw_path.read_bytes()
+
+        def words(va: int, n: int) -> tuple[int, ...]:
+            return struct.unpack_from(f'<{n}I', fw, va - BASE)
+
+        # 0x402f6014: return *engine; the firmware's own getter of the library
+        getter = words(0x402f6014, 6)
+        address = 0
+        for word in getter[:4]:
+            address |= ((word >> 5) & 0xffff) << (16 * ((word >> 21) & 3))
+        self.assertEqual(address, engine)
+        self.assertEqual(getter[4:], (0xf9400100, 0xd65f03c0))      # ldr x0, [x8]; ret
+
     def test_profile_metadata_and_direct_prfile2_contract(self) -> None:
         validate_target_descriptors()
         p = PROFILES['z50ii-c103']

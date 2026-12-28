@@ -598,11 +598,18 @@ static void live_view(void) {
     assert(look_at(2, &scene));
     check_view(&t, &scene);
     const uint64_t first = shown.y;
-    assert(look_at(0, &scene) && shown.y != first);
+    assert(look_at(2, &scene) && shown.y != first);
     const uint64_t second = shown.y;
     assert(look_at(2, &scene) && shown.y != first && shown.y != second && look_at(2, &scene) && shown.y == first);
     assert(!look_at(1, &scene) && !look_at(3, &scene));
     assert(view(1) == FX_OK && vs.frames == 4 && !vs.skipped && vs.last_size == (VW | VH << 16) && vs.last_us == 1000);
+    /* The camera changes to the monitor. The viewfinder may still show one of the buffers: none of them is used for the
+     * monitor before nobody can be looking at it, and pictures for both at once do not take turns. */
+    assert(!look_at(0, &scene) && look_at(2, &scene) && !look_at(0, &scene));
+    pass(250);
+    assert(!look_at(0, &scene));
+    pass(60);
+    assert(look_at(0, &scene) && !look_at(2, &scene) && look_at(0, &scene));
     /* other sizes: monitor, square, a stride wider than the picture, an odd height */
     static const uint16_t sizes[][3] = {{720, 480, 736}, {682, 682, 704}, {960, 641, 1024}, {640, 424, 640}};
     for (unsigned i = 0; i < 4; ++i) {
@@ -616,6 +623,7 @@ static void live_view(void) {
     }
     Post p = scene;
     p.has_crop = 0; p.crop[2] = 9999;
+    pass(300);
     assert(look_at(2, &p));
     /* everything else is shown as it is */
     static const struct { uint32_t why, at, bytes; uint64_t value; } wrong[] = {
@@ -672,7 +680,7 @@ static void live_view(void) {
     pass(150);
     fx_lut_live_tick();
     assert(blocks == 5 && *(const uint8_t *)(uintptr_t)last.y == seen);     /* nothing came after it yet */
-    assert(!look_at(1, &scene) && blocks == 5);                             /* HDMI is another display */
+    assert(!look_at(1, &scene) && !look_at(0, &scene) && blocks == 5);      /* HDMI is another display, and so is the monitor */
     assert(!look_at(2, &scene) && blocks == 2 && !fx_lut_live_leaving());
     show_table();
     assert(look_at(2, &scene) && view(0) == FX_OK && !look_at(2, &scene) && blocks == 5);

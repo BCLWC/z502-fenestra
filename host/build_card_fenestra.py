@@ -1643,6 +1643,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             'FX_PORT_MODEL_LABEL_U16=u"机型: Z50II C1.03"',
             'FX_PORT_MODEL_DESC_U16=u"当前 Z50II C1.03 Port 版本"',
             'FX_Z502_ENGLISH_FALLBACK=1',
+            # Every module has its own tables, in a pool of 11 MB for the whole camera. 6 are in use. With images of less
+            # than 2 MiB there can be 9: the first, three below it, two each for Core and Port, one more for the module.
+            'FX_PORT_SESSION_TABLES=10u',
             'Z502_BOOT_REPORT=1',
             'Z502_TASKS_KERNEL=UINT64_C(0xa04b40000)',
             'Z502_TASKS_KERNEL_END=UINT64_C(0xa04b78000)',

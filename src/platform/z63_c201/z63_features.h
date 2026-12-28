@@ -146,7 +146,11 @@ typedef struct {
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
+    uint32_t own_title, own_parent; /* text of the SUBPAGE row that opened the own page, and the page it is on */
     _Atomic uint32_t dirty;
+    /* A module changed something that may be on the screen. Only the menu task draws, see fx_z63_menu_repaint(). */
+    _Atomic uint32_t redraw;
+    _Atomic uintptr_t menu_task;
 } FxZ63Menu2State;
 
 typedef struct FxZ63FeatureState {

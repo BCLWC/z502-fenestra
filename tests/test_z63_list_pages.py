@@ -55,7 +55,8 @@ uint32_t fx_port_manage_modules(void *p) { (void)p; return 1; }
 int fx_port_menu_ptp_active(void) { return 0; }
 uint32_t fx_port_noop(void *p) { (void)p; return 1; }
 uint32_t fx_port_page_opened(void *p) { (void)p; return 1; }
-void fx_port_refresh_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; }
+static uint32_t painted;
+void fx_port_refresh_page(FxPortState *s, FxNativePage *p) { (void)s; assert(p == screen); ++painted; }
 uint32_t fx_port_reset_settings(void *p) { (void)p; return 1; }
 uint32_t fx_port_usb_toggle(void *p) { (void)p; return 1; }
 int fx_z63_gate_restore_factory(FxPortState *s) { (void)s; return 0; }
@@ -110,6 +111,31 @@ int main(void) {
             }
         }
     }
+    /* What a module changes while its page is open is drawn once, by the main loop of the menu, and nowhere else. */
+    memset(&state, 0, sizeof(state));
+    state.menu2.slots[0].in_use = state.menu2.slots[0].enabled = 1u;
+    state.menu2.slots[0].list_total = 5u;
+    screen = 0;
+    open_page(Z63_PAGE_LIST);
+    atomic_store(&state.menu2.redraw, 1u);
+    fx_z63_menu_repaint();
+    assert(!painted && !fx_z63_menu_open());                    /* Fenestra has left the menu */
+    atomic_store(&port.menu_attached, 1u);
+    fx_z63_menu_repaint();
+    assert(!painted && fx_z63_menu_open());                     /* no key yet: which task the menu is, is not known */
+    atomic_store(&state.menu2.menu_task, 1u);                   /* as the actions of the rows do it */
+    fx_z63_menu_repaint();
+    fx_z63_menu_repaint();
+    assert(painted == 1u);
+    const FxNativePage *const open = screen;
+    FxNativePage other;
+    screen = &other;                                            /* a page of the camera */
+    atomic_store(&state.menu2.redraw, 1u);
+    fx_z63_menu_repaint();
+    assert(painted == 1u && !fx_z63_menu_open());
+    screen = open;
+    fx_z63_menu_repaint();
+    assert(painted == 2u);
     puts("PASS");
     return 0;
 }

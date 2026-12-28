@@ -339,7 +339,9 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                 : (sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
             (void)append_u16(sl->text_buf, 64u, pos, state);
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
-                    sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
+                    sl->control == FX_Z63_MENU2_CONTROL_STATUS ||
+                    sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
+                    sl->control == FX_Z63_MENU2_CONTROL_LIST) &&
                    sl->option_count > 0u && sl->value < sl->option_count) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);

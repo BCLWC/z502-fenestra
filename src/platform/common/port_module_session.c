@@ -101,7 +101,20 @@ FxResult fx_port_session_layout(uint32_t package,uint32_t image,FxExecLayout *la
 }
 FxResult fx_port_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *layout) {
     if(package>PACKAGE || image>IMAGE)return FX_BOUNDS;
-    return fx_exec_layout_stacks((uint32_t)sizeof(FxPortModuleSession),package,image,EXCHANGE,0u,stacks,layout);
+    FxResult r=fx_exec_layout_stacks((uint32_t)sizeof(FxPortModuleSession),package,image,EXCHANGE,0u,stacks,layout);
+#ifdef FX_PORT_SESSION_TABLES
+    /* The Core leaves room for the tables of a Core and a Port of 16 MiB each, in both views. A camera with little memory
+     * gives the number for its own images. Too few is no danger: the view cannot be built and the module does not start. */
+    const uint32_t tables=FX_PORT_SESSION_TABLES+(image+2097151u)/2097152u;
+    if(r==FX_OK && tables<layout->tables) {
+        const uint32_t cut=(layout->tables-tables)*4096u;
+        layout->tables=tables;layout->user_tables-=cut;
+        uint32_t *const after[]={&layout->native_stack,&layout->api,&layout->exchange,&layout->extra,&layout->user_stack,
+                                 &layout->expected,&layout->staging,&layout->image,&layout->bytes};
+        for(uint32_t i=0;i<sizeof(after)/sizeof(*after);++i)*after[i]-=2u*cut;
+    }
+#endif
+    return r;
 }
 FxResult fx_port_session_init(void *allocation,uint32_t bytes,uint32_t package,uint32_t image,
                               FxPortModuleSession **out,FxPortSessionBuffers *buffers) {

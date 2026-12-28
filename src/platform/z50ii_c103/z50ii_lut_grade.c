@@ -27,6 +27,7 @@ enum { CURVES = 0x9deu, CURVE_BYTES = 0x82u, CHROMA = 0x40u, CHROMA_BYTES = 0x80
        CURVE_FLAG = 14u, CHROMA_FLAG = 1u };    /* 14, 15, 16 and 1, 3, 5, 7, 9, 11 */
 /* the inputs */
 enum { LIVE_ALL = 0x38u, FRONT_1 = 0x30u, FRONT_2 = 0x40u,      /* "write everything", and where the front stage has its picture */
+       LIVE_2_INFO = 8u,        /* step 2 of live view has the settings of the picture right there, and a number in place of the picture */
        LIVE_INFO = 0xa58u, LIVE_KIND = 0x3c0u, BACK_INFO = 0x590u, BACK_KIND = 0x2f4u, KIND_HEIF = 1u };
 #define UNKNOWN UINT32_MAX     /* not an enum: those are signed on Windows */
 enum { TRIES = 32u, PHOTOS = 8u };
@@ -36,9 +37,8 @@ static uint64_t word(uint64_t at)
     const volatile uint8_t *p = at & 7u ? 0 : fw_view(at, 8u);
     return p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;
 }
-static int heif(uint64_t picture, uint32_t info, uint32_t kind)
+static int heif(uint64_t at, uint32_t kind)
 {
-    const uint64_t at = word(picture + info);
     const volatile uint8_t *p = !at || (at & 3u) ? 0 : fw_view(at + kind, 4u);
     return !p || *(const volatile uint32_t *)(const volatile void *)p == KIND_HEIF;     /* unknown: leave it alone */
 }
@@ -85,18 +85,22 @@ static void tables(uint32_t number, uint8_t *out, const Layout *l, Has *has)
 static void clear(uint8_t *out, const Layout *l) { for (uint32_t i = 0; i < FLAGS; ++i) out[l->flags + i] = 0u; }
 
 /* ---- live view, one task ---- */
-static uint32_t live_number(void *in)
+static uint32_t live_number(uint64_t info)
 {
     const uint32_t number = fx_lut_grade_is_live() ? fx_lut_grade_now() : 0u;
     if (!number || FW_AT(uint8_t, Z502_GRADE_MOVIE)) return 0u;
+    return heif(info, LIVE_KIND) ? 0u : number;
+}
+static uint64_t info_1(void *in)
+{
     const uint64_t picture = word((uint64_t)(uintptr_t)in);
-    return picture && !heif(picture, LIVE_INFO, LIVE_KIND) ? number : 0u;
+    return picture ? word(picture + LIVE_INFO) : 0u;
 }
 
 uint64_t fx_z502_lut_grade_live_1(void *in, void *const *out)
 {
     const uint64_t r = stock(Z502_GRADE_LIVE_1, in, out);
-    const uint32_t number = live_number(in);
+    const uint32_t number = live_number(info_1(in));
     uint8_t *const a = number ? output(out, 1u, LIVE_MATRIX + 18u) : 0;
     matrix(number, a ? a + LIVE_MATRIX : 0);
     return r;
@@ -105,7 +109,7 @@ uint64_t fx_z502_lut_grade_live_1(void *in, void *const *out)
 uint64_t fx_z502_lut_grade_live_1b(void *in, void *const *out)
 {
     const uint64_t r = stock(Z502_GRADE_LIVE_1B, in, out);
-    const uint32_t number = live_number(in);
+    const uint32_t number = live_number(info_1(in));
     uint8_t *const a = number ? output(out, 1u, LIVE_MATRIX + 18u) : 0, *const b = number ? output(out, 2u, SECOND_MATRIX + 18u) : 0;
     matrix(number, a ? a + LIVE_MATRIX : 0);
     matrix(number, b ? b + SECOND_MATRIX : 0);
@@ -118,7 +122,7 @@ static uint64_t live_2(uint32_t step, void *in, void *const *out, uint32_t outpu
 {
     static Has has[2];
     static uint32_t wanted, tries;
-    const uint32_t number = live_number(in);
+    const uint32_t number = live_number(word((uint64_t)(uintptr_t)in + LIVE_2_INFO));
     int missing = 0;
     for (uint32_t i = 0; i < outputs; ++i) missing |= has[i].curves != number || has[i].chroma != number;
     if (number != wanted || !missing) { wanted = number; tries = 0u; }
@@ -161,7 +165,7 @@ static uint32_t photo_number(uint64_t photo, uint32_t stage)
 {
     const uint32_t number = photo ? fx_lut_grade_now() : 0u;
     if (!number) return 0u;
-    if (stage ? !heif(photo, BACK_INFO, BACK_KIND) : !heif(photo, LIVE_INFO, LIVE_KIND)) return number;
+    if (!heif(word(photo + (stage ? BACK_INFO : LIVE_INFO)), stage ? BACK_KIND : LIVE_KIND)) return number;
     if (stage) fx_lut_grade_photo(COLOR_LUT_SKIP_FORMAT);
     return 0u;
 }
