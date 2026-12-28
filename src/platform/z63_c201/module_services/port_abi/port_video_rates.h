@@ -8,9 +8,21 @@
 #ifndef PORT_VIDEO_RATES_H
 #define PORT_VIDEO_RATES_H
 #include <stdint.h>
+#include "h265_quality_record.h"
 
 #define H265_RATE_NAME "camera.video.quality"
 #define H265_RATE_VERSION 2u
+
+/* Nikon Z50II C 1.03 bidirectional H.265 bitrate policy bounds.
+ * Hardware encoder & buffer sizer enforce HEVC Level 6.1 (table bps <= 480 Mbps,
+ * encoder target = table * 5/6 <= 400 Mbps). */
+#define FX_Z502_H265_FORMATS \
+    (RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 0u) | RWHQ_FORMAT_BIT(RWHQ_SIZE_3840, 1u) | \
+     RWHQ_FORMAT_BIT(RWHQ_SIZE_1920, 0u) | RWHQ_FORMAT_BIT(RWHQ_SIZE_1920, 1u))
+#define FX_Z502_H265_PERCENT_MIN 50u
+#define FX_Z502_H265_PERCENT_MAX 200u
+#define FX_Z502_H265_MAX_TABLE_BPS 480000000u
+#define FX_Z502_H265_MIN_TABLE_BPS 10000000u
 
 #define PRORES_GRADE_NAME "camera.video.prores"
 #define PRORES_GRADE_VERSION 1u

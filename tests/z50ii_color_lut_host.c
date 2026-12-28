@@ -22,6 +22,10 @@ const FxZ63ModuleService fx_z502_wav_shutter_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
 const FxZ63ModuleService fx_z502_rec_beep_service = {0};
 void fx_z502_rec_beep_tick(void) {}
+const FxZ63ModuleService fx_z63_h265_rate_service = {0};
+void fx_z502_h265_tick(void) {}
+const FxZ63ModuleService fx_z502_raw_precapture_service = {0};
+void fx_z502_raw_precapture_tick(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params);
 uint64_t fx_z502_color_lut_show(uint32_t screen, void *post);

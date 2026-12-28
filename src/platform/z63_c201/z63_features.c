@@ -65,6 +65,52 @@ static void merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBin
         dst[(*count)++] = *entry;
 }
 
+static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
+    static const struct { const char *name; uint32_t ver, id; } k_ms[] = {
+        {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
+        {"camera.display.grid", 1u, FX_Z63_MS_GRID},
+        {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
+        {"camera.video.orientation", 1u, FX_Z63_MS_ORIENTATION},
+        {"camera.power.status", 1u, FX_Z63_MS_POWER_STATUS},
+        {"camera.exposure.highlight", 1u, FX_Z63_MS_HIGHLIGHT},
+        {"camera.af.subjects", 1u, FX_Z63_MS_AF_SUBJECTS},
+        {"camera.af.prefer", 1u, FX_Z63_MS_AF_PREFER},
+        {"camera.ui.theme", 1u, FX_Z63_MS_UI_THEME},
+        {"camera.audio.record", 1u, FX_Z63_MS_RECORD_SOUND},
+        {"camera.photo.finish", 1u, FX_Z63_MS_PHOTO_FINISH},
+        {"camera.photo.log", 1u, FX_Z63_MS_PHOTO_LOG},
+        {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
+#ifdef FX_Z502_ENGLISH_FALLBACK
+        {"camera.video.quality", 2u, FX_Z63_MS_H265_RATE},
+#else
+        {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
+#endif
+        {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
+        {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
+        {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
+#ifdef FX_Z502_RAW_PRECAPTURE
+        {"camera.photo.raw_precapture", 1u, FX_Z502_MS_RAW_PRECAPTURE},
+#endif
+#ifdef FX_Z502_MS_COLOR_LUT
+        {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
+#endif
+#ifdef FX_Z502_ENGLISH_FALLBACK
+        {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
+#endif
+    };
+    for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {
+        FxNamedBinding entry = {
+            .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
+            .capabilities = (k_ms[i].id == FX_Z63_MS_DISPLAY_SCENE)
+                ? (FX_SDK_BINDING | FX_SDK_MENU) : FX_SDK_BINDING,
+            .bytes = k_ms[i].id,
+            .address = (uintptr_t)fx_z63_module_service_resource,
+        };
+        merge_binding(fs->bindings, n, &entry);
+    }
+}
+
 static int z63_on_state_init(FxPortState *s) {
     FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
     if (!fs) return 0;
@@ -114,42 +160,7 @@ static int z63_on_state_init(FxPortState *s) {
     };
     for (uint32_t i = 0u; i < 6u; ++i)
         merge_binding(fs->bindings, &n, &abi_bindings[i]);
-    static const struct { const char *name; uint32_t ver, id; } k_ms[] = {
-        {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
-        {"camera.display.grid", 1u, FX_Z63_MS_GRID},
-        {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
-        {"camera.video.orientation", 1u, FX_Z63_MS_ORIENTATION},
-        {"camera.power.status", 1u, FX_Z63_MS_POWER_STATUS},
-        {"camera.exposure.highlight", 1u, FX_Z63_MS_HIGHLIGHT},
-        {"camera.af.subjects", 1u, FX_Z63_MS_AF_SUBJECTS},
-        {"camera.af.prefer", 1u, FX_Z63_MS_AF_PREFER},
-        {"camera.ui.theme", 1u, FX_Z63_MS_UI_THEME},
-        {"camera.audio.record", 1u, FX_Z63_MS_RECORD_SOUND},
-        {"camera.photo.finish", 1u, FX_Z63_MS_PHOTO_FINISH},
-        {"camera.photo.log", 1u, FX_Z63_MS_PHOTO_LOG},
-        {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
-        {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
-        {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
-        {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
-        {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
-#ifdef FX_Z502_MS_COLOR_LUT
-        {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
-#endif
-#ifdef FX_Z502_ENGLISH_FALLBACK
-        {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
-#endif
-    };
-    for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {
-        FxNamedBinding entry = {
-            .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-            .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
-            .capabilities = (k_ms[i].id == FX_Z63_MS_DISPLAY_SCENE)
-                ? (FX_SDK_BINDING | FX_SDK_MENU) : FX_SDK_BINDING,
-            .bytes = k_ms[i].id,
-            .address = (uintptr_t)fx_z63_module_service_resource,
-        };
-        merge_binding(fs->bindings, &n, &entry);
-    }
+    z63_register_ms_bindings(fs, &n);
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
     fs->platform.count = n;

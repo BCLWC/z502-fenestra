@@ -14,8 +14,10 @@ enum {
     Z502_MS_ORIENTATION = 4u,
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_HIGHLIGHT = 6u,
+    Z502_MS_H265_RATE = 14u,
     Z502_MS_MODULE_MEMORY = 16u,
     Z502_MS_DISPLAY_SCENE = 17u,
+    Z502_MS_RAW_PRECAPTURE = 18u,
     Z502_MS_COLOR_LUT = 20u,
     Z502_MS_REC_BEEP = 21u,
     Z502_MS_SLOTS = 32u,
@@ -41,9 +43,13 @@ extern void fx_z502_wav_shutter_tick(void);
 extern const Z502ModuleService fx_z63_orientation_service;
 extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_highlight_service;
+extern const Z502ModuleService fx_z63_h265_rate_service;
+extern void fx_z502_h265_tick(void);
 extern const Z502ModuleService fx_z63_module_memory_service;
 extern const Z502ModuleService fx_z63_display_scene_service;
 extern void fx_z63_display_scene_stop_all(void);
+extern const Z502ModuleService fx_z502_raw_precapture_service;
+extern void fx_z502_raw_precapture_tick(void);
 extern const Z502ModuleService fx_z502_color_lut_service;
 extern void fx_lut_live_tick(void);
 extern const Z502ModuleService fx_z502_rec_beep_service;
@@ -54,12 +60,14 @@ extern int fx_z63_port_master_on(void);
  * targets/z50ii-c103-service-registry.json. Optional .tick runs each frame tick. */
 static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_DISPLAY_SCENE - 1u] = { &fx_z63_display_scene_service, 0 },
+    [Z502_MS_RAW_PRECAPTURE - 1u] = { &fx_z502_raw_precapture_service, fx_z502_raw_precapture_tick },
     [Z502_MS_LANGUAGE - 1u]      = { &fx_z63_language_service,      0 },
     [Z502_MS_GRID - 1u]          = { &fx_z63_grid_service,          0 },
     [Z502_MS_WAV_SHUTTER - 1u]   = { &fx_z502_wav_shutter_service,  fx_z502_wav_shutter_tick },
     [Z502_MS_ORIENTATION - 1u]   = { &fx_z63_orientation_service,   0 },
     [Z502_MS_POWER_STATUS - 1u]  = { &fx_z63_power_status_service,  0 },
     [Z502_MS_HIGHLIGHT - 1u]     = { &fx_z63_highlight_service,     0 },
+    [Z502_MS_H265_RATE - 1u]     = { &fx_z63_h265_rate_service,     fx_z502_h265_tick },
     [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
     [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    fx_lut_live_tick },
     [Z502_MS_REC_BEEP - 1u]      = { &fx_z502_rec_beep_service,     fx_z502_rec_beep_tick },
@@ -122,7 +130,7 @@ void fx_z63_module_services_stop_all(void) {
         const Z502ModuleService *svc = k_z502_slots[i].service;
         if (!svc) continue;
         uint64_t prev = atomic_exchange_explicit(&s_z502_users[i], 0u, memory_order_acq_rel);
-        if (svc->stop && prev) svc->stop();
+        if (svc->stop && (prev || svc->shared)) svc->stop();
     }
 }
 

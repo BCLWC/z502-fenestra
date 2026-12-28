@@ -174,10 +174,82 @@
       "path": "prog"
     },
     {
+      "site": "0x402fb08c",
+      "before": "0x143d351d",
+      "link": false,
+      "symbol": "fx_z502_h265_copy_row"
+    },
+    {
       "site": "0x402b5b04",
       "before": "0xf9400408",
       "link": false,
       "symbol": "fx_z63_layer_switch_gate"
+    },
+    {
+      "site": "0x40f510c4",
+      "before": "0x94000183",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_0"
+    },
+    {
+      "site": "0x40f514b4",
+      "before": "0x94000087",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_1"
+    },
+    {
+      "site": "0x40f5698c",
+      "before": "0x97ffeb51",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_2"
+    },
+    {
+      "site": "0x40f56ae0",
+      "before": "0x97ffeafc",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_3"
+    },
+    {
+      "site": "0x40f5733c",
+      "before": "0x97ffe8e5",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_4"
+    },
+    {
+      "site": "0x40f57480",
+      "before": "0x97ffe894",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_5"
+    },
+    {
+      "site": "0x40f60398",
+      "before": "0x97ffc4ce",
+      "link": true,
+      "symbol": "fx_z502_precapture_mark_gate_6"
+    },
+    {
+      "site": "0x40e74760",
+      "before": "0x9406ab20",
+      "link": true,
+      "symbol": "fx_z502_precapture_keep_gate"
+    },
+    {
+      "site": "0x40e7476c",
+      "before": "0x97f82123",
+      "link": true,
+      "symbol": "fx_z502_precapture_restore_gate"
+    },
+    {
+      "site": "0x40e7ca3c",
+      "before": "0x94000017",
+      "link": true,
+      "symbol": "fx_z502_precapture_fill_gate"
+    },
+    {
+      "site": "0x40e7cf58",
+      "before": "0x97fffed0",
+      "link": true,
+      "symbol": "fx_z502_precapture_fill_gate"
     },
     {
       "site": "0x40e79e58",
@@ -427,6 +499,21 @@
       "setting": "0xa03e6a234"
     }
   },
+  "h265_quality": {
+    "rate_table": "0x428c0358",
+    "rate_rows": 61,
+    "row_bytes": 36,
+    "rate_offset": 28,
+    "stock_memcpy": "0x41248500",
+    "selector_entry": "0x402faf30",
+    "buffer_call": "0x402fbd2c",
+    "encoder_call": "0x402fc4d8",
+    "get_bps_call": "0x402feadc",
+    "enc_state": "0xa02fa4198",
+    "movie_rec_state": "0xa03ce8210",
+    "max_table_bps": 480000000,
+    "min_table_bps": 10000000
+  },
   "display_scene": {
     "rear": "0x15484000",
     "front": "0x15480000",
@@ -446,6 +533,66 @@
     "shapes": 5,
     "outputs": 3,
     "lcd": 1
+  },
+  "raw_precapture": {
+    "mode_addr": "0xa03ce7a48",
+    "mode_c15": 6,
+    "mode_c30": 3,
+    "stock_mark": "0x40f516d0",
+    "stock_keep": "0x4101f3e0",
+    "stock_timer": "0x40c7cbf8",
+    "stock_fill": "0x40e7ca98",
+    "stock_pre_count": "0x40f672cc",
+    "req_m_offset": "0x18",
+    "req_q_offset": "0x20",
+    "req_view": "0x28",
+    "m_kind_ok": 3,
+    "m_q_offset": "0x264",
+    "m_qual_offset": "0x28c",
+    "m_qual_raw": 1,
+    "m_qual_idle": 3,
+    "m_tag_offset": "0x2a4",
+    "m_tag_val": 2,
+    "m_crop_offset": "0x278",
+    "m_crop_val": "0x0e8815d000080010",
+    "m_sel_offset": "0x2f4",
+    "m_sel_refuse": 1,
+    "m_view": "0x2f8",
+    "r_e_offset": "0x540",
+    "r_m_offset": "0x590",
+    "r_s_offset": "0x4a0",
+    "r_cnt_offset": "0x14",
+    "r_rec_offset": "0x1c",
+    "r_view": "0x598",
+    "rec_stride": 12,
+    "raw_member_id": 2,
+    "records_max": 64,
+    "e_desc_offset": "0x30",
+    "e_wh_offset": "0x38",
+    "e_payload_offset": "0x40",
+    "e_view": "0x48",
+    "s_desc_offset": "0x58",
+    "s_desc_bytes": 28,
+    "s_preview_src": [
+      "0x38",
+      "0xa0",
+      "0xc0"
+    ],
+    "s_preview_dst": [
+      "0x100",
+      "0x120",
+      "0x140"
+    ],
+    "s_view": "0x158",
+    "jpeg_type": 1,
+    "raw_writer_mode": 1,
+    "dim_max": 9000,
+    "cbr_num": 30,
+    "cbr_den": 80,
+    "cbr_align": "0xfffffe00",
+    "ledger": 40,
+    "ram_lo": "0xa00000000",
+    "ram_hi": "0xa40000000"
   },
   "color_lut": {
     "stock_encode": "0x40e4b7b8",

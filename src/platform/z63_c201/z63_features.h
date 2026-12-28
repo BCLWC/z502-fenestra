@@ -260,6 +260,7 @@ enum {
     FX_Z63_MS_DISPLAY_SCENE,
     FX_Z502_MS_REC_BEEP = 21u
 };
+#define FX_Z502_MS_RAW_PRECAPTURE 18u
 int fx_z63_port_master_on(void);
 extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,

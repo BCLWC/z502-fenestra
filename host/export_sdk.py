@@ -90,6 +90,7 @@ PUBLIC_SDK_HEADERS=(
 # Core headers. Never copy the private platform tree or the address tables.
 PORT_ABI_DIR = ROOT / 'src/platform/z63_c201/module_services/port_abi'
 PUBLIC_PORT_HEADERS = (
+    'h265_quality_record.h',
     'port_color_lut.h',
     'port_grid.h',
     'port_highlight_metering.h',
@@ -99,6 +100,7 @@ PUBLIC_PORT_HEADERS = (
     'port_orientation.h',
     'port_photo_finish.h',
     'port_power_status.h',
+    'port_raw_precapture.h',
     'port_rec_beep.h',
     'port_record_sound.h',
     'port_scene_view.h',

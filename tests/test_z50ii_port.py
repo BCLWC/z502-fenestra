@@ -5,6 +5,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -91,8 +92,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 8)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 48)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 60)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -110,7 +111,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
-                                         'fx_z502_rec_beep_')):
+                                         'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -321,13 +322,89 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_rec_beep_dispatch_and_rollback(self) -> None:
         self._run_service('rec_beep', bcf._z50ii_rec_beep_defines, ['rec_beep.c'])
 
+    def test_h265_quality_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_h265_quality_defines(spec))
+        self.assertEqual(int(defs['Z502_H265_RATE_TABLE'], 0), 0x428c0358)
+        self.assertEqual(int(defs['Z502_H265_RATE_ROWS'], 0), 61)
+        self.assertEqual(int(defs['Z502_H265_ENCODER_RET'], 0), 0x402fc4dc)
+        self.assertEqual(int(defs['Z502_H265_BUFFER_RET'], 0), 0x402fbd30)
+        self.assertEqual(int(defs['Z502_H265_GETBPS_RET'], 0), 0x402feae0)
+        self.assertEqual(defs['Z502_H265_MAX_TABLE_BPS'], '480000000u')
+        for key, val in [('max_table_bps', 500000000), ('rate_rows', 60), ('enc_state', '0x40000000')]:
+            bad = copy.deepcopy(spec)
+            bad['h265_quality'][key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_h265_quality_defines(bad)
+        self._run_service(
+            'h265_quality', bcf._z50ii_h265_quality_defines,
+            ['rewrite/h265_quality/src/z502_quality.c'],
+            flags=['-I' + str(ROOT / 'src/platform/z63_c201/module_services/rewrite/h265_quality/src')],
+        )
+
+    def test_raw_precapture_route_contract(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_raw_precapture_defines(spec))
+        self.assertEqual(defs['FX_Z502_RAW_PRECAPTURE'], '1')
+        self.assertEqual(int(defs['Z502_PC_MODE_ADDR'], 0), 0xa03ce7a48)
+        self.assertEqual((int(defs['Z502_PC_MODE_C15'], 0), int(defs['Z502_PC_MODE_C30'], 0)), (6, 3))
+        self.assertGreaterEqual(int(defs['Z502_PC_LEDGER'], 0), 40)
+        raw_rows = [r for r in spec['routes'] if r['symbol'].startswith('fx_z502_precapture_')]
+        self.assertEqual(len(raw_rows), 11)
+        for i, row in enumerate(spec['routes']):
+            if not row['symbol'].startswith('fx_z502_precapture_'):
+                continue
+            for change in ('missing', 'duplicate', 'link', 'symbol', 'before', 'call_gate'):
+                bad = copy.deepcopy(spec)
+                routes = bad['routes']
+                if change == 'missing':
+                    routes.pop(i)
+                elif change == 'duplicate':
+                    routes.append(row)
+                else:
+                    routes[i][change] = dict(link=False, symbol='fx_z502_precapture_wrong',
+                                             before=hex(int(row['before'], 0) ^ 1), call_gate=True)[change]
+                with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
+                    bcf._z50ii_raw_precapture_defines(bad)
+        addrs = (ROOT / 'src/platform/z63_c201/module_services/ms_addrs.h').read_text(encoding='utf-8')
+        self.assertIn('#define FX_Z502_MS_RAW_PRECAPTURE 18u', addrs)
+        fallback = {name: a or b or c for name, a, b, c in re.findall(
+            r'^#define\s+(Z502_PC_\w+)\s+(?:MS_U64\(([^)]+)\)|MS_U32\(([^)]+)\)|(\S+))', addrs, re.M)}
+        for name, value in defs.items():
+            if name == 'FX_Z502_RAW_PRECAPTURE':
+                continue
+            self.assertIn(name, fallback)
+            self.assertEqual(int(fallback[name], 0), int(value, 0), name)
+
+    def test_raw_precapture_dispatch_and_rollback(self) -> None:
+        self._run_service('raw_precapture', bcf._z50ii_raw_precapture_defines,
+                          ['raw_precapture.c', 'core/raw_precapture.c'])
+
+    def test_raw_precapture_routes_match_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_raw_precapture_defines(spec, data))
+        sites = [int(defs[f'Z502_PC_MARK_SITE_{i}'], 0) for i in range(7)]
+        keep, rest = int(defs['Z502_PC_KEEP_SITE'], 0), int(defs['Z502_PC_RESTORE_SITE'], 0)
+        fills = sorted((int(defs['Z502_PC_FILL_SITE_0'], 0), int(defs['Z502_PC_FILL_SITE_1'], 0)))
+        changed = bytearray(data)
+        for addr in (*sites, keep, rest, *fills):
+            with self.subTest(context=hex(addr)):
+                changed[addr - BASE] ^= 1
+                with self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                    bcf._z50ii_raw_precapture_defines(spec, bytes(changed))
+                changed[addr - BASE] ^= 1
+
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 48)
+        self.assertEqual(len(routes), 60)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -490,10 +567,14 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[17]['spec'], 'targets/z50ii_c103/services/display_scene.json')
         self.assertEqual(slots[20]['binding'], 'camera.color.lut')
         self.assertEqual(slots[20]['status'], 'in_progress')
+        self.assertEqual(slots[14]['binding'], 'camera.video.quality')
+        self.assertEqual(slots[14]['status'], 'active')
+        self.assertEqual(slots[18]['binding'], 'camera.photo.raw_precapture')
+        self.assertEqual(slots[18]['status'], 'active')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 48)
+        self.assertEqual(len(assembled['routes']), 60)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
