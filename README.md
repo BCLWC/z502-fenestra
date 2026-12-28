@@ -2,61 +2,72 @@
 
 基于上游 [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra)（ABI v3 PIE 架构）与 [Make-Z63-Great-Again/M6GA-Fenestra](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra) 移植的 **Nikon Z50II (C 1.03)** Fenestra 运行时平台。
 
-本仓负责共享相机无关 Core（`FENESTRA/BOOT.BIN`）、Z50II C 1.03 平台 Port（`FENESTRA/PORTS/P_824B1C.BIN`）、便携 `.wlm` 模块 SDK、离线宿主构建/校验工具与单元测试。
+本仓负责共享相机无关 Core（`FENESTRA/BOOT.BIN`）、Z50II C 1.03 平台 Port（`FENESTRA/PORTS/P_824B1C.BIN`）、单包冷启动打包工具（`FENESTRA/BOOTPKG.BIN`）、便携 `.wlm` 模块 SDK、离线宿主构建/校验工具与单元测试。
+
+> [!WARNING]
+> **重要风险提示与免责声明 / Important Risk Notice & Disclaimer**
+> - 本项目为**非官方开源测试版软件（Pre-release）**，**仅支持 Nikon Z50II 固件 C 1.03**，严禁用于其他机型或其他固件版本。
+> - 配套的 `z502-loader` 会修改相机 NOR 闪存中的一小段引导代码（约 8 KiB）；刷写或运行第三方固件扩展存在死机、数据丢失、设备异常、丧失官方保修甚至变砖的潜在风险。**请勿用于重要商业拍摄或不可重拍任务**，操作前请务必完整备份 SD 卡资料并保持电池电量充足。
+> - 本项目按**「现状」（AS IS）**提供，不附带任何明示或暗示的担保。一切刷写、运行、修改与使用行为均由使用者自行承担全部风险，项目作者及所有贡献者不对任何直接或间接损失承担责任。详情见文末 [免责声明与合规边界](#免责声明与合规边界--disclaimer--compliance)。
 
 > [!TIP]
-> **普通用户请直接看 [安装与使用教程](docs/INSTALL-zh.md)**，在 [Releases](https://github.com/BCLWC/z502-fenestra/releases) 下载打包好的卡文件和 Loader，无需自己编译。
+> **普通用户请直接看 [安装与使用教程](docs/INSTALL-zh.md)**，在 [Releases](https://github.com/BCLWC/z502-fenestra/releases) 下载打包好的卡文件和 Loader，无需自行编译。
 
-## 三仓协作架构
+## 四仓协作架构
 
 | 仓库 | 职责 |
 | --- | --- |
 | [BCLWC/z50ii-qemu](https://github.com/BCLWC/z50ii-qemu) | Nikon Z50II C 1.03 EXPEED 7 QEMU 仿真环境（离线开发与实机级 UI 回归验收） |
 | [BCLWC/z502-loader](https://github.com/BCLWC/z502-loader) | NOR 极简常驻卡引导 Loader（`.zplugin` 补丁，负责 SD 卡 A 槽挂载后拉起 `FENESTRA/BOOT.BIN`） |
-| **BCLWC/z502-fenestra（本仓）** | 共享 Core（`FENESTRA/BOOT.BIN`）+ Z50II C 1.03 PIE Port（`FENESTRA/PORTS/P_824B1C.BIN`）+ SDK / 工具 / 测试 |
+| **BCLWC/z502-fenestra（本仓）** | 共享 Core（`FENESTRA/BOOT.BIN`）+ Z50II C 1.03 PIE Port（`FENESTRA/PORTS/P_824B1C.BIN`）+ `BOOTPKG.BIN` 打包器 + SDK / 工具 / 测试 |
+| [BCLWC/z502-plugins](https://github.com/BCLWC/z502-plugins) | 面向 Z50II C 1.03 的独立 EL0 `.wlm` 功能插件集合（含持久化 `.CFG` 与各插件单测） |
 
 > 本仓同时保留上游已有目标描述（`zr-c110`、`zr-c200`、`z9-c532`、`z9-c533`、`z63-c201`）与完整边界测试；Z50II C 1.03 为本仓默认目标（`TARGET=z50ii-c103`）。
 
-## Z50II C 1.03 移植特性（`v0.3.4-p5`）
+## Z50II C 1.03 移植特性（`v1.0.0-beta.2`）
 
 - **声明式目标描述与极薄 HAL 端口**：
   - [`targets/z50ii-c103.json`](targets/z50ii-c103.json)：完整 `fenestra.target-profile/v1` 符号与前像描述（`firmware_tag = 824B1C`，`bytes = 80,017,781`，单 SD 槽 `boot_drive = "A"`）。
-  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：仅 9 个极薄平台适配文件，通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
-- **Milestone 1.5 关机清理与热恢复**：
-  - 启用 `FX_Z63_SHUTDOWN_CLEANUP` 与无缺口代码页/路由/菜单根回滚，关机时有序还原原厂代码页与菜单根并排空 boot-flag。
-- **Milestone 2A 6 大分类菜单、中文字体运行时与 6 项核心基础设施服务**：
-  - 原生设定菜单（`SETUP MENU`, page `0x297`）顶部挂载统一 `Fenestra` 入口，内置 **Photo / Video / Shooting Assist / Focus & AF / System / Debug / About Fenestra** 6 大分类菜单，支持中文（简/繁 + 外置 `FONTS/ZH_CN.HIF` 运行时）与非中文系统自动英文回落。
-  - 统一 `FENESTRA/PLUGINS/` 目录探测与首启自动激活同步。
-  - 暴露与 M6GA ABI 完全对齐的 **6 项核心扩展服务**（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`），以及 `z63.menu` v2 的插件自声明菜单行注册能力。
-- **Milestone 2B 跨机型业务服务**：
-  - `camera.system.language` v1：默认保持原厂行为。模块显式请求 `LANG_PRESET_UNLOCK_ONLY` 后，3 条语言路由在 RAM 中放行 `SETUP MENU → Language`，不切换当前语言。模块退出或故障清理时撤销解锁。
-  - `camera.display.grid` v1：默认关闭。`GRID_SET` 可独立设置照片和视频的会话构图线；`GRID_OFF` 表示跟随原厂设置。`GRID_SET_UNLOCK` 显式启用时，将两份原厂菜单从 5 / 7 行临时扩展到 9 行。菜单选择仅在本次会话生效；关闭解锁或释放服务后恢复原菜单和原厂属性读取。
-  - `camera.video.orientation` v1 默认关闭。显式选择顺时针 90°、逆时针 90°、180° 或 Auto 后，服务按写入器锁定首帧方向，仅替换视频轨 `tkhd` 的单位显示矩阵，保留原始图像数据。Auto 无有效姿态时沿用原厂矩阵。关闭、解绑或插件故障清理后恢复原厂处理。
-  - `camera.exposure.highlight` v1：高光重点测光微调，默认 0。以 1/6 EV 为单位，额外范围 ±2 EV，正常范围内的合计值限制在 ±3 EV。只处理计算副本，不切换测光模式、不保存设置。关闭、解绑或故障清理后恢复原厂微调。
-  - `camera.photo.wav_shutter` v2：自定义快门声（本次会话；独立插件可选最多 8 个实名 WAV 与 1–5 档音量）。Port 把 Z50II 的 8 个动态音效槽描述符临时指向双缓冲 PCM，并临时启用原厂快门声（Type 0、会话音量档位 1–5，默认 5）；静音摄影仍静默，取消静音后恢复目标档位。`CLEAR`、解绑、故障或关机时还原原厂槽位、启用、类型与音量。详见 [`docs/z50ii-wav-shutter.md`](docs/z50ii-wav-shutter.md)。
-  - `camera.power.status` v1：读取电源类型、可用的电量百分比及模块的临时阈值。外接电源不返回电池百分比。
-  - `module.memory` v1：查询 General 池扣除保留量后的可借空间和最大连续块。当前 EL0 模块不支持实际借用，`BORROW` 返回 `FX_CAPABILITY`；未移植的业务服务也返回 `FX_CAPABILITY`。
+  - [`src/platform/z50ii_c103/`](src/platform/z50ii_c103/)：极薄平台适配层，通过全部 12 条架构边界规则（`R-ARCH-01`–`R-ARCH-12`）零违规、零豁免。
+- **冷启动加速与稳定性优化（借鉴上游 `M6GA-Fenestra v0.5.0-beta.1`）**：
+  - **`BOOTPKG.BIN` 单包顺序加载 + 零拷贝 512 B 对齐单次 DMA 直读**：冷启动时以 512 B 对齐缓冲一次性 DMA 读取全部已打包插件，避免逐个 `.WLM` 打开/查找与 bounce 拷贝；不存在或校验失败时自动回退至 `FENESTRA/PLUGINS/` 目录扫描。
+  - **多核并行启动插件 Worker**：先在 CPU 0–2 上并发拉起所有插件任务，再统一等待就绪，大幅降低冷启动延迟。
+  - **工作线程菜单安全与双缓冲**：移除插件后台线程直接调用 `fx_port_refresh_page()` 的路径，仅通过原子脏标记驱动 UI 刷新，解决切换「系统设置」等菜单时争抢非递归 `GUI_MUTEX` 导致的随机卡死。
+  - **exFAT 持久化修复与 8 KiB 读卡宽读**：针对 Z50II C 1.03 原厂 exFAT 驱动拒绝 `0x301` 截断打开的问题，自动转换为 `unlink + 0x101` 写入，使 FAT32 与 exFAT（128 GB SDXC 等）均可稳定写入 32 字节 `.CFG` 配置；读卡 bounce 缓冲拓宽至 8 KiB。
+  - **启动失败内存回收与关机早期刷盘**：loader 栈或 worker 初始化失败自动回滚释放内存；关机前优先刷写 `GATE.CFG`，避免慢插件退出耗尽写卡窗口。
+  - **冷启动耗时观测**：`扩展功能 → 关于 Fenestra` 与 `About → Version` 显示实测冷启动毫秒数与加载模式（`PKG` / `DIR`）。
+- **核心基础设施与跨机型业务服务**：
+  - 原生设定菜单（`SETUP MENU`, page `0x297`）顶部挂载统一 `Fenestra（扩展功能）` 入口，内置 **Photo / Video / Shooting Assist / Focus & AF / System / Debug / About Fenestra** 分类菜单，支持中文（简/繁 + 外置 `FONTS/ZH_CN.HIF` 运行时）与英文自动回落。
+  - 暴露与 M6GA ABI 对齐的核心扩展服务（`z63.menu`、`z63.gate`、`camera.assets.font`、`z63.file`、`z63.card_config`、`z63.callback`、`card.files`）。
+  - 业务服务覆盖：
+    - `camera.photo.wav_shutter` v2：自定义快门声（最多 8 个 WAV、1–5 档音量）+ 静音模式电子快门声音（类 Z8），详见 [`docs/z50ii-wav-shutter.md`](docs/z50ii-wav-shutter.md)。
+    - `camera.color.lut` v1（由 [@JackyHii](https://github.com/JackyHii) 协作实现）：直出 JPEG 3D LUT 配方与可选取景预览，详见 [`docs/z50ii-lut-architecture.md`](docs/z50ii-lut-architecture.md)。
+    - `camera.video.rec_beep` v2（实验性）：录像启停提示音与自定义 WAV 播放，详见 [`docs/z50ii-rec-beep.md`](docs/z50ii-rec-beep.md)。
+    - `camera.display.grid` v1（构图线解锁）、`camera.exposure.highlight` v1（高光重点测光微调）、`camera.video.orientation` v1（视频显示方向 `tkhd` 矩阵）、`camera.system.language` v1（语言列表解锁）、`camera.power.status` v1（电源与电量百分比）、`module.memory` v1（可用内存查询）及取景 HUD 叠加服务。
   - Z50II 服务路由由 [`targets/z50ii-c103-module-services.json`](targets/z50ii-c103-module-services.json) 声明，并在出包时逐条校验原厂指令前像。
 - **全套底层安全保护默认启用**：
   - `safe_format_protection = true`、`nvm_persistence_guard = true`、`nvm_virtual_persistence = true`、`nor_pointer_redirect = true`、`nor_copy_redirect = true`、`nor_cpu_xip = true`、`nor_global_solid = true`。
-  - `80` 条 PIE 安全路由 + `1,920 B` veneer island + `594` 条重定位 + `236` 项 Core 导入。
+  - `92` 条 PIE 安全路由 + `2,208 B` veneer island + `624` 条重定位 + `238` 项 Core 导入。
+  - **异常断电/死机自保**：未正常关机残留 `B_824B1C.FLG` 时，下次开机自动跳过插件加载回退原厂，避免循环死机。
 
-## 验证状态与边界
+## 验证状态与证据分层
 
-> [!IMPORTANT]
-> **当前所有运行时验证均在 [BCLWC/z50ii-qemu](https://github.com/BCLWC/z50ii-qemu) 仿真环境中完成，尚未在物理 Z50II 实机上刷写验证。** 在物理相机上测试前，请务必做好备份并自行承担风险。
+本项目严格区分 **宿主单测（Host）**、**离线仿真（QEMU）** 与 **物理相机（Real Camera）** 三层验证结论，不混用、不夸大：
 
-已在 `z50ii-qemu` + `z502-loader` + 虚拟 FAT32 SD 卡完成的两轮冷启动端到端实测：
-- **Boot 1**：`z502-loader` 成功加载 `FENESTRA/BOOT.BIN` + `FENESTRA/PORTS/P_824B1C.BIN`（控制页 `phase=4 READY, stage=8 COMPLETE, result=0 OK, abi=3`）；`SETUP MENU` 正常显示 `Fenestra` 与 `WonderLantern`；点击 `Enable` 切换为 `Next On` 并持久化 `STARTUP.CFG`；`Modules` 成功扫描列出 `hello On>`；原生键盘搜索器与 `About -> Overview`（`Target: Nikon Z50II C 1.03`）完整渲染无异常。
-- **Boot 2**（复用已持久化 `STARTUP.CFG` 的 SD 卡重启）：Fenestra 自动激活（`activation=1, phase=2, err=0`），EL0 便携模块 `HELLO.WLM` 自动加载并就绪。
-- **Milestone 2B（独立 QEMU 夹具）**：只在虚拟卡上加载测试插件；该多服务启动夹具以 `--budget-ms 2000` 构建，Port 的生产默认超时不变。QMP 确认 module worker 保持 ACTIVE，`menu2.slots` 三行均启用，页面切换后 RAM 解锁仍生效；实际画面显示 Fenestra → Photo 的 Language / Power / Memory 三条状态、About 中的 `Port: v0.3.0-m2b` 以及 `SETUP MENU → Language` 语言列表。以版本 1 打开 `z63.menu`，以 `(2u << 8) | FX_Z63_MENU2_REGISTER` 注册 v2 状态行；插件行不随 Port 默认安装。
-- **高光重点测光**：宿主测试检查服务参数、边界和回收；全系统 QEMU 检查界面、绑定与内存状态。实际曝光效果须用物理相机单独验收。
-- **自定义快门声（`camera.photo.wav_shutter` v2）**：宿主测试检查状态机/ping-pong/静音/音量回读与恢复；`z50ii-qemu` 全系统真实菜单路径验收通过；物理 Z50II 实机试听声音效果验收通过。
-- **尚未验证项**：物理 Z50II 实机刷写与真机冷启/关机恢复、真实 USB/PTP 联机调试会话、Linux Bridge（Z50II 暂未启用 `FX_PTP_LINUX_BRIDGE`）。
+| 模块 / 能力 | Host 单测 | `z50ii-qemu` 仿真 | 物理 Z50II C1.03 实机 | 备注 |
+| --- | :---: | :---: | :---: | --- |
+| `z502-loader` + `BOOT.BIN` + `P_824B1C.BIN` 启动与菜单 | 通过 | 通过 | **已实机验证** | 支持 FAT32 与 128 GB exFAT SDXC |
+| exFAT 32 字节 `.CFG` 持久化（`GRID`/`HILIGHT`/`HUDDEMO`/`ORIENT`/`RECBEEP`/`SHUTTR`） | 通过 | 通过 | **已实机验证** | 已验证完整写入 32 字节非零记录 |
+| 自定义快门声 + 静音模式电子快门声音（`camera.photo.wav_shutter` v2） | 通过 | 通过 | **已实机验证** | 声音播放、音量调节与静音模式发声正常 |
+| `BOOTPKG.BIN` 零拷贝 DMA 加载 / 并行启动 / 菜单死锁修复（`v1.0.0-beta.2`） | 通过（31/31） | 通过 | **待持续回归** | 欢迎在 Issues 反馈冷启动 ms 与稳定性 |
+| 3D Color LUT 直出与取景预览（`camera.color.lut` v1，@JackyHii） | 通过 | 通过 | **实验性 / 待充分实测** | 仅处理直出 JPEG，不写 Flash/NVM |
+| 构图线 / 高光测光 / 视频方向 / 语言 / 电量 / 内存 / HUD | 通过 | 通过 | **部分实测 / 持续验证** | 曝光与视频方向效果请实机核对 |
+| 录像提示音（`camera.video.rec_beep` v2） | 通过 | 通过 | **实验性（真机发声排查中）** | 默认关闭，不影响其他功能 |
+| USB/PTP 调试桥（FDBG）、原生 v3 滑块、拔卡/格卡事件钩子 | — | — | **尚未移植** | 需独立完成 Z50II 固件逆向与仿真验证 |
 
 ## 从源码构建
 
-需要本地未加密的 Nikon Z50II C 1.03 原厂 EG 镜像（请勿提交到仓库），以及 Python 3.11+（含 `capstone`）和 LLVM 工具链（`clang`、`ld.lld`、`llvm-objcopy`、`llvm-nm`）。
+需要用户**自行合法获取**的本地未加密 Nikon Z50II C 1.03 原厂 EG 镜像（请勿提交到任何公开仓库），以及 Python 3.11+（含 `capstone`）和 LLVM 工具链（`clang`、`ld.lld`、`llvm-objcopy`、`llvm-nm`）。
 
 ### 使用 `Makefile` 一键构建（macOS / Linux）
 
@@ -77,38 +88,25 @@ make test FIRMWARE=/path/to/stock_z50ii_c103_eg.bi
 make clean
 ```
 
-独立 SDK 的 `include/` 已包含公开服务消息头。Z50II C 1.03 可使用 `port_menu.h`、`port_orientation.h`、`port_highlight_metering.h`、`port_grid.h`、`port_language.h`、`port_power_status.h` 和 `port_module_memory.h`（仅查询）。其余声明供兼容开发，运行时需要检查服务是否可用。外部模块不需要平台源码或额外的包含目录。
-
-### 直接调用 `fenestra.py` 与构建示例 `.wlm` 模块
+### 构建 `BOOTPKG.BIN` 单包镜像
 
 ```sh
-# 1. 构建共享 Core（FENESTRA/BOOT.BIN）
-python3 -B fenestra.py card-core --output build/core --overwrite
-
-# 2. 构建 Z50II C 1.03 Port（FENESTRA/PORTS/P_824B1C.BIN）
-python3 -B fenestra.py card-port \
-  --target z50ii-c103 \
-  --firmware /path/to/stock_z50ii_c103_eg.bi \
-  --core build/core \
-  --port-version v0.3.3-p4 \
-  --output build/port-z50ii \
-  --overwrite
-
-# 3. 构建跨机型可移植 EL0 示例模块（hello.wlm）
-python3 -B host/build_sdk_module.py examples/hello/module.c \
-  --id hello --portable \
-  --output-dir build/hello --overwrite
+python3 -B tools/make-boot-package.py \
+  --port build/port-z50ii/FENESTRA/PORTS/P_824B1C.BIN \
+  --plugins-dir /path/to/z502-plugins-wlm \
+  --output card_file/FENESTRA/BOOTPKG.BIN
 ```
 
-将 `FENESTRA/BOOT.BIN`、`FENESTRA/PORTS/P_824B1C.BIN` 以及 `.wlm` 模块（如 `FENESTRA/HELLO.WLM`）复制到 SD 卡根目录的 `FENESTRA/` 目录即可配合 `z502-loader` 启动。
+将 `FENESTRA/BOOT.BIN`、`FENESTRA/PORTS/P_824B1C.BIN`、`FENESTRA/BOOTPKG.BIN` 以及 `FENESTRA/PLUGINS/*.WLM` 复制到 SD 卡根目录的 `FENESTRA/` 即可配合 `z502-loader` 启动。
 
 ## 回归测试与脱敏门禁
 
 ```sh
-# 脱敏扫描（禁止私人路径、原厂固件、密钥、大二进制文件）
+# 架构边界检查（含 SLOC 棘轮）与公开脱敏扫描
+python3 -B host/verify_architecture_boundaries.py --ratchet-check
 make check
 
-# 架构边界、Z50II 端口契约与原厂镜像前像检验
+# Z50II 端口契约、服务路由前像与主机单测
 FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
   python3 -B -m unittest \
   tests.test_architecture_boundaries \
@@ -118,23 +116,29 @@ FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
   tests.test_z63_milestone2b_host \
   tests.test_profile_registry \
   tests.test_zplugin -v
-
-# 仅用于 QEMU 的 Grid 会话测试插件，独立于默认安装包
-make sdk
-python3 -B build/sdk/build_module.py tests/z50ii_grid_smoke.c \
-  --id gridtest --portable --budget-ms 2000 --output-dir build/grid-test --overwrite
-
-# 全量单元测试
-FENESTRA_TEST_Z50II_FW=/path/to/stock_z50ii_c103_eg.bi \
-  python3 -B -m unittest discover -s tests -v
 ```
 
-## 脱敏与合规边界
+## 致谢（Acknowledgments）
 
-- 本仓库仅包含 UTF-8 文本源码、目标描述 JSON、文档与合成测试夹具；**不包含**任何 Nikon 原厂固件、ROM、镜像、解密密钥、本机绝对路径或大体积二进制产物。
-- 本项目与 Nikon 或 RED 无任何关联，亦未获得其背书。
+本项目的完成离不开以下上游开源项目与社区贡献者的无私工作，特此致谢：
 
-## 许可证与致谢
+- **[WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra)** 及其全体贡献者：设计并开源了跨机型 ABI v3 PIE Core/Port 架构、EL0 模块沙箱、安全保护体系与插件 SDK 规范。
+- **[Make-Z63-Great-Again/M6GA-Fenestra](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra)** 及其全体贡献者：开源了 Z6III 平台实现、六大分类菜单与基础设施服务；本仓 `v1.0.0-beta.2` 中的 `BOOTPKG.BIN` 单包顺序读取、零拷贝 512 B 对齐 DMA 读取、多核并行启动 worker、工作线程菜单刷新安全修复、启动失败资源回收及关机早期刷盘等设计均直接参考并移植自上游 `v0.5.0-beta.1`。
+- **[Make-Z63-Great-Again/M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader)**：提供了极简 8 KiB 一次性 NOR SD 卡引导器原型。
+- **[emf37/z5ii-qemu](https://github.com/emf37/z5ii-qemu)**、**QEMU 社区**与 **EXPEED 7 / Nikon 逆向研究社区**：提供了离线 QEMU 仿真模型与 AnyZCam SAPLUGIN（`.zplugin`）公开封装规范。
+- **[@JackyHii](https://github.com/JackyHii)**：协作开发并维护 Z50II `camera.color.lut` 3D LUT 服务、直出套色与实时取景预览功能（`colorlut.wlm`）。
 
-- 感谢上游 [WonderLantern/Fenestra](https://github.com/WonderLantern/Fenestra) 与 [Make-Z63-Great-Again/M6GA-Fenestra](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra) 贡献者。
-- 本项目沿用上游 [PolyForm Noncommercial 1.0.0](LICENSE) 许可证，并附带 [商业摄影例外](EXCEPTIONS.md)；版权与必留署名声明见 [NOTICE](NOTICE)。
+## 免责声明与合规边界 / Disclaimer & Compliance
+
+### 合规边界（Legal & IP Boundaries）
+
+1. **零原厂固件与密钥分发**：本仓库及 Release 产物**不包含**任何 Nikon 原厂固件（`.bi`/`.bin`）、ROM、NAND/NOR 转储、解密密钥、反规避工具或专有音视频素材。从源码构建时，用户必须使用自己合法拥有的原厂固件。
+2. **非官方与商标声明**：Nikon®、Z50II、EXPEED、RED® 及其他提及的品牌名称均为各自权利人的注册商标或商标。本项目为独立、非官方的开源社区技术研究与个人爱好项目，与尼康公司（Nikon Corporation）或 RED 无任何隶属、授权、合作或背书关系。
+3. **开源许可证与商业红线**：
+   - 本项目沿用上游 [PolyForm Noncommercial 1.0.0](LICENSE) 许可证，并附带 [商业摄影例外](EXCEPTIONS.md)；完整版权与必留署名声明见 [NOTICE](NOTICE)。
+   - 根据 [EXCEPTIONS.md](EXCEPTIONS.md)，摄影师和创作者可合法使用本软件进行个人或商业摄影、视频创作；但**严禁**出售、出租本软件，**严禁**收费提供代刷、代装、激活或更新服务，亦不得去除或篡改许可证与署名声明。
+
+### 免责声明（Disclaimer）
+
+- **中文**：本软件及配套文档均按「现状」（AS IS）提供，不附带任何形式的明示或暗示担保（包括但不限于适销性、特定用途适用性、稳定性、准确性或不侵权担保）。修改相机引导区或运行非官方固件扩展可能导致相机死机、功能异常、存储卡数据/照片/视频丢失、硬件损坏或丧失厂商保修。**任何下载、编译、刷写、安装或使用本项目的行为，即表示您已充分理解上述风险并自愿承担全部后果。**在任何情况下，本项目作者及贡献者均不对因使用或无法使用本项目而产生的任何直接、间接、偶然、特殊、惩罚性或后果性损害承担任何法律或经济责任。本项目仅供技术研究、学习交流与个人合法设备实验使用，请遵守您所在司法管辖区的法律法规。
+- **English**: THIS SOFTWARE AND DOCUMENTATION ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, STABILITY, AND NONINFRINGEMENT. Flashing unofficial bootloader patches or running experimental camera runtime extensions carries inherent risks, including crashes, data/photo/video loss, voided warranty, or hardware damage. YOU USE THIS SOFTWARE ENTIRELY AT YOUR OWN RISK. IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE OR ITS USE. This project is an independent, unofficial open-source effort for educational, research, and personal use, and is not affiliated with or endorsed by Nikon Corporation or RED.
