@@ -229,8 +229,9 @@ uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
     uint32_t n = (uint32_t)(sizeof(k_catalog) / sizeof(k_catalog[0]));
     for (uint32_t i = 0u; i < n; ++i)
         if (str_eq(key, k_catalog[i].id)) return k_catalog[i].id_code;
-    return fs ? fx_z63_menu2_find_by_gate(fs, fx_z63_menu2_find_by_id(fs, id)
-        ? fx_z63_menu2_find_by_id(fs, id)->gate_code : 0u) : 0u;
+    /* One lookup: the row's module can unregister it at any time, and a second lookup would then return NULL. */
+    const FxZ63Menu2Slot *row = fs ? fx_z63_menu2_find_by_id(fs, id) : 0;
+    return row ? fx_z63_menu2_find_by_gate(fs, row->gate_code) : 0u;
 }
 
 void fx_z63_gate_boot_from_card(FxPortState *s) {

@@ -32,7 +32,7 @@
 #define WAV_BUFFERS  2u
 #define WAV_MEM      (WAV_BUFFERS * (WAV_BUF_STRIDE + 64u))
 
-enum { WAV_VERIFY_DIV = 50, WAV_PREVIEW_SOUND = 6u };
+enum { WAV_VERIFY_DIV = 50, WAV_PREVIEW_SOUND = 6u, WAV_LOCK_TICKS = 500 };
 
 typedef struct { uint64_t ptr; uint32_t length, reserved; } WavSlot;
 
@@ -50,11 +50,22 @@ static struct {
     uint32_t verify_div;
 } s = {.cur = 1u};
 
-static void wav_lock(void) {
+extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+
+/* Module workers, the loader tick and the shutdown task share this lock, and a publish copies up to 192 KB with
+ * it held. All of them run on one core with different priorities, so waiting must sleep: a spin in the shutdown
+ * task would keep the preempted holder from ever running again. */
+static int wav_try_lock(void) {
     uint32_t expected = 0u;
-    while (!atomic_compare_exchange_weak_explicit(&s_lock, &expected, 1u,
-            memory_order_acquire, memory_order_relaxed))
-        expected = 0u;
+    return atomic_compare_exchange_strong_explicit(&s_lock, &expected, 1u,
+            memory_order_acquire, memory_order_relaxed);
+}
+static int wav_lock(void) {
+    for (uint32_t waited = 0u; !wav_try_lock(); ++waited) {
+        if (waited >= (uint32_t)WAV_LOCK_TICKS) return 0;
+        (void)fx_port_task_delay_ticks(1u);
+    }
+    return 1;
 }
 static void wav_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
 
@@ -239,7 +250,7 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q) {
         !p.frame_count || p.pcm_bytes > WAV_MAX_PCM || (p.pcm_bytes & 7u) ||
         (uint64_t)p.frame_count * 4u != p.pcm_bytes || p.reserved > WAVS_STOCK_LENGTH) return FX_ARGUMENT;
     if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
-    wav_lock();
+    if (!wav_lock()) return FX_BUSY;
     if (!wav_alloc()) { wav_unlock(); return FX_BUDGET; }
     /* Ping-pong: fill the buffer the slots do not point at, leaving the one being played alone. */
     const uint32_t next = s.cur ^ 1u;
@@ -271,7 +282,7 @@ static FxResult volume_op(uint32_t op, const FxServiceRequest *q, FxServiceReply
         return FX_ARGUMENT;
     }
     if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
-    wav_lock();
+    if (!wav_lock()) return FX_BUSY;
     if (op == FX_Z63_WAV_OP_VOLUME_SET) {
         atomic_store_explicit(&s_volume, v.level, memory_order_release);
         if (atomic_load_explicit(&s_on, memory_order_acquire) ||
@@ -296,7 +307,7 @@ static FxResult silent_sound_op(uint32_t op, const FxServiceRequest *q, FxServic
         return FX_ARGUMENT;
     }
     if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
-    wav_lock();
+    if (!wav_lock()) return FX_BUSY;
     if (op == FX_Z63_WAV_OP_SILENT_SOUND_SET) {
         if (cfg.enabled) {
             wav_save_settings_if_needed();
@@ -327,7 +338,7 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
         return silent_sound_op(op, q, a);
     if (q->bytes) return FX_ARGUMENT;
     if (op == FX_Z63_WAV_OP_CLEAR) {
-        wav_lock();
+        if (!wav_lock()) return FX_BUSY;
         atomic_store_explicit(&s_on, 0u, memory_order_release);
         wav_restore_slots();
         if (atomic_load_explicit(&s_silent_sound, memory_order_acquire)) {
@@ -382,9 +393,10 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
 }
 
 void fx_z502_wav_shutter_stop(void) {
-    wav_lock();
+    const int locked = wav_lock();
     atomic_store_explicit(&s_on, 0u, memory_order_release);
     atomic_store_explicit(&s_silent_sound, 0u, memory_order_release);
+    if (!locked) return;
     wav_restore();
     wav_unlock();
 }
@@ -398,14 +410,14 @@ void fx_z502_wav_shutter_tick(void) {
     if (allow_silent) {
         volatile uint32_t *en = wav_word(Z502_WAV_ENABLE_SETTING, 0);
         if (en && *en != 1u) {
-            wav_lock();
+            if (!wav_try_lock()) return;
             wav_sync_settings();
             wav_unlock();
         }
     }
     if (++s.verify_div < (uint32_t)WAV_VERIFY_DIV) return;
+    if (!wav_try_lock()) return;                /* busy: the next tick checks again */
     s.verify_div = 0u;
-    wav_lock();
     const uint32_t locked_on = atomic_load_explicit(&s_on, memory_order_acquire);
     const uint32_t locked_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
     if (!locked_on && !locked_silent) { wav_unlock(); return; }

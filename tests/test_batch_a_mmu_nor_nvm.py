@@ -33,7 +33,8 @@ def _find_compiler() -> str | None:
     return None
 
 
-def _compile_and_run_c(tc: unittest.TestCase, sources: list[str], code: str, extra_inc: list[str] = ()) -> str:
+def _compile_and_run_c(tc: unittest.TestCase, sources: list[str], code: str, extra_inc: list[str] = (),
+                       flags: tuple[str, ...] = ()) -> str:
     cc = _find_compiler()
     if not cc:
         tc.skipTest('no host C compiler on PATH')
@@ -44,7 +45,7 @@ def _compile_and_run_c(tc: unittest.TestCase, sources: list[str], code: str, ext
         exe = tmp_path / ('harness.exe' if os.name == 'nt' else 'harness')
         harness.write_text(code, encoding='utf-8')
         cmd = [
-            cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
+            cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow', *flags,
             '-I', str(ROOT / 'include'), '-I', str(ROOT / 'src'),
         ]
         for inc in extra_inc:
@@ -939,6 +940,50 @@ class BatchAMmuNorNvmTests(unittest.TestCase):
             NVM_VIRTUAL_C,
         )
         self.assertIn('NVM_VIRTUAL_PASSED', out)
+
+    def test_virtual_nvm_lock_lets_a_lower_priority_holder_run(self) -> None:
+        """The camera calls the NVM hooks from tasks of any priority. A waiter that only spins keeps a preempted
+        lower-priority holder on the same core off the CPU forever, so it has to sleep."""
+        out = _compile_and_run_c(
+            self,
+            ['src/nvm_virtual.c', 'src/nvm_virtual_codec.c', 'src/memory.c'],
+            r"""
+#include "fenestra_core_runtime.h"
+#include "fenestra_nvm_virtual.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+static FxNvmVirtualStore g_store;
+static uint32_t g_sleeps;
+/* The holder only gets the CPU while the waiter sleeps. */
+static int32_t sleep_ms(uint32_t ms) {
+    assert(ms);
+    if (++g_sleeps == 3u) atomic_store(&g_store.lock, 0u);
+    return 0;
+}
+static const FxPortServicesV3 g_services = {.callbacks = {.delay_ms = sleep_ms}};
+const FxPortServicesV3 *fx_core_services(void) { return &g_services; }
+int main(void) {
+    static uint8_t payload[16] = "camera settings", copy[16];
+#if !defined(_WIN32)
+    alarm(5);
+#endif
+    atomic_store(&g_store.active, 1u);
+    g_store.slot_count = 1u;
+    g_store.slots[0] = (FxNvmShadowSlot){.block_id = 0x11u, .bytes = 16u, .capacity = 16u, .valid = 1u, .data = payload};
+    atomic_store(&g_store.lock, 1u);
+    assert(fx_nvm_virtual_read(&g_store, 0x11u, copy, 16u) == 1);
+    assert(!memcmp(copy, payload, 16u) && g_sleeps == 3u && !atomic_load(&g_store.lock));
+    printf("NVM_LOCK_PASSED\n");
+    return 0;
+}
+""",
+            flags=('-DFX_FREESTANDING=1',),
+        )
+        self.assertIn('NVM_LOCK_PASSED', out)
 
     def test_fnr2_64bit_c_and_python_pack(self) -> None:
         out = _compile_and_run_c(

@@ -1,6 +1,7 @@
 /* Real Z50II slot-table wav_shutter dispatch, redirect, restore and verify ticks, with mock RAM. */
 #include <assert.h>
 #include <string.h>
+#include <unistd.h>
 #include "services.h"
 #include "ms_addrs.h"
 #include "port_wav_shutter.h"
@@ -45,6 +46,11 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     return 0;
 }
 
+static unsigned waited; /* ticks given up to other tasks */
+FxResult fx_port_task_delay_ticks(uint32_t ticks) { waited += ticks; return FX_OK; }
+static int contend;
+extern const FxZ63ModuleService fx_z502_wav_shutter_service;
+
 /* src/platform.c is not linked here: the module's samples are module_pcm. */
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t address, void *data,
                                      uint32_t bytes, uint32_t write_to_module) {
@@ -53,6 +59,15 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t address, void 
     (void)write_to_module;
     if (!data || bytes > sizeof(module_pcm)) return FX_ARGUMENT;
     memcpy(data, module_pcm, bytes);
+    if (contend) {
+        /* The worker is preempted here with the lock held: the tick must not wait for it, and a stop from the
+         * shutdown task must sleep, and give up in the end, instead of spinning. */
+        contend = 0;
+        for (unsigned i = 0; i < 200u; ++i) fx_z63_module_services_tick();
+        assert(waited == 0u);
+        fx_z502_wav_shutter_service.stop();
+        assert(waited > 0u && waited <= 1000u);
+    }
     return FX_OK;
 }
 
@@ -117,6 +132,7 @@ static void stock(void) {
 }
 
 int main(void) {
+    alarm(5); /* a lock that spins forever fails here */
     stock();
     for (uint32_t i = 0; i < sizeof(module_pcm); ++i) module_pcm[i] = (uint8_t)(i * 7u + 3u);
 
@@ -365,5 +381,14 @@ int main(void) {
     memcpy(&sc, reply.data, sizeof(sc));
     assert(sc.enabled == 0u);
     assert(dispatch(FX_RESOURCE_DETACH, 9) == FX_OK);
+    /* The lock is busy while a new sound is copied in. */
+    stock();
+    token = 9u;
+    assert(dispatch(FX_RESOURCE_ATTACH, 9) == FX_OK);
+    assert(publish(wav(768u, 0u)) == FX_OK);
+    contend = 1;
+    assert(publish(wav(768u, 0u)) == FX_OK && !contend);
+    assert(dispatch(FX_RESOURCE_DETACH, 9) == FX_OK);
+    assert(slots[0].ptr == 0x0A10000000ull && slots[7].ptr == 0x0A10002000ull && enable == 1u && type == 1u);
     return 0;
 }

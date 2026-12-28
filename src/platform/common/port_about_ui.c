@@ -203,6 +203,7 @@ static uint32_t about_reader_step(uint32_t option) {
     if (!ab || !atomic_load_explicit(&ab->initialized, memory_order_acquire)) return 1u;
     const FxPortHal *hal = fx_port_hal();
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
+    int drawn = 0;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
     if (hal->ui.current_page() == &ab->reader.page &&
         fx_about_reader_step(ab, option) &&
@@ -226,12 +227,14 @@ static uint32_t about_reader_step(uint32_t option) {
         if (repaint) {
             FxNativeMenuDrawProfile draw = hal->ui.menu_draw;
             draw.restore = (uintptr_t)fx_native_backdrop_restore;
-            if (fx_native_menu_draw(&draw, &ab->reader.page) == FX_OK)
-                FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
-                    (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
+            drawn = fx_native_menu_draw(&draw, &ab->reader.page) == FX_OK;
         }
     }
     FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
+    /* Submit outside GUI_MUTEX, see fx_port_refresh_page(). */
+    if (drawn)
+        FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
+            (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
     return 1u;
 }
 

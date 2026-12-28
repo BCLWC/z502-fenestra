@@ -145,7 +145,8 @@ void abt_gui_lock(void *m) { (void)m; ++g_locks; }
 void abt_gui_unlock(void *m) { (void)m; ++g_unlocks; }
 void *abt_find_row(uint32_t id, void *parent) { (void)id; (void)parent; return &g_fake_row_obj; }
 void abt_mark_dirty(void *obj, uint32_t flag) { (void)obj; (void)flag; ++g_dirty_marks; }
-void abt_compositor_submit(void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; ++g_submits; }
+/* Nikon's draw wrapper takes the compositor before GUI_MUTEX: never submit with the mutex held. */
+void abt_compositor_submit(void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; assert(g_locks == g_unlocks); ++g_submits; }
 static uint32_t abt_release_text(void *obj) { (void)obj; return 0u; }
 static uint32_t abt_measure(void *obj, int16_t size[2]) {
     (void)obj;
@@ -186,6 +187,7 @@ static FxPortHal g_hal;
 
 const FxPortHal *fx_port_hal(void) { return &g_hal; }
 FxPortState *fx_port_state(void) { return &g_state; }
+FxLoadTiming *fx_port_core_load_timing(FxPortState *s) { (void)s; return 0; }
 void fx_port_module_dir_path(char *out, uint32_t cap) {
     if (out && cap >= 12u) memcpy(out, "A:\\FENESTRA", 12u);
 }
@@ -542,12 +544,14 @@ static int g_mgr_ready_calls = 0;
 static int g_mgr_open_calls = 0;
 static int g_worker_actions = 0;
 
-void mui_gui_lock(void *m) { (void)m; }
-void mui_gui_unlock(void *m) { (void)m; }
+static int g_held = 0;
+void mui_gui_lock(void *m) { (void)m; assert(!g_held); g_held = 1; }
+void mui_gui_unlock(void *m) { (void)m; assert(g_held); g_held = 0; }
 void *mui_find_row(uint32_t id, void *parent) { (void)id; (void)parent; return &g_row_obj; }
 void mui_mark_dirty(void *obj, uint32_t flag) { (void)obj; (void)flag; ++g_dirty; }
 void *mui_row_child(void *row, uint32_t child_id) { (void)row; (void)child_id; return &g_val_obj; }
-void mui_compositor_submit(void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; ++g_submits; }
+/* Nikon's draw wrapper takes the compositor before GUI_MUTEX: never submit with the mutex held. */
+void mui_compositor_submit(void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; assert(!g_held); ++g_submits; }
 static void *hal_cur_page(void) { return g_cur_page; }
 
 static FxNativeEvent g_nav[3] = {{0x298u, 0, 0, 0}, {0x297u, 0, 0, 0}, {0x3cau, 0, 0, 0}};

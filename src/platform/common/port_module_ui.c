@@ -113,11 +113,12 @@ FxResult fx_native_ui_flush_owner(FxPlatformOwner *owner) {
         }
     }
     uint32_t revision = repaint ? ui->revision : 0u;
+    if (repaint) (void)fx_native_ui_trace(ui, 10u, 0u, fx_native_ui_presented(ui, revision));
+    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
+    /* Submit outside GUI_MUTEX, see fx_port_refresh_page(). */
     if (repaint && painted)
         FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
             (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
-    if (repaint) (void)fx_native_ui_trace(ui, 10u, 0u, fx_native_ui_presented(ui, revision));
-    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
     return repaint ? FX_OK : refreshed == FX_OK ? FX_BUSY : refreshed;
 }
 

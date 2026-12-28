@@ -136,9 +136,11 @@ FxNativeMenuProfile fx_port_make_menu_profile(const FxPortState *s, const FxNati
     return profile;
 }
 
+static uint32_t g_slots_busy; /* menu2.lock could not be taken in time */
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap) {
     if (!fs || !out || !cap) return 0u;
+    if (g_slots_busy) return Z63_MENU2_BUSY;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
@@ -156,6 +158,7 @@ uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
 uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
                                 FxZ63Menu2Slot **out, uint32_t cap) {
     if (!fs || !out || !cap || !owner) return 0u;
+    if (g_slots_busy) return Z63_MENU2_BUSY;
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
@@ -489,6 +492,43 @@ static void test_own_page_and_subpage_action(void) {
     g_cur_page = 0;
 }
 
+/* menu2.lock is busy while a page is looked up: a built page keeps its rows, a new page opens empty, and both
+ * stay stale so the next lookup fills them in. */
+static void test_busy_slots_keep_rows(void) {
+    reset_slots();
+    g_cur_page = &g_core.page;
+    set_slot(0u, FX_Z63_MENU_PLACE_CAT_VIDEO, FX_Z63_MENU2_CONTROL_TOGGLE, 1, 7u, 1u, u"Row");
+    set_slot(1u, FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, 1, 7u, 1u, u"Own");
+    g_fs.menu2.own_page_owner = 7u;
+    g_fs.cat_built[1] = 0u;
+    g_fs.own_built = 0u;
+    g_slots_busy = 1u;
+    int handled = 0;
+    FxNativePage *v = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_VIDEO, &handled);
+    FxNativePage *o = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled);
+    assert(v == &g_fs.cat_menus[1].page && o == &g_fs.own_menu.page);
+    const FxNativeDescriptor *vd = (const FxNativeDescriptor *)v->descriptor;
+    const FxNativeDescriptor *od = (const FxNativeDescriptor *)o->descriptor;
+    assert(((const FxNativeRow *)vd->rows)[0].word[0] == Z63_TEXT_EMPTY);
+    g_slots_busy = 0u;
+    assert(fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_VIDEO, &handled) == v);
+    assert(fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled) == o);
+    assert(((const FxNativeRow *)vd->rows)[0].word[6] == Z63_ROW_M2_BASE + 0u);
+    assert(((const FxNativeRow *)od->rows)[0].word[6] == Z63_ROW_M2_BASE + 1u);
+
+    g_slots_busy = 1u;
+    atomic_store(&g_fs.menu2.dirty, 1u);
+    assert(fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_VIDEO, &handled) == v);
+    assert(fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled) == o);
+    assert(((const FxNativeRow *)vd->rows)[0].word[6] == Z63_ROW_M2_BASE + 0u);
+    assert(((const FxNativeRow *)od->rows)[0].word[6] == Z63_ROW_M2_BASE + 1u);
+    assert(atomic_load(&g_fs.cat_stale) & 2u);
+    assert(atomic_load(&g_fs.own_stale) == 1u);
+    g_slots_busy = 0u;
+    reset_slots();
+    g_cur_page = 0;
+}
+
 /* List page double buffer: a reused buffer is refreshed in place, never memset.
  * Each buffer has its own page ID, and Previous/Next lead to the other one. */
 static void test_list_page(void) {
@@ -667,6 +707,7 @@ int main(void) {
     test_category_page();
     test_about_page();
     test_own_page_and_subpage_action();
+    test_busy_slots_keep_rows();
     test_list_page();
     test_system_page();
     test_foreign_ids();

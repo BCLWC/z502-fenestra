@@ -67,6 +67,7 @@
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
 
 #define Z63_MENU2_SLOTS 32u
+#define Z63_MENU2_BUSY UINT32_MAX /* place_slots/own_slots: menu2.lock not taken in time, rows unknown */
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
 #define Z63_FONT_BLOCKS 2u
@@ -109,7 +110,7 @@ typedef struct {
 typedef struct {
     int32_t fd;
     uint64_t owner_token;
-    uint32_t used;
+    _Atomic uint32_t used; /* 0 free, 1 open, 2 reserved while the card opens the file */
 } FxZ63FileSlot;
 
 typedef struct {
@@ -125,6 +126,7 @@ typedef struct {
     uint64_t enabled_mask, armed_mask, failed_rollback_mask;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
+    uint32_t save_wait; /* loader passes left before a failed save is tried again */
     int32_t last_result;
     FxZ63GateEventRing events;
 } FxZ63GateState;

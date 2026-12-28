@@ -57,7 +57,8 @@ static uint32_t mock_rename(const char *a, const char *b) { (void)a; (void)b; re
 
 FxPortState *fx_port_state(void) { return &g_port; }
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
-void fx_port_release(void *p) { free(p); }
+static int g_released;
+void fx_port_release(void *p) { ++g_released; free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
@@ -128,7 +129,17 @@ uint32_t test_card_close(int32_t fd);
 '''
 
 MAIN_TEST = r'''
-int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+#include "fenestra_resources.h"
+static void (*g_during_open)(void);
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) {
+    if (g_during_open) {
+        void (*hook)(void) = g_during_open;
+        g_during_open = 0;
+        hook();
+    }
+    if (p && strstr(p, "RACE.BIN")) return 60 + (int32_t)(uint8_t)p[12];
+    return mock_open(p, f, a);
+}
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
@@ -277,9 +288,56 @@ static void test_menu2(void) {
     memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
 
-    /* DETACH cleans up slots & frees list buffer */
+    /* DETACH cleans up slots. The GUI task may still be drawing a label it looked up before, so the list buffer
+     * stays with the slot, is cleared for its next user, and is released only when the menu is torn down. */
+    const uint16_t (*drawn)[FX_Z63_MENU2_LIST_LABEL_UTF16] =
+        (const uint16_t (*)[FX_Z63_MENU2_LIST_LABEL_UTF16])g_fs.menu2.slots[0].list_labels;
+    int released = g_released;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
-    assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
+    assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_total && g_released == released);
+    assert(drawn[1][0] == 'B');
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &own, 100u, &cookie, 0, 0) == FX_OK);
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    q.bytes = sizeof(row); memcpy(q.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 100u, &cookie, &q, &a) == FX_OK && a.value[0] == 1u);
+    assert(g_fs.menu2.slots[0].list_labels == (void *)drawn && drawn[1][0] == 0u && g_released == released);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 100u, &cookie, 0, 0) == FX_OK);
+    fx_z63_menu_svc_free(&g_fs);
+    assert(!g_fs.menu2.slots[0].list_labels && g_released == released + 1);
+}
+
+static FxResult file_call(uint64_t token, uint32_t cmd, const char *name, uint64_t handle, FxServiceReply *a) {
+    uint64_t cookie = 1u;
+    FxServiceRequest q;
+    FxFileRequest r;
+    memset(&q, 0, sizeof(q)); memset(&r, 0, sizeof(r)); memset(a, 0, sizeof(*a));
+    r.mode = FX_FILE_READ_ONLY;
+    r.handle = handle;
+    if (name) strcpy(r.name, name);
+    q.arg[2] = cmd; q.bytes = sizeof(r); memcpy(q.data, &r, sizeof(r));
+    return fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &q, a);
+}
+
+static uint64_t g_second_handle;
+static void second_module_opens(void) {
+    FxServiceReply a;
+    assert(file_call(22u, FX_FILE_OPEN, "2_RACE.BIN", 0u, &a) == FX_OK);
+    g_second_handle = a.value[0];
+}
+
+/* A card open sleeps, so another module can open its own file meanwhile. Both must keep their file. */
+static void test_file_open_race(void) {
+    FxServiceReply a;
+    memset(g_fs.files, 0, sizeof(g_fs.files));
+    g_during_open = second_module_opens;
+    assert(file_call(11u, FX_FILE_OPEN, "1_RACE.BIN", 0u, &a) == FX_OK);
+    uint64_t first = a.value[0];
+    assert(first && g_second_handle && first != g_second_handle);
+    assert(file_call(11u, FX_FILE_CLOSE, 0, first, &a) == FX_OK);
+    assert(file_call(22u, FX_FILE_CLOSE, 0, g_second_handle, &a) == FX_OK);
+    /* an open that fails gives its slot back */
+    for (uint32_t i = 0u; i < 3u * Z63_FILE_SLOTS; ++i)
+        assert(file_call(11u, FX_FILE_OPEN, "MISSING.BIN", 0u, &a) == FX_EMPTY);
 }
 
 static void test_file_and_callbacks(void) {
@@ -315,6 +373,7 @@ int main(void) {
     test_gate();
     test_menu2();
     test_file_and_callbacks();
+    test_file_open_race();
     printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
     return 0;
 }
@@ -349,6 +408,51 @@ class Z63Milestone2HostTests(unittest.TestCase):
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
+
+    def test_gate_lookup_survives_a_row_that_goes_away(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        main = r'''
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+
+/* The row's module unregisters it between two lookups. */
+static uint32_t g_lookups;
+FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id) {
+    (void)id;
+    return g_lookups++ ? 0 : &fs->menu2.slots[0];
+}
+uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t code) { (void)fs; return code; }
+
+int main(void) {
+    g_fs.menu2.slots[0].gate_code = Z63_MENU2_GATE_BASE + 3u;
+    assert(fx_z63_gate_lookup_code(&g_fs, "somebody.plugin") == Z63_MENU2_GATE_BASE + 3u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "somebody.plugin") == 0u);
+    printf("PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'harness.c'
+            src.write_text(HARNESS + main, encoding='utf-8')
+            exe = tdir / ('harness.exe' if os.name == 'nt' else 'harness')
+            res = subprocess.run([
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}', f'-I{ROOT / "src/platform/common"}',
+                str(src), str(ROOT / 'src/memory.c'), str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                '-o', str(exe),
+            ], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
 
     def test_menu2_concurrency_and_status_diag(self) -> None:
         cc = shutil.which('clang')
@@ -495,6 +599,13 @@ int main(void) {
     memcpy(q.data, &upd, sizeof(upd));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 1u);
+
+    /* A detach that cannot take the lock must be retried: FX_OK would end the lease and leave the rows behind. */
+    atomic_store(&g_fs.menu2.lock, 1u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == Z63_MENU2_BUSY);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own1, 1001u, &cookie1, 0, 0) == FX_BUSY);
+    assert(cookie1 == 1u);
+    atomic_store(&g_fs.menu2.lock, 0u);
 
     /* Detach wa1 -> 10 slots remain, detach wa2 -> 0 slots remain. */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own1, 1001u, &cookie1, 0, 0) == FX_OK);

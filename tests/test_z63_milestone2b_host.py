@@ -235,7 +235,9 @@ void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
-int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
+FxPortState *fx_port_state(void) { return 0; }
+static uint32_t g_gate_saves;
+int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; ++g_gate_saves; return Z63_GATE_ERR_STORE; }
 void fx_z63_font_autoload(FxPortState *s) { (void)s; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
@@ -312,6 +314,14 @@ int main(void) {
     atomic_store(&g_startup.command, 0u);
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(fs->first_boot_synced == 2u && g_startup.automatic_attempted == 0u);
+
+    /* 4. A card that refuses GATE.CFG is retried now and then, not on every loader pass. */
+    atomic_store(&fs->gate.dirty, 1u);
+    g_gate_saves = 0u;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(g_gate_saves == 1u);
+    for (uint32_t i = 0u; i < 1000u; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(g_gate_saves >= 2u && g_gate_saves <= 4u);
 
     fx_z63_feature_hooks.on_state_free(&st);
     printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");

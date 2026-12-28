@@ -14,15 +14,40 @@ static _Atomic uint32_t s_enabled, s_inflight, s_lock;
 static LedgerEntry s_ledger[RP_LEDGER_MAX];
 static uint32_t s_marks, s_keeps, s_restores, s_fills, s_rejects, s_mark_sites, s_ticks;
 
+static uint64_t s_irq;                  /* the holder's interrupt mask, protected by s_lock */
+
+/* Capture tasks, the loader tick and module workers share the ledger. Interrupts stay masked on the holder's core,
+ * so a higher-priority task there cannot preempt it and then spin on the lock forever. Every section is a bounded
+ * pass over the ledger and calls nothing in the camera. */
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+static inline uint64_t irq_mask(void)
+{
+    uint64_t was;
+    __asm__ volatile("mrs %0, daif; msr daifset, #3" : "=r"(was) : : "memory");
+    return was;
+}
+static inline void irq_restore(uint64_t was) { __asm__ volatile("msr daif, %0" : : "r"(was) : "memory"); }
+#else
+static inline uint64_t irq_mask(void) { return 0u; }
+static inline void irq_restore(uint64_t was) { (void)was; }
+#endif
+
 static void lock_ledger(void)
 {
+    const uint64_t was = irq_mask();
     uint32_t expected = 0u;
     while (!atomic_compare_exchange_weak_explicit(&s_lock, &expected, 1u,
                                                   memory_order_acquire, memory_order_relaxed))
         expected = 0u;
+    s_irq = was;
 }
 
-static void unlock_ledger(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
+static void unlock_ledger(void)
+{
+    const uint64_t was = s_irq;
+    atomic_store_explicit(&s_lock, 0u, memory_order_release);
+    irq_restore(was);
+}
 
 static uint32_t ledger_size(void)
 {

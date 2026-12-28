@@ -273,6 +273,8 @@ static const char *z63_module_subdir(FxPortState *s) {
     return fs->plugins_dir_exists ? "PLUGINS" : 0;
 }
 
+enum { Z63_GATE_RETRY_PASSES = 500 }; /* about 5 s: the loader task sleeps 10 ticks per pass */
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
@@ -313,8 +315,11 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&s->boot_settled, memory_order_acquire)) {
         fx_z63_font_autoload(s);
     }
-    if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
-        (void)fx_z63_gate_save_to_card(s);
+    if (fs->gate.save_wait) {
+        --fs->gate.save_wait;
+    } else if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
+        /* A full or write-protected card keeps failing: do not hammer it on every pass. */
+        if (fx_z63_gate_save_to_card(s) != Z63_GATE_OK) fs->gate.save_wait = Z63_GATE_RETRY_PASSES;
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
