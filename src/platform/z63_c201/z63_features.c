@@ -228,7 +228,6 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (fx_startup_service_shutting_down(startup)) return;
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
-        fx_port_refresh_core(s);
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
@@ -256,11 +255,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         !fs->font.autoload_done &&
         atomic_load_explicit(&s->boot_settled, memory_order_acquire)) {
         fx_z63_font_autoload(s);
-        fx_port_refresh_core(s);
     }
     if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
-        fx_port_refresh_core(s);
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {

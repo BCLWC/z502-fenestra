@@ -320,12 +320,18 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     if (idx >= Z63_MENU2_SLOTS) return 0;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
+    /* title[0]/help[0] hold Chinese (zh); title[1]/help[1] hold English (en).
+     * li: 0 = Simplified Chinese, 1 = Traditional Chinese, 2 = English fallback. */
+    uint32_t t_idx = (li == 2u) ? 1u : 0u;
     if (sub == 0u) {
-        const uint16_t *t = sl->title[li][0] ? sl->title[li] : sl->title[0];
+        const uint16_t *t = sl->title[t_idx][0] ? sl->title[t_idx] : sl->title[0];
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+            const uint16_t *state = (li == 2u)
+                ? (sl->value ? u"On" : u"Off")
+                : (sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+            (void)append_u16(sl->text_buf, 64u, pos, state);
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
                    sl->option_count > 0u && sl->value < sl->option_count) {
@@ -334,7 +340,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }
-    if (sub == 1u) return (int)set_out(sl->help[li][0] ? sl->help[li] : sl->help[0], text, bytes);
+    if (sub == 1u) return (int)set_out(sl->help[t_idx][0] ? sl->help[t_idx] : sl->help[0], text, bytes);
     if (sub >= 2u && sub < 6u) return (int)set_out(sl->options[sub - 2u], text, bytes);
     return (int)set_out(u"", text, bytes);
 }
@@ -355,7 +361,7 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         return 0;
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < 64u) return resolve_sys_label(s, fs, off, li, text, bytes);
-    if (off < 448u) return resolve_m2_label(fs, off, li == 1u ? 1u : 0u, text, bytes);
+    if (off < 448u) return resolve_m2_label(fs, off, li, text, bytes);
     uint32_t item = off - 448u;
     uint32_t sidx = fs->menu2.list_slot_idx;
     if (sidx < Z63_MENU2_SLOTS) {
