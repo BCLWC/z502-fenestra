@@ -137,6 +137,9 @@ static FxResult shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
 const FxZ63ModuleService fx_z63_display_scene_service = {.shared = shared};
 #endif
 
+#ifdef Z502_IMENU_KEY_SITE
+void fx_z502_imenu_row_layer(uint64_t unit);
+#endif
 typedef struct { uint64_t x[19], lr, flags, spare; } Frame;
 _Static_assert(sizeof(Frame) == 176u, "as in display_scene_gates.S");
 extern void fx_z63_stabilizer_layer(const Frame *);
@@ -146,8 +149,15 @@ void fx_z63_layer_switched(const Frame *f)
 #ifndef DS_NO_STABILIZER
     fx_z63_stabilizer_layer(f);
 #endif
-    if (!ds_active() || (f->x[1] & 0xffu)) return;
+#ifndef Z502_IMENU_KEY_SITE
+    if (!ds_active()) return;
+#endif
+    if (f->x[1] & 0xffu) return;
     const volatile uint8_t *p = fw_view(f->x[0] + 8u, 8u);
     const uint64_t u = p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;
-    if (u == Z63_DS_REAR || u == Z63_DS_FRONT) ds_layer_switch(u);
+    if (u != Z63_DS_REAR && u != Z63_DS_FRONT) return;
+#ifdef Z502_IMENU_KEY_SITE
+    fx_z502_imenu_row_layer(u);
+#endif
+    if (ds_active()) ds_layer_switch(u);
 }

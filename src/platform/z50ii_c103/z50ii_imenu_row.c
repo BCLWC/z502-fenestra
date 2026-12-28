@@ -1,0 +1,330 @@
+/* camera.imenu.row v1 on Nikon Z50II C1.03.
+ *
+ * Tasks: the firmware's application task (keys, and its drawing of the i menu), its display task (a layer buffer is
+ * shown), the Port's worker (tick) and the module's (call). The first two never wait. Whoever finds the lock taken
+ * leaves the picture to the next tick. Without a list, and in every other menu, all calls go straight to the firmware. */
+#include "fenestra_platform.h"
+#include "fenestra_services.h"
+#include "fenestra_memory.h"
+#include "firmware.h"
+#include "services.h"
+#include "port_imenu_row.h"
+#include "z50ii_imenu_row.h"
+#include <stdatomic.h>
+
+enum { BUFFERS = 6u, SETTLE_MS = 350u, OLD = 2u };
+enum { KEY_RIGHT = 2u, KEY_LEFT, KEY_UP, KEY_DOWN, KEY_UP_RIGHT, KEY_UP_LEFT, KEY_DOWN_RIGHT, KEY_DOWN_LEFT,
+       KEY_OK = 0x1cu, SUB_RIGHT = 0x36u, SUB_LEFT, SUB_UP, SUB_DOWN, DIAL_FIRST = 0x48u, DIAL_LAST = 0x4bu };
+/* what the firmware's own key functions give back: draw again; and pass the key on, for its sound */
+enum { DRAW = 0x100u, DRAW_AND_KEY = 0x101u, COLUMNS = 6u, CELLS = 12u };
+
+/* ---- state ---- */
+static char names[FX_IMENU_ROW_MAX][FX_IMENU_ROW_NAME], label[FX_IMENU_ROW_LABEL];      /* under the lock */
+static uint32_t loading_list;                                                           /* items so far, under the lock */
+static _Atomic uint32_t lock, total, item, last_on, focus, busy, entered, wanted, steps;
+static _Atomic uint64_t stepped;                    /* ticks: the last change of the item */
+
+static struct { DsLayer layer; RowScene scene; } buffers[BUFFERS];      /* where the row is, all under the lock */
+static RowScene shown, old[OLD];
+static uint32_t old_at;
+static _Atomic uint32_t painted, again;
+
+static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_order_acquire); }
+static void unlock(void) { atomic_store_explicit(&lock, 0u, memory_order_release); }
+
+/* The two rows of the photo i menu are on the screen, with nothing above them. */
+static int grid_open(void)
+{
+    if (FW_AT(uint32_t, Z502_IMENU_STATE) != 0u || FW_AT(uint32_t, Z502_IMENU_STATE + 4u) != Z502_IMENU_SCREEN ||
+        FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u) return 0;
+    const uint64_t stack = FW_AT(uint64_t, Z502_IMENU_PAGE_STACK);
+    const volatile uint8_t *p = fw_view(stack, 24u);
+    if (!p) return 0;
+    const uint32_t size = *(const volatile uint32_t *)(const volatile void *)p;
+    const uint32_t count = *(const volatile uint32_t *)(const volatile void *)(p + 4u + 4u);
+    const uint64_t list = *(const volatile uint64_t *)(const volatile void *)(p + 16u);
+    if (size != 8u || !count || count > 32u) return 0;
+    p = fw_view(list + (count - 1u) * 8u, 8u);
+    if (!p) return 0;
+    p = fw_view(*(const volatile uint64_t *)(const volatile void *)p, 4u);
+    return p && *(const volatile uint32_t *)(const volatile void *)p >> 16 == Z502_IMENU_PAGE;
+}
+
+/* ---- picture ---- */
+static void copy_text(char *to, uint32_t room, const char *from)
+{
+    uint32_t n = 0u;
+    while (n + 1u < room && from[n]) { to[n] = from[n]; ++n; }
+    memset(to + n, 0, room - n);
+}
+static void scene_now(RowScene *s)
+{
+    memset(s, 0, sizeof *s);
+    const uint32_t n = atomic_load(&total), i = atomic_load(&item);
+    if (!n || i >= n || !grid_open()) return;
+    s->shown = 1u;
+    s->focus = atomic_load(&focus) ? 1u : 0u;
+    copy_text(s->label, sizeof s->label, label);
+    copy_text(s->name, sizeof s->name, names[i]);
+    if (!atomic_load(&busy)) return;
+    uint32_t at = 0u;
+    while (s->name[at]) ++at;
+    if (at + 4u < sizeof s->name) memcpy(s->name + at, " ...", 4u);
+}
+static void clear(const DsLayer *l, const RowScene *s)
+{
+    row_erase(l, s);
+    /* the camera may have copied a buffer that still had an earlier picture of the row */
+    for (uint32_t i = 0u; i < OLD; ++i) if (memcmp(&old[i], s, sizeof *s)) row_erase(l, &old[i]);
+}
+static void clear_all(void)
+{
+    for (uint32_t i = 0u; i < BUFFERS; ++i) {
+        if (!buffers[i].scene.shown) continue;
+        clear(&buffers[i].layer, &buffers[i].scene);
+        buffers[i].scene.shown = 0u;
+    }
+    atomic_store(&painted, 0u);
+}
+/* under the lock. finished: the camera has just drawn this buffer */
+static void refresh(uint64_t unit, int finished)
+{
+    RowScene s;
+    DsLayer l;
+    scene_now(&s);
+    if (s.shown) {
+        if (!ds_cam_layer(unit, &l)) return;
+        if (!row_menu_here(&l)) memset(&s, 0, sizeof s);
+    }
+    if (memcmp(&s, &shown, sizeof s)) {
+        if (shown.shown) { old[old_at] = shown; old_at = (old_at + 1u) % OLD; }
+        shown = s;
+    }
+    if (!s.shown) { clear_all(); return; }
+    uint32_t at = BUFFERS;
+    for (uint32_t i = 0u; i < BUFFERS; ++i) {
+        if (buffers[i].scene.shown && buffers[i].layer.colour == l.colour && buffers[i].layer.alpha == l.alpha) { at = i; break; }
+        if (!buffers[i].scene.shown && at == BUFFERS) at = i;
+    }
+    if (at == BUFFERS) { clear_all(); at = 0u; }
+    if (!finished && buffers[at].scene.shown && !memcmp(&buffers[at].scene, &s, sizeof s)) return;
+    if (buffers[at].scene.shown) clear(&l, &buffers[at].scene);
+    buffers[at].layer = l;
+    buffers[at].scene = s;
+    atomic_store(&painted, 1u);
+    row_paint(&l, &s);
+}
+void fx_z502_imenu_row_layer(uint64_t unit)
+{
+    if (!atomic_load(&total) && !atomic_load(&painted)) return;
+    if (!try_lock()) { atomic_store(&again, 1u); return; }
+    refresh(unit, 1);
+    unlock();
+}
+void fx_z502_imenu_row_tick(void)
+{
+    if (!atomic_load(&total) && !atomic_load(&painted)) return;
+    if (try_lock()) {
+        refresh(0u, atomic_exchange(&again, 0u) != 0u);
+        unlock();
+    }
+    if (atomic_load(&focus) && (!grid_open() || !atomic_load(&painted))) atomic_store(&focus, 0u);
+}
+
+/* ---- keys ---- */
+static void step(int32_t by)
+{
+    const uint32_t n = atomic_load(&total);
+    if (n < 2u) return;
+    const uint32_t i = atomic_load(&item);
+    atomic_store(&item, (uint32_t)((int32_t)(i < n ? i : 0u) + by + (int32_t)n) % n);
+    atomic_store(&stepped, fw_ticks());
+    atomic_store(&wanted, 1u);
+}
+static void toggle(void)
+{
+    const uint32_t n = atomic_load(&total), i = atomic_load(&item), on = atomic_load(&last_on);
+    if (n < 2u) return;
+    if (i) atomic_store(&last_on, i);
+    atomic_store(&item, i ? 0u : on && on < n ? on : 1u);
+    atomic_store(&stepped, 0u);                     /* at once */
+    atomic_store(&wanted, 1u);
+}
+/* 0: not for the row */
+static uint32_t row_key(uint32_t key)
+{
+    if (!atomic_load(&focus)) {
+        if ((key != KEY_UP && key != SUB_UP) || FW_AT(uint32_t, Z502_IMENU_CURSOR) >= COLUMNS || !atomic_load(&painted)) return 0u;
+        atomic_store(&focus, 1u);
+        atomic_store(&entered, 1u);
+        return DRAW_AND_KEY;
+    }
+    switch (key) {
+    case KEY_DOWN: case SUB_DOWN:
+        atomic_store(&focus, 0u);
+        return DRAW_AND_KEY;
+    case KEY_UP: case SUB_UP:
+        return DRAW;                                /* the top: nothing, and no sound */
+    case KEY_RIGHT: case KEY_UP_RIGHT: case KEY_DOWN_RIGHT: case SUB_RIGHT:
+        step(1);
+        break;
+    case KEY_LEFT: case KEY_UP_LEFT: case KEY_DOWN_LEFT: case SUB_LEFT:
+        step(-1);
+        break;
+    case KEY_OK:
+        toggle();
+        break;
+    default:
+        if (key < DIAL_FIRST || key > DIAL_LAST) return 0u;     /* i, shutter button, MENU ... */
+        step(key & 1u ? 1 : -1);
+        break;
+    }
+    atomic_fetch_add(&steps, 1u);
+    return DRAW_AND_KEY;
+}
+
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+#define STOCK(at, ...) ((__VA_ARGS__)(uintptr_t)(at))
+#else
+uintptr_t fx_test_stock(uint64_t at);
+#define STOCK(at, ...) ((__VA_ARGS__)fx_test_stock(at))
+#endif
+/* In place of the firmware's call: look the key up in the table of this menu and do it. 1: done, *result says what is next. */
+uint32_t fx_z502_imenu_key(uint32_t state, uint32_t key, uint16_t *result);
+uint32_t fx_z502_imenu_key(uint32_t state, uint32_t key, uint16_t *result)
+{
+    if (!state && result && atomic_load(&total) && fx_z63_port_master_on() && grid_open()) {
+        const uint32_t next = row_key(key);
+        if (next) { *result = (uint16_t)next; return 1u; }
+    }
+    return STOCK(Z502_IMENU_KEY_FN, uint32_t (*)(uint32_t, uint32_t, uint16_t *))(state, key, result);
+}
+
+/* a widget of the running screen from its record, whose first word is the number */
+static void *widget(uint64_t record)
+{
+    const volatile uint8_t *p = fw_view(record, 4u);
+    if (!p) return 0;
+    const uint32_t number = *(const volatile uint32_t *)(const volatile void *)p;
+    const int second = !FW_AT(uint32_t, Z502_IMENU_SURFACE_FIXED) &&
+                       STOCK(Z502_IMENU_SURFACE_FN, uint32_t (*)(void))() == 4u;
+    const uint64_t at = FW_AT(uint64_t, second ? Z502_IMENU_SURFACE + 8u : Z502_IMENU_SURFACE);
+    return at ? STOCK(Z502_IMENU_WIDGET_FN, void *(*)(uint32_t, uint64_t))(number, at) : 0;
+}
+static uint64_t pointer(uint64_t at)
+{
+    const volatile uint8_t *p = at & 7u ? 0 : fw_view(at, 8u);
+    return p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;
+}
+/* After the firmware's own drawing, in the same task and under the same conditions: while the user is on the third row
+ * no cell is marked and the title is the row's. The firmware puts both back the next time it draws without us. */
+void fx_z502_imenu_draw(void);
+void fx_z502_imenu_draw(void)
+{
+    STOCK(Z502_IMENU_DRAW_FN, void (*)(void))();
+    if (!atomic_load(&focus) || !atomic_load(&total) || !grid_open()) return;
+    const uint32_t cell = FW_AT(uint32_t, Z502_IMENU_CURSOR);
+    if (cell >= CELLS) return;
+    const uint64_t screen = pointer(FW_AT(uint64_t, Z502_IMENU_WIDGETS) + 8u);
+    const uint64_t of_cell = screen ? pointer(screen + (cell + 1u) * 16u) : 0u;
+    void *w = of_cell ? widget(pointer(of_cell + 8u)) : 0;
+    if (w) STOCK(Z502_IMENU_MARK_FN, void (*)(void *, uint32_t))(w, 0u);
+    const uint64_t first = screen ? pointer(screen) : 0u;
+    w = first ? widget(pointer(first)) : 0;
+    if (w) STOCK(Z502_IMENU_TEXT_FN, uint32_t (*)(void *, uint32_t, uint32_t))(w, 2u, fx_z502_imenu_title);
+}
+
+/* ---- service ---- */
+static void forget(void)
+{
+    atomic_store(&total, 0u);
+    atomic_store(&focus, 0u);
+    atomic_store(&busy, 0u);
+    atomic_store(&wanted, 0u);
+    atomic_store(&entered, 0u);
+    if (!try_lock()) return;                        /* the next tick takes the picture away */
+    loading_list = 0u;
+    refresh(0u, 0);
+    unlock();
+}
+static int printable(const char *t, uint32_t room)
+{
+    for (uint32_t i = 0u; i < room; ++i) {
+        if (!t[i]) return 1;
+        if (t[i] < 0x20 || t[i] > 0x7e) return 0;
+    }
+    return 0;
+}
+static FxResult take_list(const FxServiceRequest *q)
+{
+    FxImenuRowList v;
+    if (q->bytes != sizeof v) return FX_ARGUMENT;
+    memcpy(&v, q->data, sizeof v);
+    if (!v.total || v.total > FX_IMENU_ROW_MAX || v.active >= v.total || !v.count || v.count > FX_IMENU_ROW_CHUNK ||
+        v.offset >= v.total || v.count > v.total - v.offset) return FX_BOUNDS;
+    if (!printable(v.label, sizeof v.label)) return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < v.count; ++i) if (!printable(v.name[i], FX_IMENU_ROW_NAME)) return FX_ARGUMENT;
+    if (!try_lock()) return FX_BUSY;
+    FxResult r = FX_OK;
+    if (!v.offset) loading_list = 0u;               /* the row stays as it is until the list is complete */
+    if (v.offset != loading_list) r = FX_STATE;
+    else {
+        memcpy(label, v.label, sizeof label);
+        memcpy(names[v.offset], v.name, v.count * FX_IMENU_ROW_NAME);
+        loading_list += v.count;
+        if (loading_list == v.total) {
+            loading_list = 0u;
+            atomic_store(&wanted, 0u);              /* it meant the items before */
+            atomic_store(&last_on, 0u);
+            atomic_store(&item, v.active);
+            if (v.active) atomic_store(&last_on, v.active);
+            atomic_store(&busy, 0u);
+            atomic_store(&total, v.total);
+        }
+    }
+    unlock();
+    return r;
+}
+static FxResult ask(const FxServiceRequest *q, FxServiceReply *a)
+{
+    FxImenuRowAsk v;
+    FxImenuRowReply out = {0};
+    if (q->bytes != sizeof v) return FX_ARGUMENT;
+    memcpy(&v, q->data, sizeof v);
+    const uint32_t n = atomic_load(&total);
+    if (!n) return FX_STATE;
+    if (v.active >= n || v.busy > 1u) return FX_BOUNDS;
+    if (atomic_exchange(&entered, 0u)) out.flags |= FX_IMENU_ROW_ENTERED;
+    if (atomic_load(&focus)) out.flags |= FX_IMENU_ROW_FOCUS;
+    if (atomic_load(&wanted)) {
+        const uint64_t at = atomic_load(&stepped);
+        if (!at || !(out.flags & FX_IMENU_ROW_FOCUS) || (fw_ticks() - at) * 1000u / fw_rate() >= SETTLE_MS) {
+            atomic_store(&wanted, 0u);              /* first: a key from now on is asked for again */
+            const uint32_t i = atomic_load(&item);
+            if (i < n) { out.flags |= FX_IMENU_ROW_CHOSEN; out.item = (uint16_t)i; }
+        }
+    } else {
+        /* a key in between has set `wanted` and keeps its item */
+        uint32_t i = atomic_load(&item);
+        if (i != v.active) (void)atomic_compare_exchange_strong(&item, &i, v.active);
+        if (v.active) atomic_store(&last_on, v.active);
+    }
+    atomic_store(&busy, v.busy || (out.flags & FX_IMENU_ROW_CHOSEN && out.item != v.active) ? 1u : 0u);
+    out.steps = atomic_load(&steps);
+    memcpy(a->data, &out, sizeof out);
+    a->bytes = sizeof out;
+    return FX_OK;
+}
+static FxResult call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
+{
+    (void)owner;
+    if (fw_route(Z502_IMENU_KEY_SITE, Z502_IMENU_KEY_STOCK) != FW_ROUTE_READY ||
+        fw_route(Z502_IMENU_DRAW_SITE, Z502_IMENU_DRAW_STOCK) != FW_ROUTE_READY ||
+        fw_route(Z63_LAYER_SWITCH_SITE, Z63_LAYER_SWITCH_STOCK) != FW_ROUTE_READY) return FX_CAPABILITY;
+    if (op == FX_IMENU_ROW_LIST) return take_list(q);
+    if (op == FX_IMENU_ROW_ASK) return ask(q, a);
+    if (op != FX_IMENU_ROW_HIDE || q->bytes) return FX_ARGUMENT;
+    forget();
+    return FX_OK;
+}
+const FxZ63ModuleService fx_z502_imenu_row_service = {.call = call, .stop = forget};

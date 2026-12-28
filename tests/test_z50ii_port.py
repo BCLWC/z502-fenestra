@@ -71,7 +71,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 11)
+        self.assertEqual(len(files), 15)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -92,8 +92,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 60)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 62)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -111,7 +111,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
-                                         'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_')):
+                                         'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -404,7 +404,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 60)
+        self.assertEqual(len(routes), 62)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -576,8 +576,9 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[19]['status'], 'active')
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
+        self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 60)
+        self.assertEqual(len(assembled['routes']), 62)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
@@ -609,6 +610,38 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.assertEqual(toolchain.resolve_cross_tool('llvm-nm', env=env), os.path.abspath(fake_bin / 'llvm-nm'))
             self.assertEqual(toolchain.resolve_host_cc(env=env), str(fake_host.resolve()))
 
+    def test_imenu_row_routes_match_firmware(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(d.split('=', 1) for d in bcf._z50ii_imenu_row_defines(spec))
+        self.assertEqual(int(defs['Z502_IMENU_KEY_STOCK'], 0), 0x94000c27)
+        self.assertEqual(int(defs['Z502_IMENU_DRAW_STOCK'], 0), 0x9400006a)
+        for key in spec['imenu_row']:
+            bad = copy.deepcopy(spec)
+            bad['imenu_row'][key] = 0 if key != 'state' else 4
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_imenu_row_defines(bad)
+        for symbol in ('fx_z502_imenu_key', 'fx_z502_imenu_draw'):
+            for field, value in (('site', '0x40457f44'), ('before', '0x94000000'), ('link', False), ('symbol', 'fx_z502_imenu_x')):
+                bad = copy.deepcopy(spec)
+                next(r for r in bad['routes'] if r['symbol'] == symbol)[field] = value
+                with self.subTest(symbol=symbol, field=field), self.assertRaises(ValueError):
+                    bcf._z50ii_imenu_row_defines(bad)
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        bcf._z50ii_imenu_row_defines(spec, data)
+        for at in (0x40457f40, 0x4045afdc, 0x43956e70, 0x404d6160, 0x404d9ce4, 0x404e2d18, 0x4032f214):
+            changed = bytearray(data)
+            changed[at - BASE] ^= 1
+            with self.subTest(at=hex(at)), self.assertRaisesRegex(ValueError, 'i menu row preimage'):
+                bcf._z50ii_imenu_row_defines(spec, bytes(changed))
+
+    def test_imenu_row_keys_picture_and_service(self) -> None:
+        def defines(spec):
+            return bcf._z50ii_display_scene_defines(spec) + bcf._z50ii_imenu_row_defines(spec)
+        self._run_service('imenu_row', defines, ['../../z50ii_c103/z50ii_imenu_draw.c'])
+
     def _run_service(self, name, defines, sources, flags=()) -> None:
         cc = toolchain.resolve_host_cc()
         if not cc:
@@ -621,7 +654,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', *flags,
                 '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
                 *['-D' + item for item in defines(spec)],
-                *([] if name == 'display_scene' else ['tests/z50ii_scene_stub.c']),
+                *([] if name in ('display_scene', 'imenu_row') else ['tests/z50ii_scene_stub.c']),
                 f'tests/z50ii_{name}_host.c', 'src/platform/z50ii_c103/z50ii_ms_stubs.c',
                 *(ms / f for f in sources), 'src/memory.c', '-o', exe,
             ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)

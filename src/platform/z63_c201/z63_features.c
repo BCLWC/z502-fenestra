@@ -99,6 +99,7 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
 #endif
 #ifdef FX_Z502_ENGLISH_FALLBACK
         {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
+        {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
 #endif
     };
     for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {

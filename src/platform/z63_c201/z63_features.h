@@ -60,6 +60,7 @@
 #define Z63_TEXT_LIST_NEXT    (Z63_TEXT_BASE + 28u)
 #define Z63_TEXT_CAT_ASSIST   (Z63_TEXT_BASE + 29u)
 #define Z63_TEXT_CAT_DEBUG    (Z63_TEXT_BASE + 30u)
+#define Z63_TEXT_IMENU_ROW    (Z63_TEXT_BASE + 31u) /* title of camera.imenu.row */
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
 #define Z63_TEXT_M2_STRIDE    12u
@@ -266,7 +267,8 @@ enum {
     FX_Z63_MS_PRORES_GRADE,
     FX_Z63_MS_MODULE_MEMORY,
     FX_Z63_MS_DISPLAY_SCENE,
-    FX_Z502_MS_REC_BEEP = 21u
+    FX_Z502_MS_REC_BEEP = 21u,
+    FX_Z502_MS_IMENU_ROW = 22u
 };
 #define FX_Z502_MS_RAW_PRECAPTURE 18u
 #define FX_Z502_MS_AF_MODELS 19u
