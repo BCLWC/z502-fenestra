@@ -176,6 +176,7 @@ static void theme(uint64_t hz)
         const PortThemeNote *t = &notes[i].note;
         number("\ntheme: at ", notes[i].at / hz); put(t->restore ? " s, restore at start, " : " s, chosen, "); put(names[t->what & 3u]);
         number(", attempt ", t->attempt); number(", waited for photos ", t->pauses);
+        if (t->what == PORT_THEME_NOTE_SHOWN && t->step[0]) { put(", "); put(t->step); }
         if (t->what != PORT_THEME_NOTE_SHOWN) {
             put(", step "); put(t->step); put(" "); put(t->file); number(" at byte ", t->at);
             number(", error ", t->result); put(" ("); put(why(t->result)); number("), reason ", t->why);
