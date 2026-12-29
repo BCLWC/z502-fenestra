@@ -42,6 +42,10 @@
       addFth: "+ 添加 .FTH",
       writeSd: "直接写入 SD 卡",
       downloadZip: "生成并下载 SD 卡包 (.zip)",
+      creditsTitle: "致谢与贡献者",
+      creditsLicense: "PolyForm Noncommercial 1.0.0 + 商业摄影例外",
+      creditsIntro: "本项目的完成离不开以下上游开源项目、核心贡献者及社区真机测试伙伴的无私支持：",
+      creditsSpecialLabel: "特别鸣谢",
       footerNotice: "安全说明：本工具仅处理 SD 卡上的 FENESTRA/ 文件，绝不触碰 DCIM/、NIKON/、NVM/ 或机身闪存；所有插件默认关闭、可随时在相机菜单或拔卡恢复原厂。仅适用于 Nikon Z50II 固件 C 1.03。",
       searchPlaceholder: "搜索插件名称或关键词...",
       badgeVerified: "真机已测",
@@ -89,6 +93,10 @@
       addFth: "+ Add .FTH",
       writeSd: "Write to SD Card",
       downloadZip: "Build & Download Card .zip",
+      creditsTitle: "Acknowledgments & Contributors",
+      creditsLicense: "PolyForm Noncommercial 1.0.0 + Commercial Photo Exception",
+      creditsIntro: "This project is made possible by the following upstream open-source projects, contributors, and community testers:",
+      creditsSpecialLabel: "Special Thanks",
       footerNotice: "Safety: This tool only produces FENESTRA/ card files and never touches DCIM/, NIKON/, NVM/, or camera flash. All plugins start disabled and are fully reversible. Nikon Z50II C 1.03 only.",
       searchPlaceholder: "Search plugins...",
       badgeVerified: "HW Verified",
@@ -145,6 +153,60 @@
     return I18N[state.lang][key];
   }
 
+  const CREDITS = [
+    {
+      name: "WonderLantern/Fenestra",
+      url: "https://github.com/WonderLantern/Fenestra",
+      zh: "设计并开源跨机型 ABI v3 PIE Core/Port 架构、EL0 模块沙箱、安全保护体系与插件 SDK 规范。",
+      en: "Upstream ABI v3 PIE Core/Port architecture, EL0 module sandbox, safety guards, and plugin SDK."
+    },
+    {
+      name: "Make-Z63-Great-Again/M6GA-Fenestra",
+      url: "https://github.com/Make-Z63-Great-Again/M6GA-Fenestra",
+      zh: "开源 Z6III 平台实现、分类菜单与基础设施服务，以及 BOOTPKG.BIN 零拷贝 DMA 加载、多核并行启动等冷启动优化。",
+      en: "Z6III platform implementation, category menu, BOOTPKG.BIN zero-copy DMA loading, and cold-boot concurrency optimizations."
+    },
+    {
+      name: "Make-Z63-Great-Again/M6GA-Loader",
+      url: "https://github.com/Make-Z63-Great-Again/M6GA-Loader",
+      zh: "提供极简 8 KiB 一次性 NOR SD 卡引导器原型。",
+      en: "Minimal 8 KiB one-time NOR SD card bootloader prototype."
+    },
+    {
+      name: "emf37/z5ii-qemu & EXPEED 7 逆向社区",
+      url: "https://github.com/emf37/z5ii-qemu",
+      zh: "QEMU 离线仿真模型、QEMU 社区以及 AnyZCam SAPLUGIN（.zplugin）公开封装规范。",
+      en: "Offline EXPEED 7 QEMU emulation model, QEMU community, and AnyZCam SAPLUGIN (.zplugin) format."
+    },
+    {
+      name: "Wayne-u/z52-fxcore",
+      url: "https://github.com/Wayne-u/z52-fxcore",
+      zh: "色彩硬件拟合实现（lut_grade，经许可衍生使用）。",
+      en: "Hardware color grading fit implementation (lut_grade, derived with permission)."
+    },
+    {
+      name: "@JackyHii",
+      url: "https://github.com/JackyHii",
+      zh: "协作开发并维护 Z50II 3D Color LUT 服务与插件（colorlut.wlm），以及防卡死专项审计（fix/freeze-audit）12 项核心修复。",
+      en: "Co-developed and maintains the Z50II 3D Color LUT service & plugin (colorlut.wlm) plus core freeze-audit fixes."
+    }
+  ];
+
+  function renderCredits() {
+    const grid = $("credits-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    for (const c of CREDITS) {
+      const card = document.createElement("div");
+      card.className = "credit-card";
+      const role = state.lang === "zh" ? c.zh : c.en;
+      card.innerHTML =
+        `<div class="credit-name"><a href="${escapeHtml(c.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.name)}</a></div>` +
+        `<p class="credit-role">${escapeHtml(role)}</p>`;
+      grid.appendChild(card);
+    }
+  }
+
   function applyI18n() {
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -162,6 +224,7 @@
     renderGrid();
     renderSourceSummary();
     renderDock();
+    renderCredits();
     if (state.showTree) renderTreePreview();
   }
 
