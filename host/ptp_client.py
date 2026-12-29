@@ -106,8 +106,8 @@ class Client:
         delay=0.002
         while True:
             try:raw=self.transport.read(FETCH,params,frame_limit)
-            except PtpError as exc:
-                if exc.code!=0x2019:raise
+            except Exception as exc:
+                if type(exc).__name__!='PtpError' or getattr(exc,'code',None)!=0x2019:raise
                 if time.monotonic()>=end:raise TimeoutError(f'job {id} result not ready; retained for query') from exc
                 time.sleep(delay);delay=min(0.025,delay*1.5);continue
             try:data=parse_response(raw,self.session,id,operation,max_payload=self.payload_limit)
@@ -145,11 +145,11 @@ class Client:
     def release(self,request_id=None):
         return self.job_control(2,request_id)
 
-    def query(self,operation,data=b''):
+    def query(self,operation,data=b'',*,timeout=None):
         if operation not in range(1,33) or not self.capabilities&(1<<(operation-1)):
             raise RuntimeError('operation not advertised by this firmware')
         self.submit(operation,data)
-        return self.fetch()
+        return self.fetch(timeout=timeout)
 
     def identity(self):
         return parse_identity(self.query(IDENTITY_OPERATION))

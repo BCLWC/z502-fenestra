@@ -69,6 +69,11 @@ static uint32_t gated_usb_toggle(void *p) {
     if (!fs) return 1u;
     if (!atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire))
         return 1u;
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    FxPtp *ptp = fx_port_core_ptp(s);
+    if (ptp && !atomic_load_explicit(&ptp->enabled, memory_order_acquire))
+        fx_z502_fdbg_maybe_attach_buffers(s);
+#endif
     uint32_t r = fx_port_usb_toggle(p);
     if (fs->cat_built[5]) fx_port_refresh_page(s, &fs->cat_menus[5].page);
     return r;

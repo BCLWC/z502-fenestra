@@ -1796,6 +1796,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         *(('src/platform/z63_c201/module_services/boot_report.c',) if boot_report else ()),
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
+        'src/platform/z50ii_c103/z502_fdbg.c',
     ) if target == 'z50ii-c103' else ()
     z50ii_m2b_includes = (
         ROOT / 'src/platform/z63_c201/module_services',

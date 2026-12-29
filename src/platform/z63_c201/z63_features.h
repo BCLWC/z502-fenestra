@@ -3,6 +3,9 @@
 
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
+#ifdef FX_Z502_ENGLISH_FALLBACK
+#include "z502_fdbg.h"
+#endif
 
 /* Page IDs in the free [0x7010..0x7016] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
@@ -180,6 +183,9 @@ typedef struct FxZ63FeatureState {
     FxStartupIO startup_io_orig;
     uint8_t ram_boot_flag[FX_STARTUP_RECORD];
     uint8_t ram_boot_flag_present;
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    Z502FdbgState fdbg;
+#endif
 } FxZ63FeatureState;
 
 /* Accessor helper */
@@ -284,5 +290,14 @@ extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxN
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
 extern void fx_z63_module_services_tick(void);
+
+#ifdef FX_Z502_ENGLISH_FALLBACK
+void fx_z502_fdbg_maybe_attach_buffers(FxPortState *s);
+uint32_t fx_z502_fdbg_ptp_backend(FxPortState *s, uint16_t op, const uint8_t *in,
+                                  uint32_t bytes, uint8_t *out, uint32_t *count, int *handled);
+void fx_z502_fdbg_on_tick(FxPortState *s, uint64_t session, uint32_t generation, int enabled);
+void fx_z502_fdbg_on_revoke(FxPortState *s);
+int fx_z502_fdbg_quiesced(FxPortState *s);
+#endif
 
 #endif

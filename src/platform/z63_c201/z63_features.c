@@ -220,6 +220,9 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_font_init(fs);
     fx_z63_menu_svc_init(fs);
     fx_z63_core_svcs_init(fs);
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    z502_fdbg_init(&fs->fdbg);
+#endif
     s->feature_state = fs;
     FxStartupService *startup = fx_port_core_startup(s);
     if (startup && startup->io.read && startup->io.create && startup->io.remove &&
@@ -343,6 +346,9 @@ static void z63_on_shutdown_stop(FxPortState *s) {
         (void)fx_z63_gate_save_to_card(s);
 #endif
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    fx_z502_fdbg_on_revoke(s);
+#endif
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 }
@@ -359,4 +365,11 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    .ptp_backend_extra = fx_z502_fdbg_ptp_backend,
+    .on_ptp_tick = fx_z502_fdbg_on_tick,
+    .on_ptp_disconnect = fx_z502_fdbg_on_revoke,
+    .on_ptp_revoke = fx_z502_fdbg_on_revoke,
+    .extra_quiesced = fx_z502_fdbg_quiesced,
+#endif
 };

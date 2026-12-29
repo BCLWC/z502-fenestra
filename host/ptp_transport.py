@@ -5,7 +5,7 @@ from ptp_contract import check_profile
 
 
 def open_native_transport(profile='auto',*,serial=None,device_index=None,
-                          timeout_ms=5000,detach_kernel_driver=False):
+                          timeout_ms=5000,detach_kernel_driver=False,reclaim_session=False):
     check_profile(profile)
     if sys.platform=='win32':
         from ptp_wpd import WpdPtp
@@ -13,11 +13,13 @@ def open_native_transport(profile='auto',*,serial=None,device_index=None,
     if sys.platform.startswith('linux') or sys.platform=='darwin':
         from ptp_usb import UsbPtp
         return UsbPtp(timeout_ms=timeout_ms,profile=profile,serial=serial,
-                      device_index=device_index,detach_kernel_driver=detach_kernel_driver)
+                      device_index=device_index,detach_kernel_driver=detach_kernel_driver,
+                      reclaim_session=reclaim_session)
     raise RuntimeError('Fenestra PTP hosts supported: Windows WPD, Linux or macOS PyUSB/libusb')
 
 
-def open_transport(*,serial=None,device_index=None,timeout_ms=None,detach_kernel_driver=None):
+def open_transport(*,serial=None,device_index=None,timeout_ms=None,detach_kernel_driver=None,
+                   reclaim_session=None):
     profile=check_profile(os.environ.get('FENESTRA_PTP_PROFILE','auto'))
     config=os.environ.get('FENESTRA_PTP_PROCESS_CONFIG')
     if config:
@@ -31,5 +33,8 @@ def open_transport(*,serial=None,device_index=None,timeout_ms=None,detach_kernel
         timeout_ms=int(os.environ.get('FENESTRA_PTP_TIMEOUT_MS','5000'))
     if detach_kernel_driver is None:
         detach_kernel_driver=os.environ.get('FENESTRA_PTP_DETACH_KERNEL')=='1'
+    if reclaim_session is None:
+        reclaim_session=os.environ.get('FENESTRA_PTP_RECLAIM_SESSION')=='1'
     return open_native_transport(profile,serial=serial,device_index=device_index,
-                                 timeout_ms=timeout_ms,detach_kernel_driver=detach_kernel_driver)
+                                 timeout_ms=timeout_ms,detach_kernel_driver=detach_kernel_driver,
+                                 reclaim_session=reclaim_session)
