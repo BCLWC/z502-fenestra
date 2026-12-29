@@ -379,18 +379,6 @@
       "before": "0x94000259",
       "link": true,
       "symbol": "fx_z502_rec_beep_slot_len"
-    },
-    {
-      "site": "0x40457f40",
-      "before": "0x94000c27",
-      "link": true,
-      "symbol": "fx_z502_imenu_key"
-    },
-    {
-      "site": "0x404d9b3c",
-      "before": "0x9400006a",
-      "link": true,
-      "symbol": "fx_z502_imenu_draw"
     }
   ],
   "grid": {
@@ -804,24 +792,5 @@
     "dma_align": 192,
     "play_fn": "0x40e2c538",
     "task_delay_fn": "0x40187b18"
-  },
-  "imenu_row": {
-    "key_fn": "0x4045afdc",
-    "draw_fn": "0x404d9ce4",
-    "widget_fn": "0x403a44e0",
-    "mark_fn": "0x403ff3a4",
-    "text_fn": "0x403ff35c",
-    "surface_fn": "0x4039de18",
-    "state": "0xa02841f20",
-    "cursor": "0xa0344b4d8",
-    "widgets": "0xa0344b0e0",
-    "surface": "0xa0344b0a8",
-    "surface_fixed": "0xa0344b0d0",
-    "page_stack": "0xa033f8e18",
-    "screen": 89,
-    "page": 1640,
-    "page_lcd": 1565,
-    "lcd_width": 720,
-    "lcd_height": 480
   }
 }

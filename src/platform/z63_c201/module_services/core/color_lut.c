@@ -1,7 +1,6 @@
 #include "color_lut.h"
 #include "lut_grade.h"
 #include "lut_live.h"
-#include "lut_log.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -13,8 +12,7 @@ static _Atomic uint32_t lock, drop, active;
 static LutTable *table, *stage;
 static uint32_t *words;
 static LutCache cache;
-static uint32_t flags;
-static _Atomic uint32_t active_crc;
+static uint32_t flags, active_crc;
 static uint32_t stage_bytes, stage_flags, stage_crc;
 static union { ColorLutGrade grade; uint8_t bytes[sizeof(ColorLutGrade)]; } coming;
 static uint32_t coming_on, graded;              /* a grade is being received; one is in use */
@@ -48,7 +46,7 @@ static void stock(void)
     give(words);
     table = 0;
     words = 0;
-    set(&active_crc, 0u);
+    active_crc = 0u;
 }
 
 static int take_lock(void)
@@ -66,7 +64,6 @@ static void open_lock(void)
 
 void fx_color_lut_stop(void)
 {
-    fx_lut_log_stop();
     atomic_store(&active, 0u);
     (void)fx_lut_grade_set(0);
     fx_lut_live_stop();
@@ -99,16 +96,6 @@ static FxResult begin_grade(const ColorLutBegin *b)
 
 static uint32_t size_of(uint32_t grid) { return grid * grid * grid * COLOR_LUT_NODE_BYTES; }
 
-/* Photos are only slower without it. It starts empty: what it knew is about another table, or was given back. */
-static void take_cache(void)
-{
-    if (!words) words = fx_color_lut_take(LUT_CACHE_WORDS(CACHE_BITS) * 4u);
-    if (words && lut_cache_init(&cache, words, LUT_CACHE_WORDS(CACHE_BITS), CACHE_BITS) != LUT_OK) {
-        give(words);
-        words = 0;
-    }
-}
-
 static FxResult begin(const FxServiceRequest *q)
 {
     ColorLutBegin b;
@@ -125,12 +112,6 @@ static FxResult begin(const FxServiceRequest *q)
         fx_lut_live_stop();
         stage = fx_color_lut_take((uint32_t)sizeof(*stage));
         if (!stage && fx_lut_live_leaving()) return FX_BUSY;        /* its memory is on the way */
-    }
-    if (!stage && words) {  /* the next table matters more than the speed of this one; commit() takes it again */
-        give(words);
-        words = 0;
-        stage = fx_color_lut_take((uint32_t)sizeof(*stage));
-        if (!stage) take_cache();
     }
     if (!stage) return FX_BUDGET;
     coming_on = 0u;
@@ -187,7 +168,7 @@ static FxResult commit_grade(void)
     table = 0;
     words = 0;
     graded = 1u;
-    set(&active_crc, stage_crc);
+    active_crc = stage_crc;
     drop_stage();
     count(&generation);
     return FX_OK;
@@ -211,8 +192,12 @@ static FxResult commit(const FxServiceRequest *q)
     stage = 0;
     set(&staged, 0u);
     flags = stage_flags;
-    set(&active_crc, stage_crc);
-    take_cache();
+    active_crc = stage_crc;
+    if (!words) words = fx_color_lut_take(LUT_CACHE_WORDS(CACHE_BITS) * 4u);
+    if (words && lut_cache_init(&cache, words, LUT_CACHE_WORDS(CACHE_BITS), CACHE_BITS) != LUT_OK) {
+        give(words);
+        words = 0;
+    }
     count(&generation);
     atomic_store(&active, 1u);
     return FX_OK;
@@ -237,7 +222,7 @@ static ColorLutStatus status(void)
 {
     ColorLutStatus s = {
         .reason = fx_color_lut_place(), .kinds = 1u << COLOR_LUT_KIND_3D_YCC, .domains = COLOR_LUT_DOMAIN_PHOTO,
-        .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = get(&active_crc), .active_grid = table ? table->grid : 0u,
+        .grid_max = COLOR_LUT_GRID_MAX, .active_crc32 = active_crc, .active_grid = table ? table->grid : 0u,
         .generation = get(&generation), .staged = get(&staged),
         .cache_bytes = words ? LUT_CACHE_WORDS(CACHE_BITS) * 4u : 0u,
         .applied = get(&applied), .repeated = get(&repeated), .skipped = get(&skipped), .skip = get(&last_skip),
@@ -260,8 +245,7 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
 {
     (void)owner;
     FxResult r = FX_OK;
-    if (op < COLOR_LUT_QUERY || op > COLOR_LUT_LOG) return FX_ARGUMENT;
-    if (op == COLOR_LUT_LOG) return fx_lut_log_call(q, a);          /* a long picture must not keep it waiting */
+    if (op < COLOR_LUT_QUERY || op > COLOR_LUT_LIVE) return FX_ARGUMENT;
     if ((op == COLOR_LUT_QUERY || op == COLOR_LUT_RESTORE) && q->bytes) return FX_ARGUMENT;
     if (!take_lock()) return FX_BUSY;
     if (op == COLOR_LUT_STAGE_BEGIN) r = begin(q);
@@ -281,15 +265,13 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
 
 /* ---- pictures ---- */
 int fx_color_lut_wanted(void) { return atomic_load(&active) != 0u; }
-uint32_t fx_color_lut_crc(void) { return get(&active_crc); }
 
-uint32_t fx_color_lut_skip(uint32_t why, uint32_t format, uint32_t size)
+void fx_color_lut_skip(uint32_t why, uint32_t format, uint32_t size)
 {
     count(&skipped);
     set(&last_skip, why);
     set(&last_format, format);
     set(&last_size, size);
-    return why;
 }
 
 /* a few pixels, enough to tell a picture that was done from a new one in the same buffer */
@@ -349,17 +331,16 @@ static void sync(const LutFrame *f)
     fx_color_lut_sync(f->uv, (uint64_t)f->uv_stride * chroma_rows(f));
 }
 
-uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
+void fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
 {
     LutFrame f = *in;
     const uint32_t size = f.width | f.height << 16;
     uint32_t tries = 0;
     while (!take_lock()) {
-        if (++tries > WAITS || !fx_color_lut_wait()) return fx_color_lut_skip(COLOR_LUT_SKIP_LOCKED, format, size);
+        if (++tries > WAITS || !fx_color_lut_wait()) { fx_color_lut_skip(COLOR_LUT_SKIP_LOCKED, format, size); return; }
     }
-    if (!atomic_load(&active) || !table) { open_lock(); return COLOR_LUT_RESULT_PLAIN; }
+    if (!atomic_load(&active) || !table) { open_lock(); return; }
     const uint32_t start = fx_color_lut_us(), before = look(&f, 1);
-    uint32_t result = COLOR_LUT_SKIP_NONE;
     int synced = 0, done = 0;
     set(&last_format, format);
     set(&last_size, size);
@@ -377,7 +358,6 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
         done = 1;
     }
     if (done) {
-        result = COLOR_LUT_RESULT_REPEATED;
         count(&repeated);
         set(&last_skip, COLOR_LUT_SKIP_NONE);
     } else {
@@ -397,8 +377,7 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
             count(&applied);
             set(&last_skip, COLOR_LUT_SKIP_NONE);
             set(&last_us, fx_color_lut_us() - start);
-        } else result = fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
+        } else fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
     }
     open_lock();
-    return result;
 }

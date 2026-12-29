@@ -95,7 +95,6 @@ PUBLIC_PORT_HEADERS = (
     'port_color_lut.h',
     'port_grid.h',
     'port_highlight_metering.h',
-    'port_imenu_row.h',
     'port_language.h',
     'port_menu.h',
     'port_module_memory.h',
@@ -141,8 +140,6 @@ def export(output,*,overwrite=False):
         'Slot 21 adds `camera.video.rec_beep` v2 via `port_rec_beep.h` on Z50II C 1.03 for session-only '
         'video recording start/stop chimes using unused sound IDs 10/11 (built-in synth or custom 48 kHz WAV, '
         'volume 1..5, default Off). '
-        'Slot 22 adds `camera.imenu.row` v1 via `port_imenu_row.h` on Z50II C 1.03: one button above the photo i menu; '
-        'not tested on a camera yet. '
         'Headers describe messages, not runtime availability. Handle failed opens and FX_CAPABILITY. '
         'No Port source directory or extra include path is required.\n\n'
         'Build an external project:\n\n'

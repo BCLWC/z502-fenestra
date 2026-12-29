@@ -20,9 +20,6 @@ static _Atomic uint32_t buffers;            /* only the holder of `lock` changes
 /* The display takes a picture some time after it was handed over, and shows it until the next one. So buffers are not
  * given back at once: `leaving` is set, and `shown` and `after` tell when they are no longer needed. */
 static _Atomic uint32_t leaving, shown, after;
-/* The buffers are for one screen at a time. The camera changes between monitor and viewfinder while the old one still
- * shows a buffer, so the new one gets the camera's own pictures until nobody can be looking at them. */
-static _Atomic uint32_t screen;
 static _Atomic uint32_t frames, skipped, last_skip, last_size, last_us;
 
 static void set(_Atomic uint32_t *at, uint32_t value) { atomic_store_explicit(at, value, memory_order_relaxed); }
@@ -87,9 +84,9 @@ void fx_lut_live_tick(void)
     if (fx_lut_live_leaving() && take_lock()) open_lock();
 }
 
-void fx_lut_live_replaced(uint32_t on_screen)
+void fx_lut_live_replaced(void)
 {
-    if (on_screen == get(&screen)) set(&after, 1u);
+    set(&after, 1u);
     fx_lut_live_tick();
 }
 
@@ -178,7 +175,7 @@ static int too_slow(uint32_t now)
     return slow;
 }
 
-int fx_lut_live_frame(uint32_t on_screen, const LutFrame *in, LutFrame *out)
+int fx_lut_live_frame(const LutFrame *in, LutFrame *out)
 {
     const uint32_t size = in->width | in->height << 16;
     const uint64_t y_bytes = (uint64_t)in->y_stride * in->height, uv_bytes = (uint64_t)in->uv_stride * ((in->height + 1u) / 2u);
@@ -187,10 +184,6 @@ int fx_lut_live_frame(uint32_t on_screen, const LutFrame *in, LutFrame *out)
     if (uv_at + uv_bytes > BYTES) { fx_lut_live_skip(COLOR_LUT_SKIP_SIZE, size); return 0; }
     if (!take_lock()) { fx_lut_live_skip(COLOR_LUT_SKIP_LOCKED, size); return 0; }
     const uint32_t start = fx_color_lut_us();
-    if (on_screen != get(&screen)) {
-        if (get(&frames) && start - get(&shown) < UNSEEN_US) { open_lock(); return 0; }
-        set(&screen, on_screen);
-    }
     if (atomic_load(&on) && too_slow(start)) {
         clear();
         slow_of = view_of;

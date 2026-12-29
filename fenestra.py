@@ -124,7 +124,6 @@ def main():
     port.add_argument('--event-trace', action='store_true', help='ZR only: include passive event trace hooks')
     port.add_argument('--m6ga-body-identity', action='store_true', help='Z6III: stamp CRC16-stripped EG body SHA-256 identity (matches M6GA-Loader)')
     port.add_argument('--port-version', default=None, help='optional embedded Port version string (FX_PORT_VERSION_STR)')
-    port.add_argument('--boot-report', action='store_true', help='Z50II only: embed diagnostic BOOT_nnn.TXT / TASK_nnn.BIN boot report')
 
     args = p.parse_args()
     if getattr(args, 'timeout', 1) < 1:
@@ -265,8 +264,7 @@ def main():
                                   overwrite=args.overwrite,
                                   timeout=args.timeout,
                                   m6ga_body_identity=args.m6ga_body_identity,
-                                  port_version=args.port_version,
-                                  boot_report=args.boot_report))
+                                  port_version=args.port_version))
         print(json.dumps(report, indent=2))
         return
     if args.command == 'export-sdk':

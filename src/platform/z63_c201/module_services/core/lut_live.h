@@ -17,9 +17,9 @@ void fx_lut_live_tick(void);
  * the same layout, already in memory, that stays as it is for at least one more picture. 0: show the stock one, then call _replaced
  * while _leaving says so. */
 int fx_lut_live_on(void);
-int fx_lut_live_frame(uint32_t on_screen, const LutFrame *in, LutFrame *out);
+int fx_lut_live_frame(const LutFrame *in, LutFrame *out);
 void fx_lut_live_skip(uint32_t why, uint32_t size);
-void fx_lut_live_replaced(uint32_t on_screen);
+void fx_lut_live_replaced(void);
 
 uint32_t fx_lut_live_place(void);   /* from the Port, like fx_color_lut_place */
 #endif

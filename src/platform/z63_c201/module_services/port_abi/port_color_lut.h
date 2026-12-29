@@ -26,19 +26,17 @@
 #define COLOR_LUT_NAME "camera.color.lut"
 #define COLOR_LUT_VERSION 1u
 enum {
-    COLOR_LUT_QUERY = 1u,       /* no data. All but CHUNK, LIVE and LOG reply with ColorLutStatus */
+    COLOR_LUT_QUERY = 1u,       /* no data. Every operation but CHUNK and LIVE replies with ColorLutStatus */
     COLOR_LUT_STAGE_BEGIN,      /* ColorLutBegin. FX_CAPABILITY: kind, domain or grid; FX_BUDGET: no memory;
                                    FX_STATE: not installed, see `reason` */
     COLOR_LUT_STAGE_CHUNK,      /* ColorLutChunk, only the bytes in use */
     COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
     COLOR_LUT_RESTORE,          /* no data */
-    COLOR_LUT_LIVE,             /* A grade: `on` is all there is to it, `built` and `total` are 1, and COMMIT of another
+    COLOR_LUT_LIVE              /* A grade: `on` is all there is to it, `built` and `total` are 1, and COMMIT of another
                                    grade keeps it. A table: ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
                                    of the table: repeat it until `built` is `total`, also after each COMMIT. After that it
                                    only asks. BEGIN can end live view when memory is short. FX_STATE: no
                                    table in use, or not installed; FX_BUDGET: no memory. An older Port: FX_ARGUMENT */
-    COLOR_LUT_LOG               /* ColorLutLog, replies with ColorLutLogPage, only the entries in use. Never FX_BUSY.
-                                   An older Port: FX_ARGUMENT */
 };
 enum { COLOR_LUT_KIND_3D_YCC = 1u, COLOR_LUT_KIND_GRADE = 2u };     /* bits of `kinds` are 1 << kind */
 enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u };
@@ -94,35 +92,6 @@ typedef struct {
     uint32_t skip;                      /* COLOR_LUT_SKIP_.. of the last picture */
     uint32_t last_size, last_us;        /* as in ColorLutStatus */
 } ColorLutLiveStatus;
-/* The log: one entry each time the camera has encoded a JPEG picture, also with its own colours. It says how long the
- * table took, and the encoder. A photo is more than one entry, since it contains smaller pictures, and the camera encodes
- * one again when the file gets too large. Kept in memory only, the last COLOR_LUT_LOG_KEPT, and nothing is recorded
- * while `on` is 0, which is also so after the module stops, faults or closes the binding. */
-enum { COLOR_LUT_LOG_KEPT = 128u, COLOR_LUT_LOG_PAGE = 16u };
-enum { COLOR_LUT_PATH_OTHER = 0u, COLOR_LUT_PATH_MAIN, COLOR_LUT_PATH_PREVIEW, COLOR_LUT_PATH_MEDIUM, COLOR_LUT_PATH_SMALL,
-       COLOR_LUT_PATH_MAIN_ALT };
-enum { COLOR_LUT_MODE_OFF = 0u, COLOR_LUT_MODE_TABLE, COLOR_LUT_MODE_GRADE };
-/* `result` is COLOR_LUT_SKIP_.. or one of these. PLAIN: there was no table to use, all is as it should be */
-enum { COLOR_LUT_RESULT_REPEATED = 16u, COLOR_LUT_RESULT_PLAIN };
-typedef struct { uint32_t on, from; } ColorLutLog;                      /* from: the first number wanted, 0: those from now on */
-typedef struct {
-    uint32_t number;                    /* from 1, without gaps, goes on after a stop */
-    uint32_t start_ms;                  /* since the camera was started */
-    uint32_t lut_us, encode_us;         /* time for the table, also for waiting for it, and for the encoder */
-    uint32_t size, format;              /* as in ColorLutStatus */
-    uint32_t crc32;                     /* of the table or grade in use at that time, 0: none */
-    uint32_t buffer;                    /* the same for the same buffer */
-    uint16_t graded, not_graded;        /* photos that the colour hardware has got the grade for or not so far, low bits */
-    uint8_t path, mode, result, engine;
-} ColorLutLogEntry;
-typedef struct {
-    uint32_t on;
-    uint32_t next;                      /* `from` of the next request */
-    uint32_t lost;                      /* entries from `from` on that are gone */
-    uint32_t count;                     /* COLOR_LUT_LOG_PAGE: there may be more */
-    ColorLutLogEntry entry[COLOR_LUT_LOG_PAGE];
-} ColorLutLogPage;
-_Static_assert(sizeof(ColorLutLog) == 8u && sizeof(ColorLutLogEntry) == 40u && sizeof(ColorLutLogPage) == 656u, "camera.color.lut v1, log");
 _Static_assert(sizeof(ColorLutLive) == 8u && sizeof(ColorLutLiveStatus) == 40u, "camera.color.lut v1, live view");
 _Static_assert(sizeof(ColorLutBegin) == 24u && sizeof(ColorLutChunk) == 644u && sizeof(ColorLutCommit) == 8u &&
                sizeof(ColorLutStatus) == 64u && sizeof(ColorLutGrade) == 800u, "camera.color.lut v1");

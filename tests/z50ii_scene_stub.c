@@ -1,7 +1,4 @@
 /* Other service fixtures link only the adapter under test. */
 #include "services.h"
 const FxZ63ModuleService fx_z63_display_scene_service = {0};
-const FxZ63ModuleService fx_z502_imenu_row_service = {0};
-void fx_z502_imenu_row_tick(void);
-void fx_z502_imenu_row_tick(void) {}
 void fx_z63_display_scene_stop_all(void) {}

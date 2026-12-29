@@ -10,7 +10,6 @@
 #include "services.h"
 #include "color_lut.h"
 #include "lut_live.h"
-#include "lut_log.h"
 #include "lut_preview.h"
 
 const FxZ63ModuleService fx_z63_power_status_service = {0};
@@ -80,12 +79,8 @@ uint8_t *fx_test_cached(uint64_t dma, uint64_t bytes) {
     return uncached ? 0 : dma == DMA_Y || dma > DMA_UV ? plane_y : plane_uv;
 }
 static _Atomic unsigned encodes;
-static void pass(uint32_t ms);
-static _Thread_local uint32_t caller, encoder_ms;
-uint32_t fx_test_caller(void) { return caller; }
 uint64_t fx_test_encode(uint32_t engine, void *params) {
     ++encodes;
-    if (encoder_ms) pass(encoder_ms);
     return ((uint64_t)engine << 32) + (uintptr_t)params % 1000u;
 }
 
@@ -144,7 +139,6 @@ uint64_t fx_test_ticks(void) {
 /* ---- the module ---- */
 static ColorLutStatus st;
 static ColorLutLiveStatus vs;
-static ColorLutLogPage page;
 static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *data, uint32_t n) {
     FxNamedBinding b = {.bytes = SLOT};
     static uint64_t cookie;
@@ -156,11 +150,6 @@ static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *
     if (op == FX_RESOURCE_CALL && r == FX_OK && sub == COLOR_LUT_LIVE) {
         assert(a.bytes == sizeof(vs));
         memcpy(&vs, a.data, sizeof(vs));
-    } else if (op == FX_RESOURCE_CALL && r == FX_OK && sub == COLOR_LUT_LOG) {
-        assert(a.bytes >= 16 && a.bytes <= sizeof(page) && (a.bytes - 16) % sizeof(page.entry[0]) == 0);
-        memset(&page, 0xee, sizeof(page));
-        memcpy(&page, a.data, a.bytes);
-        assert(page.count == (a.bytes - 16) / sizeof(page.entry[0]));
     } else if (op == FX_RESOURCE_CALL && r == FX_OK && sub != COLOR_LUT_STAGE_CHUNK) {
         assert(a.bytes == sizeof(st));
         memcpy(&st, a.data, sizeof(st));
@@ -169,7 +158,6 @@ static FxResult dispatch(uint32_t op, uint64_t token, uint32_t sub, const void *
 }
 static FxResult call(uint32_t sub, const void *data, uint32_t n) { return dispatch(FX_RESOURCE_CALL, 7, sub, data, n); }
 static FxResult view(uint32_t on) { const ColorLutLive c = {on, 0}; return call(COLOR_LUT_LIVE, &c, sizeof(c)); }
-static FxResult read_log(uint32_t on, uint32_t from) { const ColorLutLog c = {on, from}; return call(COLOR_LUT_LOG, &c, sizeof(c)); }
 static FxResult query(void) { return call(COLOR_LUT_QUERY, 0, 0); }
 
 static uint8_t wire[33 * 33 * 33 * 6];
@@ -303,7 +291,7 @@ static void protocol(void) {
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == want[field]);
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b) - 4) == FX_ARGUMENT);
     }
-    assert(call(0, 0, 0) == FX_ARGUMENT && call(6, 0, 0) == FX_ARGUMENT && call(7, 0, 0) == FX_ARGUMENT && call(8, 0, 0) == FX_ARGUMENT && call(COLOR_LUT_QUERY, wire, 4) == FX_ARGUMENT);
+    assert(call(0, 0, 0) == FX_ARGUMENT && call(6, 0, 0) == FX_ARGUMENT && call(7, 0, 0) == FX_ARGUMENT && call(COLOR_LUT_QUERY, wire, 4) == FX_ARGUMENT);
     assert(chunk(0, 6) == FX_STATE && commit() == FX_STATE && !blocks);
     for (unsigned i = 0; i < 5; ++i) {
         uint32_t saved = live[i];
@@ -451,26 +439,6 @@ static void pictures(void) {
     encode(&good);
     check_negative();
     largest_block = UINT32_MAX;
-
-    /* room for one table and the cache only: the cache gives way to the next table and comes back with it */
-    load(0);
-    assert(st.cache_bytes && blocks == 2);
-    heap_left = 2;
-    assert(begin(0) == FX_OK && query() == FX_OK && !st.cache_bytes && st.active_grid == 33 && blocks == 2);
-    shoot(); keep(); encode(&good);
-    check_negative();                           /* still the table in use, without its cache */
-    assert(chunks() == FX_OK && commit() == FX_OK && query() == FX_OK && st.cache_bytes && blocks == 2);
-    shoot(); keep(); encode(&good);
-    check_negative();
-    /* not even that is enough: the table in use stays */
-    heap_left = 1;
-    assert(begin(0) == FX_BUDGET && query() == FX_OK && st.active_grid == 33 && blocks == 1);
-    shoot(); keep(); encode(&good);
-    check_negative();
-    largest_block = UINT32_MAX;
-    heap_left = 99;
-    load(0);
-    assert(st.cache_bytes && blocks == 2);
 }
 
 /* A picture that is encoded again much later, after others in other buffers, still has its one table. */
@@ -598,18 +566,11 @@ static void live_view(void) {
     assert(look_at(2, &scene));
     check_view(&t, &scene);
     const uint64_t first = shown.y;
-    assert(look_at(2, &scene) && shown.y != first);
+    assert(look_at(0, &scene) && shown.y != first);
     const uint64_t second = shown.y;
     assert(look_at(2, &scene) && shown.y != first && shown.y != second && look_at(2, &scene) && shown.y == first);
     assert(!look_at(1, &scene) && !look_at(3, &scene));
     assert(view(1) == FX_OK && vs.frames == 4 && !vs.skipped && vs.last_size == (VW | VH << 16) && vs.last_us == 1000);
-    /* The camera changes to the monitor. The viewfinder may still show one of the buffers: none of them is used for the
-     * monitor before nobody can be looking at it, and pictures for both at once do not take turns. */
-    assert(!look_at(0, &scene) && look_at(2, &scene) && !look_at(0, &scene));
-    pass(250);
-    assert(!look_at(0, &scene));
-    pass(60);
-    assert(look_at(0, &scene) && !look_at(2, &scene) && look_at(0, &scene));
     /* other sizes: monitor, square, a stride wider than the picture, an odd height */
     static const uint16_t sizes[][3] = {{720, 480, 736}, {682, 682, 704}, {960, 641, 1024}, {640, 424, 640}};
     for (unsigned i = 0; i < 4; ++i) {
@@ -623,7 +584,6 @@ static void live_view(void) {
     }
     Post p = scene;
     p.has_crop = 0; p.crop[2] = 9999;
-    pass(300);
     assert(look_at(2, &p));
     /* everything else is shown as it is */
     static const struct { uint32_t why, at, bytes; uint64_t value; } wrong[] = {
@@ -680,7 +640,7 @@ static void live_view(void) {
     pass(150);
     fx_lut_live_tick();
     assert(blocks == 5 && *(const uint8_t *)(uintptr_t)last.y == seen);     /* nothing came after it yet */
-    assert(!look_at(1, &scene) && !look_at(0, &scene) && blocks == 5);      /* HDMI is another display, and so is the monitor */
+    assert(!look_at(1, &scene) && blocks == 5);                             /* HDMI is another display */
     assert(!look_at(2, &scene) && blocks == 2 && !fx_lut_live_leaving());
     show_table();
     assert(look_at(2, &scene) && view(0) == FX_OK && !look_at(2, &scene) && blocks == 5);
@@ -725,10 +685,8 @@ static void live_view(void) {
     pass(300);
     assert(begin(0) == FX_OK && blocks == 3);
     assert(chunks() == FX_OK && commit() == FX_OK && blocks == 2);
-    heap_left = 1;                              /* there is really none */
+    heap_left = 2;                              /* there is really none */
     assert(begin(0) == FX_BUDGET);
-    heap_left = 99;                             /* that took the cache; the next table brings it back */
-    assert(begin(0) == FX_OK && chunks() == FX_OK && commit() == FX_OK && blocks == 2);
     heap_left = 4;
     assert(view(1) == FX_BUDGET && blocks == 2);
     heap_left = 2;
@@ -818,150 +776,6 @@ static void rollback(void) {
 }
 
 #include "z50ii_lut_grade_host.h"
-
-static uint32_t log_at;
-static void log_during(void) {      /* a picture is being processed: all other requests have to wait */
-    busy();
-    assert(read_log(1, log_at) == FX_OK && page.on && !page.count && page.next == log_at);
-}
-/* the only new entry */
-static const ColorLutLogEntry *new_entry(void) {
-    assert(read_log(1, log_at) == FX_OK && page.count == 1 && !page.lost && page.entry[0].number == log_at && page.next == log_at + 1);
-    log_at = page.next;
-    return page.entry;
-}
-static void logging(void) {
-    static const uint8_t path_of[5] = {COLOR_LUT_PATH_MAIN, COLOR_LUT_PATH_PREVIEW, COLOR_LUT_PATH_MEDIUM, COLOR_LUT_PATH_SMALL, COLOR_LUT_PATH_MAIN_ALT};
-    static const uint32_t named[5] = {0x40e79e58, 0x40e7aa68, 0x40e7b0ec, 0x40e7b380, 0x40e7e1ec};
-    const ColorLutLogEntry *e;
-    ColorLutLog bad = {2, 0};
-    assert(call(COLOR_LUT_LOG, &bad, sizeof(bad)) == FX_ARGUMENT && call(COLOR_LUT_LOG, &bad, 4) == FX_ARGUMENT);
-    /* nothing before somebody wants it */
-    shoot(); keep(); encode(&good);
-    assert(read_log(0, 1) == FX_OK && !page.on && !page.count && page.next == 1);
-    encode(&good);
-    assert(read_log(1, 0) == FX_OK && page.on && !page.count && page.next == 1);
-    log_at = 1;
-    assert(read_log(1, 77) == FX_OK && page.next == 1 && !page.lost);      /* numbers of another day */
-
-    /* the camera's own colours */
-    encoder_ms = 40;
-    for (int i = 0; i < 5; ++i) {
-        const uint32_t ms = (uint32_t)(now / 24000u);
-        caller = named[i];
-        assert(places[i].site == named[i]);
-        encode(&good);
-        assert(same());
-        e = new_entry();
-        assert(e->path == path_of[i] && e->mode == COLOR_LUT_MODE_OFF && e->result == COLOR_LUT_RESULT_PLAIN && e->engine == 3);
-        assert(e->start_ms >= ms && e->start_ms <= ms + 2 && !e->lut_us && e->encode_us >= 40000 && e->encode_us < 43000);
-        assert(e->size == (W | H << 16) && e->format == 1 && !e->crc32 && e->buffer == (uint32_t)DMA_Y);
-    }
-    caller = 0x40e79e5c;
-    encode(&good);
-    assert(new_entry()->path == COLOR_LUT_PATH_OTHER);
-    caller = named[0];
-    unreadable = &good;
-    encode(&good);
-    e = new_entry();
-    assert(!e->size && !e->buffer && e->result == COLOR_LUT_RESULT_PLAIN);
-    unreadable = 0;
-
-    /* a table: also the time that it takes, once for each picture */
-    make(17, 1);
-    load(0);
-    shoot(); keep();
-    during = log_during;
-    later = 3;
-    extra_ticks = 24000 * 7;
-    encode(&good);
-    extra_ticks = 0;
-    assert(!during);
-    check_negative();
-    e = new_entry();
-    assert(e->mode == COLOR_LUT_MODE_TABLE && e->result == COLOR_LUT_SKIP_NONE && e->crc32 == crc() && e->crc32 == st.active_crc32);
-    assert(e->lut_us >= 7000 && e->encode_us >= 40000);
-    encode(&good);
-    check_negative();
-    e = new_entry();
-    assert(e->result == COLOR_LUT_RESULT_REPEATED && e->lut_us >= 1000 && e->lut_us < 9000 && e->encode_us >= 40000 && e->encode_us < 42000);
-    Source odd = good;
-    odd.format = 3;
-    encode(&odd);
-    e = new_entry();
-    assert(e->result == COLOR_LUT_SKIP_FORMAT && e->format == 3 && e->mode == COLOR_LUT_MODE_TABLE);
-    odd = good;
-    odd.left = 2;
-    encode(&odd);
-    assert(new_entry()->result == COLOR_LUT_SKIP_SIZE);
-    uncached = 1;
-    encode(&good);
-    uncached = 0;
-    assert(new_entry()->result == COLOR_LUT_SKIP_MEMORY);
-    unreadable = &good;
-    encode(&good);
-    unreadable = 0;
-    assert(new_entry()->result == COLOR_LUT_SKIP_UNREADABLE);
-
-    /* a grade: the encoder finds finished colours, the count says that the hardware had them */
-    const ColorLutGrade g = grade_of(5);
-    static Photo photo_;
-    Colours h = own;
-    wire_grade(&g);
-    assert(begin_grade() == FX_OK && chunks() == FX_OK && commit() == FX_OK);
-    shoot(); keep(); encode(&good);
-    assert(same());
-    e = new_entry();
-    assert(e->mode == COLOR_LUT_MODE_GRADE && e->result == COLOR_LUT_RESULT_PLAIN && e->crc32 == crc() && !e->lut_us);
-    const uint32_t had = e->graded, not = e->not_graded;
-    photo_step(&photo_, 1, 1, 0, &h);
-    photo_step(&photo_, 1, 2, 0, &h);
-    encode(&good);
-    e = new_entry();
-    assert(e->graded == (uint16_t)(had + 1) && e->not_graded == not);
-    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
-    encode(&good);
-    e = new_entry();
-    assert(e->mode == COLOR_LUT_MODE_OFF && !e->crc32);
-    encoder_ms = 0;
-
-    /* more than one page, and more than is kept */
-    for (int n = 0; n < 3; ++n) {
-        static const uint32_t many[3] = {COLOR_LUT_LOG_PAGE, COLOR_LUT_LOG_KEPT, COLOR_LUT_LOG_KEPT + 9};
-        const uint32_t first = log_at;
-        uint32_t got = 0, lost = 0;
-        for (uint32_t i = 0; i < many[n]; ++i) encode(&good);
-        do {
-            assert(read_log(1, log_at) == FX_OK);
-            lost += page.lost;
-            for (uint32_t i = 0; i < page.count; ++i) assert(page.entry[i].number == first + lost + got++);
-            log_at = page.next;
-        } while (page.count == COLOR_LUT_LOG_PAGE);
-        assert(got + lost == many[n] && lost == (n == 2 ? 9u : 0u) && log_at == first + many[n]);
-        /* a reply that got lost: the same again */
-        assert(read_log(1, log_at - 3) == FX_OK && page.count == 3 && page.entry[0].number == log_at - 3);
-    }
-    /* off, and what was recorded before that can still be had */
-    encode(&good);
-    assert(read_log(0, log_at) == FX_OK && !page.on && page.count == 1);
-    encode(&good);
-    assert(read_log(0, log_at) == FX_OK && page.count == 1);
-    log_at = page.next;
-    /* it ends with the module, however that ends, and the numbers go on */
-    for (int how = 0; how < 3; ++how) {
-        assert(read_log(1, log_at) == FX_OK && !page.count);
-        encode(&good);
-        if (how == 0) assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
-        if (how == 1) assert(dispatch(FX_RESOURCE_PANIC, 7, 0, 0, 0) == FX_OK);
-        if (how == 2) fx_z63_module_services_stop_all();
-        encode(&good);
-        assert(read_log(1, log_at) == FX_STALE && dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
-        encode(&good);
-        (void)new_entry();
-    }
-    assert(read_log(0, 0) == FX_OK && !blocks);
-}
-
 int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     assert(dispatch(FX_RESOURCE_ATTACH, 8, 0, 0, 0) == FX_BUSY && dispatch(FX_RESOURCE_CALL, 8, COLOR_LUT_QUERY, 0, 0) == FX_STALE);
@@ -971,7 +785,6 @@ int main(void) {
     live_view();
     rollback();
     grades();
-    logging();
     return 0;
 }
 #else
@@ -1034,65 +847,6 @@ static void *finder(void *arg) {
     assert(showing(h) != ~0u);
     return 0;
 }
-static uint32_t log_from, log_seen, log_lost, log_modes;
-/* only one task makes requests, as in the camera */
-static void read_all(void) {
-    do {
-        assert(read_log(1, log_from) == FX_OK);
-        log_from += page.lost;
-        log_lost += page.lost;
-        for (uint32_t i = 0; i < page.count; ++i) {
-            const ColorLutLogEntry *e = page.entry + i;
-            assert(e->number >= log_from && e->size == (W | H << 16) && e->format == 1 && e->buffer == (uint32_t)DMA_Y && e->engine == 3);
-            assert(e->mode <= COLOR_LUT_MODE_GRADE && (e->result == COLOR_LUT_SKIP_NONE || e->result == COLOR_LUT_RESULT_PLAIN));
-            log_from = e->number + 1;
-            log_modes |= 1u << e->mode;
-            ++log_seen;
-        }
-        log_from = page.next;
-    } while (page.count == COLOR_LUT_LOG_PAGE);
-}
-/* the log alone, with many more pictures than there is room for: an entry is whole or not there */
-static _Atomic int writing;
-static uint32_t writes;
-static void *writer(void *arg) {
-    for (uint32_t i = 0; i < writes; ++i) {
-        const uint32_t v = i * 2u + (uint32_t)(uintptr_t)arg;
-        ColorLutLogEntry e = {.start_ms = v, .lut_us = v, .encode_us = v, .size = v, .format = v, .crc32 = v, .buffer = v};
-        fx_lut_log_add(&e);
-    }
-    --writing;
-    return 0;
-}
-/* returns how many were lost */
-static uint32_t whole_entries(uint32_t each) {
-    pthread_t t[2];
-    uint32_t from, got = 0, lost = 0, before = 0;
-    assert(read_log(1, 0) == FX_OK);
-    from = page.next;
-    writing = 2;
-    writes = each;
-    for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[i], 0, writer, (void *)i));
-    for (int left = 1; left;) {
-        left = writing;
-        do {
-            assert(read_log(1, from) == FX_OK);
-            for (uint32_t i = 0; i < page.count; ++i) {
-                const ColorLutLogEntry *e = page.entry + i;
-                assert(e->number > before && e->lut_us == e->start_ms && e->encode_us == e->start_ms && e->size == e->start_ms &&
-                       e->format == e->start_ms && e->crc32 == e->start_ms && e->buffer == e->start_ms);
-                before = e->number;
-            }
-            got += page.count;
-            lost += page.lost;
-            assert(page.next == from + page.count + page.lost);
-            from = page.next;
-        } while (page.count == COLOR_LUT_LOG_PAGE);
-    }
-    for (int i = 0; i < 2; ++i) pthread_join(t[i], 0);
-    assert(got + lost == 2 * each);
-    return lost;
-}
 static FxResult watch_too(void) { return view(1); }
 static FxResult again(FxResult (*f)(void)) { FxResult r; while ((r = f()) == FX_BUSY) sched_yield(); return r; }
 static FxResult begin0(void) { return begin(0); }
@@ -1103,12 +857,7 @@ int main(void) {
     pthread_t t[6];
     neutral();
     make(9, 1);
-    assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK && read_log(1, 0) == FX_OK);
-    assert(whole_entries(300000) < 599000);
-    for (int i = 0; i < 1000; ++i) assert(!whole_entries(COLOR_LUT_LOG_KEPT / 2));     /* room for all: none is lost */
-    assert(read_log(1, 0) == FX_OK);
-    log_from = page.next;
-    const uint32_t log_first = log_from;
+    assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[i], 0, camera, (void *)(i + 1)));
     assert(!pthread_create(&t[2], 0, viewer, 0));
     for (uintptr_t i = 0; i < 2; ++i) assert(!pthread_create(&t[3 + i], 0, photographer, (void *)i));
@@ -1121,7 +870,6 @@ int main(void) {
             for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
             assert(again(commit) == FX_OK && st.active_grid == 1);
             if (k % 3 == 0) assert(again(watch_too) == FX_OK);
-            read_all();
             /* somebody chooses in the menu: a photo never sees three other grades between its steps */
             const unsigned had[2] = {turns[0], turns[1]};
             while (turns[0] - had[0] < 3 || turns[1] - had[1] < 3) sched_yield();
@@ -1144,8 +892,6 @@ int main(void) {
     }
     finished = 1;
     for (int i = 0; i < 6; ++i) pthread_join(t[i], 0);
-    read_all();
-    assert(log_seen > 40 && log_modes == 7 && log_from == log_first + log_seen + log_lost);
     assert(graded_photos > 100 && graded_views > 20);
     assert(seen_live > 20 && query() == FX_OK && st.applied > 0 && !st.skipped);
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
