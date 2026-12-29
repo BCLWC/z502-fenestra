@@ -153,7 +153,15 @@ FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, co
         atomic_store(&s->changed, d.changed);
         return atomic_compare_exchange_strong(&s->phase, &taken, FINISHED) ? FX_OK : FX_STALE;
     }
-    if (q->bytes || (what != FX_PHOTO_UNREGISTER && what != FX_PHOTO_TAKE)) return FX_ARGUMENT;
+    if (q->bytes || (what != FX_PHOTO_UNREGISTER && what != FX_PHOTO_TAKE && what != FX_PHOTO_TIME)) return FX_ARGUMENT;
+    if (what == FX_PHOTO_TIME) {
+        FxPhotoTime t = {0};
+        if (!fx_photo_time(&t)) memset(&t, 0, sizeof t);
+        t.reserved[0] = t.reserved[1] = 0u;
+        memcpy(a->data, &t, sizeof t);
+        a->bytes = (uint32_t)sizeof t;
+        return FX_OK;
+    }
     if (what == FX_PHOTO_TAKE) return hand_over(s, a);
     atomic_store(&s->phase, FREE);
     return FX_OK;

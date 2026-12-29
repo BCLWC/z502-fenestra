@@ -192,11 +192,12 @@ static void grid_unpublish(void) {
     }
 }
 
+/* Returns: 1 published, 0 stock menu not created yet (defer to tick), -1 OOM or mismatch (fail closed). */
 static int grid_try_publish(void) {
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire)) return 1;
     if (!s_grid_ui) {
         FxZ63GridMenuState *buf = (FxZ63GridMenuState *)fx_port_allocate((uint32_t)sizeof(*buf));
-        if (!buf) return 0;
+        if (!buf) return -1;
         memset(buf, 0, sizeof(*buf));
 #ifndef FX_GRID_SESSION_MENU
         for (uint32_t mode = 0u; mode < 2u; ++mode) {
@@ -224,7 +225,7 @@ static int grid_try_publish(void) {
             (uintptr_t)events != k_grid_bind[mode].events ||
             *(const uint16_t *)(desc + 0x20u) != k_grid_bind[mode].count ||
             !callbacks || callbacks[0] != k_grid_bind[mode].populate)
-            return 0;
+            return -1;
         GridMenuBuf *mb = &g->modes[mode];
         for (uint32_t i = 0u; i < GRID_COUNT; ++i) {
             uint32_t src = (k_stock_row[mode][i] == UINT32_MAX) ? 0u : k_stock_row[mode][i];
@@ -277,7 +278,7 @@ uint32_t fx_grid_read_stock(uint32_t mode) {
 int fx_grid_set_unlock(int enable) {
     if (enable) {
 #ifdef FX_GRID_SESSION_MENU
-        if (!grid_try_publish()) return 0;
+        if (grid_try_publish() < 0) return 0;
 #endif
         atomic_store_explicit(&s_grid_want_unlock, 1u, memory_order_release);
 #ifndef FX_GRID_SESSION_MENU

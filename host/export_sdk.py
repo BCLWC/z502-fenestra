@@ -94,6 +94,7 @@ PUBLIC_PORT_HEADERS = (
     'port_af_models.h',
     'port_color_lut.h',
     'port_grid.h',
+    'port_gyro.h',
     'port_highlight_metering.h',
     'port_imenu_row.h',
     'port_language.h',

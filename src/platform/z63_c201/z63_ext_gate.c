@@ -287,8 +287,8 @@ int fx_z63_gate_save_to_card(FxPortState *s) {
         return Z63_GATE_ERR_STORE;
     }
     uint32_t done = 0u;
-    uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
-        uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec, Z63_GATE_RECORD_BYTES, &done, 0);
+    uint32_t wrc = fx_port_card_write_bounced(
+        FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn), fd, rec, Z63_GATE_RECORD_BYTES, &done, 0);
     uint32_t crc = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
     if (wrc || crc || done != Z63_GATE_RECORD_BYTES) {
         atomic_store_explicit(&fs->gate.save_error, 1u, memory_order_release);

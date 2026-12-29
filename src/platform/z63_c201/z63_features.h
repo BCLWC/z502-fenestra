@@ -68,11 +68,14 @@
 #define Z63_TEXT_IMENU_ROW    (Z63_TEXT_BASE + 31u) /* title of camera.imenu.row */
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_HOT_RELOAD   (Z63_TEXT_BASE + 42u)
-#define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
-#define Z63_TEXT_M2_STRIDE    12u
+#define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 48 * 6 = 288 IDs inside 64..447 (384 IDs) */
+#define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
 
-#define Z63_MENU2_SLOTS 32u
+#define Z63_MENU2_SLOTS 48u
+_Static_assert(Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE <= 384u, "menu2 text IDs fit before Z63_TEXT_LIST_BASE");
+_Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE, "menu2 row IDs fit before Z63_ROW_LIST_BASE");
+_Static_assert(Z63_MENU2_SLOTS <= 64u, "menu2 slots fit gate_used bitmask");
 #define Z63_MENU2_BUSY UINT32_MAX /* place_slots/own_slots: menu2.lock not taken in time, rows unknown */
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
@@ -285,7 +288,8 @@ enum {
     FX_Z63_MS_MODULE_MEMORY,
     FX_Z63_MS_DISPLAY_SCENE,
     FX_Z502_MS_REC_BEEP = 21u,
-    FX_Z502_MS_IMENU_ROW = 22u
+    FX_Z502_MS_IMENU_ROW = 22u,
+    FX_Z502_MS_GYRO = 23u
 };
 #define FX_Z502_MS_RAW_PRECAPTURE 18u
 #define FX_Z502_MS_AF_MODELS 19u

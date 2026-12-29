@@ -172,8 +172,8 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
         int32_t fd = fx_port_card_open(path, 0x101u, 0u);
         if (fd < 0) return FX_IO;
         uint32_t done = 0u;
-        uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
-            uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done, 0);
+        uint32_t wrc = fx_port_card_write_bounced(
+            FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn), fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done, 0);
         uint32_t crc = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         return (wrc || crc || done != FX_Z63_CARD_CONFIG_RECORD_BYTES) ? FX_IO : FX_OK;
     }

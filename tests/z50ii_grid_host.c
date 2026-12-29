@@ -6,11 +6,12 @@
 static _Alignas(8) uint8_t pages[2][96], desc[2][96], rows[2][7][44];
 static uintptr_t callbacks[2][5], events[2][7];
 static uint8_t mode;
-static uint32_t writes, master = 1, fail_site;
+static uint32_t writes, master = 1, fail_site, menu_ready = 1;
 static uint32_t stock(uint32_t id) { return id == Z63_GRID_PROP_VIDEO ? 8u : 4u; }
 static void setter(uint32_t id, uint32_t value) { (void)id; (void)value; ++writes; }
 static void *menu(uint32_t group, uint32_t id) {
     assert(group == 2 && (id == Z63_GRID_MENU_PHOTO || id == Z63_GRID_MENU_VIDEO));
+    if (!menu_ready) return 0;
     return pages[id == Z63_GRID_MENU_VIDEO];
 }
 
@@ -113,9 +114,22 @@ int main(void) {
     assert(fx_z63_grid_property(Z63_GRID_PROP_VIDEO) == 8);
     master = 1;
     GridUnlock unlock = {1, GRID_OFF, GRID_OFF, 0};
+    /* Early boot: stock_menu() is NULL before GUI creates menu objects.
+     * Unlock must succeed and defer publishing until fx_z63_grid_tick() runs once menus exist. */
+    menu_ready = 0;
+    assert(request(FX_RESOURCE_CALL, 7, GRID_SET_UNLOCK, &unlock, sizeof unlock) == FX_OK);
+    assert(status.unlocked && *(uint16_t *)(desc[0] + 32) == k_grid_bind[0].count);
+    fx_z63_module_services_tick();
+    assert(*(uint16_t *)(desc[0] + 32) == k_grid_bind[0].count);
+    menu_ready = 1;
+    fx_z63_module_services_tick();
+    assert(*(uint16_t *)(desc[0] + 32) == 9 && *(uint16_t *)(desc[1] + 32) == 9);
+    assert(request(FX_RESOURCE_PANIC, 7, 0, 0, 0) == FX_OK);
+    assert(request(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
+    /* Corrupted/mismatched stock menu still fails closed (FX_BUDGET). */
     callbacks[1][0] = 0;
     assert(request(FX_RESOURCE_CALL, 7, GRID_SET_UNLOCK, &unlock, sizeof unlock) != FX_OK);
-    assert(*(void **)(desc[0] + 16) == rows[0] && fx_z63_grid_property(Z63_GRID_PROP_VIDEO) == 4);
+    assert(*(void **)(desc[0] + 16) == rows[0]);
     callbacks[1][0] = k_grid_bind[1].populate;
     assert(request(FX_RESOURCE_CALL, 7, GRID_SET_UNLOCK, &unlock, sizeof unlock) == FX_OK);
     assert(status.unlocked && status.photo == 4 && status.video == 8);

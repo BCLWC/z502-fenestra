@@ -5,6 +5,7 @@
 
 const FxZ63ModuleService fx_z63_power_status_service = {0}, fx_z63_language_service = {0};
 const FxZ63ModuleService fx_z63_grid_service = {0}, fx_z63_orientation_service = {0};
+void fx_z63_grid_tick(void) {}
 const FxZ63ModuleService fx_z63_highlight_service = {0}, fx_z502_wav_shutter_service = {0};
 const FxZ63ModuleService fx_z63_module_memory_service = {0};
 const FxZ63ModuleService fx_z502_color_lut_service = {0};
@@ -20,6 +21,8 @@ void fx_z502_h265_tick(void) {}
 void fx_z502_raw_precapture_tick(void) {}
 const FxZ63ModuleService fx_z502_af_models_service = {0};
 void fx_z502_af_models_tick(void) {}
+const FxZ63ModuleService fx_z502_gyro_service = {0};
+void fx_z502_gyro_tick(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 
 #define REG(x) regs[(x) / 4]

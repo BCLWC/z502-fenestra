@@ -1,0 +1,31 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "camera.photo.finish",
+  "routes": [
+    {
+      "site": "0x40e79e2c",
+      "before": "0x94000055",
+      "link": true,
+      "symbol": "fx_z502_photo_finish_gate"
+    }
+  ],
+  "section": {
+    "photo_finish": {
+      "stock": "0x40e79f80",
+      "drive": "0xa03ce79fc",
+      "mode": "0xa03ce7a48",
+      "valid": "0xa02f5fdc8",
+      "posture": "0xa02f5fe70",
+      "alias": "0x400000000",
+      "ext": "0x840000000",
+      "ext_end": "0x900000000",
+      "buffer": "0xa07400000",
+      "buffer_end": "0xa40000000",
+      "rtc_tz": "0xa03035e74",
+      "rtc_dst": "0xa03035e76",
+      "rtc_active": "0xa03035e78",
+      "rtc_sec": "0xa03035e80"
+    }
+  }
+}

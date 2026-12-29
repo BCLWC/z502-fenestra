@@ -771,6 +771,15 @@ FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_star
 FxLoadTiming *fx_port_core_load_timing(FxPortState *s) { (void)s; return &g_lt; }
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
 uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0u; }
+void z502_hot_status(const Z502HotReloadState *st, uint32_t *state, uint32_t *result,
+                     uint32_t *updated, uint32_t *failed, uint32_t *skipped) {
+    (void)st;
+    if (state) *state = 0u;
+    if (result) *result = 0u;
+    if (updated) *updated = 0u;
+    if (failed) *failed = 0u;
+    if (skipped) *skipped = 0u;
+}
 static int u16_eq(const uint16_t *a, const uint16_t *b) {
     while (*a || *b) { if (*a++ != *b++) return 0; }
     return 1;
@@ -799,6 +808,17 @@ int main(void) {
     assert(u16_eq(txt, u"Grid: On"));
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_M2_BASE + 1u), &txt, &bytes) == 1);
     assert(u16_eq(txt, u"English help"));
+    /* Slot 47 (48-slot expanded menu2 capacity) resolves title & help within [64..447] */
+    FxZ63Menu2Slot *sl47 = &g_fs.menu2.slots[Z63_MENU2_SLOTS - 1u];
+    sl47->in_use = 1u;
+    sl47->control = FX_Z63_MENU2_CONTROL_LIST;
+    memcpy(sl47->title[0], u"尾槽测试", sizeof(u"尾槽测试"));
+    memcpy(sl47->help[0], u"第48槽说明", sizeof(u"第48槽说明"));
+    int32_t id47 = (int32_t)(Z63_TEXT_M2_BASE + (Z63_MENU2_SLOTS - 1u) * Z63_TEXT_M2_STRIDE);
+    assert(fx_z63_lookup_text_lang(&g_port, 8, id47, &txt, &bytes) == 1);
+    assert(u16_eq(txt, u"尾槽测试"));
+    assert(fx_z63_lookup_text_lang(&g_port, 8, id47 + 1, &txt, &bytes) == 1);
+    assert(u16_eq(txt, u"第48槽说明"));
     printf("Z63 MENU2 LANG MAPPING PASS\n");
     return 0;
 }

@@ -36,6 +36,7 @@ int fx_photo_wait(void)
 #endif
 }
 void fx_photo_sync(void *memory, uint64_t bytes) { fw_flush((uintptr_t)memory, bytes); }
+int fx_photo_time(FxPhotoTime *out) { if (out) *out = (FxPhotoTime){0}; return 0; }
 
 static uint32_t stock_property(uint32_t id)
 {

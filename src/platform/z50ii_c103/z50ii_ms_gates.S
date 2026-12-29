@@ -250,3 +250,35 @@ fx_z502_theme_colour_gate:
     b fx_z502_theme_colour
 .size fx_z502_theme_colour_gate, .-fx_z502_theme_colour_gate
 #endif
+
+#ifdef FX_Z502_PHOTO_FINISH
+/* A BL, not a replaced prologue. Preserve its link, all arguments and volatile
+ * GPRs across the integer-only service. IP0 is the ABI veneer scratch register. */
+.p2align 2
+.global fx_z502_photo_finish_gate
+.type fx_z502_photo_finish_gate,%function
+fx_z502_photo_finish_gate:
+    stp x0, x1, [sp, #-160]!
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    stp x8, x9, [sp, #64]
+    stp x10, x11, [sp, #80]
+    stp x12, x13, [sp, #96]
+    stp x14, x15, [sp, #112]
+    stp x16, x17, [sp, #128]
+    stp x18, x30, [sp, #144]
+    bl fx_z502_photo_finished
+    ldp x18, x30, [sp, #144]
+    ldp x16, x17, [sp, #128]
+    ldp x14, x15, [sp, #112]
+    ldp x12, x13, [sp, #96]
+    ldp x10, x11, [sp, #80]
+    ldp x8, x9, [sp, #64]
+    ldp x6, x7, [sp, #48]
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp], #160
+    Z502_PIE_JUMP Z502_PHOTO_STOCK
+.size fx_z502_photo_finish_gate, .-fx_z502_photo_finish_gate
+#endif

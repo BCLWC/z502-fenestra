@@ -246,6 +246,12 @@
       "symbol": "fx_z502_theme_tile_gate"
     },
     {
+      "site": "0x40e79e2c",
+      "before": "0x94000055",
+      "link": true,
+      "symbol": "fx_z502_photo_finish_gate"
+    },
+    {
       "site": "0x402fb08c",
       "before": "0x143d351d",
       "link": false,
@@ -477,6 +483,30 @@
       "before": "0x9400006a",
       "link": true,
       "symbol": "fx_z502_imenu_draw"
+    },
+    {
+      "site": "0x40c8b450",
+      "before": "0x94000400",
+      "link": true,
+      "symbol": "fx_z502_gyro_imu_poll"
+    },
+    {
+      "site": "0x402e2ca8",
+      "before": "0x97ffff7e",
+      "link": true,
+      "symbol": "fx_z502_gyro_file_open"
+    },
+    {
+      "site": "0x402e2f58",
+      "before": "0x97fffed2",
+      "link": true,
+      "symbol": "fx_z502_gyro_file_open"
+    },
+    {
+      "site": "0x40cf1060",
+      "before": "0x94000123",
+      "link": true,
+      "symbol": "fx_z502_gyro_movie_stop"
     }
   ],
   "grid": {
@@ -624,6 +654,22 @@
     "flush": "0x402fa288",
     "draw_icon": "0x402f8d28",
     "colour_fn": "0x40337224"
+  },
+  "photo_finish": {
+    "stock": "0x40e79f80",
+    "drive": "0xa03ce79fc",
+    "mode": "0xa03ce7a48",
+    "valid": "0xa02f5fdc8",
+    "posture": "0xa02f5fe70",
+    "alias": "0x400000000",
+    "ext": "0x840000000",
+    "ext_end": "0x900000000",
+    "buffer": "0xa07400000",
+    "buffer_end": "0xa40000000",
+    "rtc_tz": "0xa03035e74",
+    "rtc_dst": "0xa03035e76",
+    "rtc_active": "0xa03035e78",
+    "rtc_sec": "0xa03035e80"
   },
   "h265_quality": {
     "rate_table": "0x428c0358",
@@ -946,5 +992,24 @@
     "page_lcd": 1565,
     "lcd_width": 720,
     "lcd_height": 480
+  },
+  "gyro": {
+    "imu_i2c_handle": "0xa02f5fd70",
+    "imu_is_icm": "0xa02f5fd74",
+    "movie_rec_state": "0xa047746b4",
+    "imu_stock_read": "0x40c8c450",
+    "imu_write_reg": "0x40c8e158",
+    "i2c_lock": "0x40ca7978",
+    "i2c_xfer": "0x40ca7b38",
+    "i2c_unlock": "0x40ca7a60",
+    "file_dispatch": "0x402e2aa0",
+    "card_open": "0x402e2c60",
+    "card_creat": "0x402e2f18",
+    "card_read": "0x402e2d60",
+    "card_write": "0x402e2dcc",
+    "card_close": "0x402e2cc0",
+    "card_seek64": "0x402e2ea8",
+    "card_unlink": "0x402e2fbc",
+    "tkhd_writer": "0x40cf14ec"
   }
 }
