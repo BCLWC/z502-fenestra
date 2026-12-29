@@ -862,6 +862,8 @@ int main(void) {
                     '__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(count),"=r"(freq));',
                     'count = 1000u; freq = 1000000u;',
                 )
+                sess_text = sess_text.replace('__asm__ volatile("isb; mrs %0,cntpct_el0":"=r"(n));', 'n = 1000u;')
+                sess_text = sess_text.replace('__asm__ volatile("mrs %0,cntfrq_el0":"=r"(f));', 'f = 1000000u;')
                 sess_text = sess_text.replace(
                     'static int worker_stack(const FxPortModuleSession *s) {',
                     'static int worker_stack(const FxPortModuleSession *s) { (void)s; return 1; } static int _unused_ws(const FxPortModuleSession *s) {',

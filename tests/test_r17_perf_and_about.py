@@ -742,6 +742,8 @@ int main(void) {
                     '__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(count),"=r"(freq));',
                     "count = 1u; freq = 1000u;",
                 )
+                sess_src = sess_src.replace('__asm__ volatile("isb; mrs %0,cntpct_el0":"=r"(n));', "n = 1u;")
+                sess_src = sess_src.replace('__asm__ volatile("mrs %0,cntfrq_el0":"=r"(f));', "f = 1000u;")
                 sess_src = sess_src.replace(
                     '__asm__ volatile("mov %0,sp":"=r"(sp));',
                     "sp = (uintptr_t)s->native_stack + s->layout.native_stack_bytes;",
