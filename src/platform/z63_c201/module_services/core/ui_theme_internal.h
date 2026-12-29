@@ -36,6 +36,9 @@ typedef struct Look {
     uint8_t *data;
 #ifdef FX_Z502_UI_THEME
     uint8_t own_icon, own_colour, own_font;
+    /* The picture of a look with icons, on its own: the icons must stay until the camera has dropped them from its
+     * cache, which takes the next drawing of an icon; the picture (three quarters of a megabyte) need not. */
+    uint8_t *picture;
 #endif
     uint64_t room[];
 } Look;

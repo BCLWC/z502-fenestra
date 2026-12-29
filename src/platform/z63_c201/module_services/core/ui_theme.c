@@ -71,6 +71,7 @@ static void free_look(Look *l)
     if (l->own_icon && l->icon) fx_theme_free(l->icon);
     if (l->own_colour && l->colour) fx_theme_free(l->colour);
     if (l->own_font && l->font) fx_theme_free(l->font);
+    if (l->picture) fx_theme_free(l->picture);
 #endif
     fx_theme_free(l);
 }
@@ -107,10 +108,17 @@ static int defer_colour(Look *l, int need_flush)
     return 0;
 }
 static int look_busy(const Look *l) { return (l->pixels || l->png) && atomic_load(&picture.busy); }
+static void free_picture(Look *l)
+{
+    if (!l->picture) return;
+    fx_theme_free(l->picture);
+    l->picture = l->pixels = l->work = 0;
+}
 #else
 static void sweep_deferred(uint32_t done) { (void)done; }
 static void reset_deferred(void) {}
 static int look_busy(const Look *l) { (void)l; return 0; }
+static void free_picture(Look *l) { (void)l; }
 #endif
 static void collect(void)
 {
@@ -119,7 +127,9 @@ static void collect(void)
     sweep_deferred(done);
     for (Look **at = &old; *at;) {
         Look *l = *at;
-        if (look_busy(l) || (int32_t)(done - l->flush) < 0) { at = &l->before; continue; }
+        const int busy = look_busy(l);
+        if (!busy) free_picture(l);
+        if (busy || (int32_t)(done - l->flush) < 0) { at = &l->before; continue; }
         *at = l->before;
         free_look(l);
     }
