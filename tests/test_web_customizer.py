@@ -442,6 +442,58 @@ class WebCustomizerTests(unittest.TestCase):
             self.assertIn("shuttr", manifest["plugin_meta"])
             self.assertIn("grid", manifest["plugin_meta"])
 
+    def test_install_guide_module_and_html(self) -> None:
+        html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn("guide.js", html)
+        for elem_id in ("hero-guide-link", "guide-panel", "guide-tabs", "guide-body"):
+            self.assertIn(f'id="{elem_id}"', html)
+
+        js = """
+        const res = {};
+        for (const tab of Guide.TABS) {
+          res[tab.id] = {
+            zh: Guide.renderTabHtml(tab.id, 'zh'),
+            en: Guide.renderTabHtml(tab.id, 'en')
+          };
+        }
+        emit({ tabs: Guide.TABS.map(t => t.id), res: res, tpl: Guide.RECIPES_TEMPLATE });
+        """
+        rt = _find_js_runtime()
+        if not rt:
+            raise unittest.SkipTest("No JS runtime available")
+        kind, cmd = rt
+        with tempfile.TemporaryDirectory(prefix="fx-guide-test-") as td:
+            runner = Path(td) / "run.js"
+            if kind == "node":
+                runner.write_text(
+                    f"const Guide = require({json.dumps(str(WEB_DIR / 'guide.js'))});\n"
+                    f"const emit = (o) => process.stdout.write(JSON.stringify(o));\n{js}",
+                    encoding="utf-8",
+                )
+            else:
+                runner.write_text(
+                    f"load({json.dumps(str(WEB_DIR / 'guide.js'))});\n"
+                    f"const Guide = globalThis.Z502InstallGuide;\n"
+                    f"const emit = (o) => print(JSON.stringify(o));\n{js}",
+                    encoding="utf-8",
+                )
+            proc = subprocess.run(cmd + [str(runner)], capture_output=True, text=True, check=True)
+            out = json.loads([ln for ln in proc.stdout.splitlines() if ln.strip()][-1])
+
+        self.assertEqual(out["tabs"], ["install", "layout", "audio", "lut", "models"])
+        combined_zh = "\n".join(out["res"][t]["zh"] for t in out["tabs"])
+        combined_en = "\n".join(out["res"][t]["en"] for t in out["tabs"])
+        for needle in (
+            "FENESTRA/AI_MODELS/", "Z8M1", "PCNNP",
+            "FENESTRA/SND/", "FENESTRA/RECSTART.WAV", "FENESTRA/RECSTOP.WAV",
+            "FENESTRA/LUTS/", "RECIPES.TXT", ".cube", "58", "32",
+            "FENESTRA/THEMES/", "BLUE.FTH", "EMBER.FTH", "JADE.FTH",
+            "Install", "Flash",
+        ):
+            self.assertIn(needle, combined_zh, f"missing {needle} in zh guide")
+            self.assertIn(needle, combined_en, f"missing {needle} in en guide")
+        self.assertIn("[Classic Chrome]", out["tpl"])
+
     def test_loader_links_and_app_js_syntax(self) -> None:
         html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("https://github.com/BCLWC/z502-loader/releases", html)
@@ -463,10 +515,11 @@ class WebCustomizerTests(unittest.TestCase):
         if node:
             subprocess.run([node, "--check", str(WEB_DIR / "app.js")], check=True)
             subprocess.run([node, "--check", str(WEB_DIR / "lib" / "zip.js")], check=True)
+            subprocess.run([node, "--check", str(WEB_DIR / "guide.js")], check=True)
         else:
             jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc")
             if jsc.is_file():
-                for js_file in (WEB_DIR / "app.js", WEB_DIR / "lib" / "zip.js"):
+                for js_file in (WEB_DIR / "app.js", WEB_DIR / "lib" / "zip.js", WEB_DIR / "guide.js"):
                     subprocess.run(
                         [str(jsc), "-e", f"new Function(readFile({json.dumps(str(js_file))}));"],
                         check=True,

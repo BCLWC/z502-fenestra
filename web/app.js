@@ -11,6 +11,7 @@
   const Catalog = window.Z502PluginCatalog;
   const BootPkg = window.FxBootPkg;
   const Zip = window.FxZip;
+  const Guide = window.Z502InstallGuide;
   const LOADER_RELEASES_URL = "https://github.com/BCLWC/z502-loader/releases";
   const LOADER_API_URL = "https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1";
 
@@ -20,6 +21,10 @@
       subtitle: "像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。",
       loaderReleasesLink: "Loader 下载",
       releasesLink: "官方 Releases",
+      guideLink: "完整安装教程",
+      guideTitle: "完整安装与素材放置教程",
+      guideDocsLink: "GitHub 文档",
+      copiedRecipes: "已复制 RECIPES.TXT 示例模板",
       loaderPanelTitle: "前置引导器（z502-loader）",
       loaderPanelDesc: "仅首次使用或升级 Loader 时需要。请使用 AnyZCam ZFlashKit 的「Install（安装插件）」刷入 .zplugin（切勿点 Flash）；日常更新插件只需在下方重新打包 SD 卡文件，无需重刷 Loader。",
       loaderDownloadLatest: "下载最新 Loader (.zplugin)",
@@ -81,6 +86,10 @@
       subtitle: "Pick only the camera plugins you want. Your browser rebuilds a verified BOOTPKG.BIN and ready-to-copy SD card package completely offline.",
       loaderReleasesLink: "Loader Releases",
       releasesLink: "Official Releases",
+      guideLink: "Install Guide",
+      guideTitle: "Full Install & Asset Placement Guide",
+      guideDocsLink: "GitHub Docs",
+      copiedRecipes: "Copied RECIPES.TXT template",
       loaderPanelTitle: "NOR Bootloader (z502-loader)",
       loaderPanelDesc: "Only needed for first-time setup or loader upgrades. Install the .zplugin via AnyZCam ZFlashKit (use Install, never Flash). Daily plugin updates only need the SD card files below.",
       loaderDownloadLatest: "Download Latest Loader (.zplugin)",
@@ -145,6 +154,7 @@
     search: "",
     activePreset: "recommended",
     sortByUpdated: false,
+    guideTab: "install",
     pluginMeta: Object.create(null),
     loader: null,
     source: null, // { label, version, bootBin, portName, portBin, identity, identityHex, plugins: Map<stem,{file,data,source}>, extraDirs: Set }
@@ -250,9 +260,59 @@
     renderSourceSummary();
     renderDock();
     renderCredits();
+    renderGuide();
     renderLoaderPanel();
     updateSortButton();
     if (state.showTree) renderTreePreview();
+  }
+
+  function copyTextFallback(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "readonly");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+
+  function renderGuide() {
+    const tabsEl = $("guide-tabs");
+    const bodyEl = $("guide-body");
+    if (!tabsEl || !bodyEl || !Guide) return;
+
+    tabsEl.innerHTML = "";
+    for (const tab of Guide.TABS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tab-btn" + (state.guideTab === tab.id ? " active" : "");
+      btn.textContent = state.lang === "zh" ? tab.zh : tab.en;
+      btn.addEventListener("click", () => {
+        state.guideTab = tab.id;
+        renderGuide();
+      });
+      tabsEl.appendChild(btn);
+    }
+
+    bodyEl.innerHTML = Guide.renderTabHtml(state.guideTab, state.lang);
+    const copyBtn = $("copy-recipes-btn");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(Guide.RECIPES_TEMPLATE);
+          } else {
+            copyTextFallback(Guide.RECIPES_TEMPLATE);
+          }
+          showToast(t("copiedRecipes"), "ok");
+        } catch (_err) {
+          copyTextFallback(Guide.RECIPES_TEMPLATE);
+          showToast(t("copiedRecipes"), "ok");
+        }
+      });
+    }
   }
 
   function updateSortButton() {
@@ -1351,6 +1411,17 @@
     wireAssetInput("add-snd-btn", "snd-input", "SND");
     wireAssetInput("add-lut-btn", "lut-input", "LUTS");
     wireAssetInput("add-theme-btn", "theme-input", "THEMES");
+
+    const guideLink = $("hero-guide-link");
+    if (guideLink) {
+      guideLink.addEventListener("click", (e) => {
+        const panel = $("guide-panel");
+        if (panel && panel.scrollIntoView) {
+          e.preventDefault();
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
 
     $("download-zip-btn").addEventListener("click", handleDownloadZip);
     $("write-sd-btn").addEventListener("click", handleWriteSd);

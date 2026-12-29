@@ -21,6 +21,7 @@
       </div>
       <div class="hero-actions">
         <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
+        <a class="btn btn-ghost btn-sm" id="hero-guide-link" href="#guide-panel" data-i18n="guideLink">完整安装教程</a>
         <a class="btn btn-ghost btn-sm" id="hero-loader-link" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderReleasesLink">Loader 下载</a>
         <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
       </div>
@@ -180,6 +181,19 @@
       <pre class="tree-box hidden" id="tree-preview"></pre>
     </section>
 
+    <!-- Install & Asset Placement Guide -->
+    <section class="panel guide-panel" id="guide-panel">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <span class="step-badge step-badge-guide">?</span>
+          <span data-i18n="guideTitle">完整安装与素材放置教程</span>
+        </h2>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/blob/main/docs/INSTALL-zh.md" target="_blank" rel="noopener noreferrer" data-i18n="guideDocsLink">GitHub 文档</a>
+      </div>
+      <div class="tabs guide-tabs" id="guide-tabs"></div>
+      <div class="guide-body" id="guide-body"></div>
+    </section>
+
     <!-- Acknowledgments -->
     <section class="panel credits-panel" id="credits-panel">
       <div class="panel-header">
@@ -227,6 +241,7 @@
   <script src="lib/bootpkg.js"></script>
   <script src="lib/zip.js"></script>
   <script src="plugins-catalog.js"></script>
+  <script src="guide.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
