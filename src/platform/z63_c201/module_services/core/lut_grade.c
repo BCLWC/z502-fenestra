@@ -150,6 +150,14 @@ void fx_lut_grade_give(const ColorLutGrade *g)
     for (uint32_t i = 0; i < PLACES; ++i) if (g == &places[i].grade) atomic_fetch_sub(&places[i].readers, 1u);
 }
 
+int fx_lut_grade_neutral(uint32_t number)
+{
+    const ColorLutGrade *g = fx_lut_grade_take(number);
+    const int r = g && g->flags & LUT_GRADE_NEUTRAL;
+    if (g) fx_lut_grade_give(g);
+    return r;
+}
+
 void fx_lut_grade_count(LutGradeCount *out)
 {
     *out = (LutGradeCount){atomic_load(&photos), atomic_load(&frames), atomic_load(&skipped), atomic_load(&last_skip)};

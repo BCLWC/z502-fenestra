@@ -9,7 +9,7 @@ enum { CACHE_BITS = 5u, SEEN = 16u, WAITS = 2000u, SAMPLES = 8u };
 
 /* Everything without _Atomic belongs to whoever holds `lock`: a request, or the task that encodes a picture.
  * Requests never wait for it (FX_BUSY). stop() may not fail, so it leaves `drop` for the next holder. */
-static _Atomic uint32_t lock, drop, active;
+static _Atomic uint32_t lock, drop, active, neutral;
 static LutTable *table, *stage;
 static uint32_t *words;
 static LutCache cache;
@@ -18,6 +18,7 @@ static _Atomic uint32_t active_crc;
 static uint32_t stage_bytes, stage_flags, stage_crc;
 static union { ColorLutGrade grade; uint8_t bytes[sizeof(ColorLutGrade)]; } coming;
 static uint32_t coming_on, graded;              /* a grade is being received, its domain; photos have one */
+static uint32_t by_grade;                       /* photos that had a grade before the table came */
 typedef struct { uint64_t id, sum; uint32_t size, hash, whole, used; } Seen;
 static Seen seen[SEEN];
 static uint32_t seen_time;
@@ -88,11 +89,13 @@ static uint32_t crc32(uint32_t crc, const uint8_t *data, uint32_t bytes)
 static FxResult begin_grade(const ColorLutBegin *b)
 {
     if ((b->domain != COLOR_LUT_DOMAIN_PHOTO && b->domain != COLOR_LUT_DOMAIN_LIVE) || b->grid != COLOR_LUT_GRID_GRADE) return FX_CAPABILITY;
-    if (b->flags || b->bytes != sizeof(coming)) return FX_ARGUMENT;
+    if ((b->flags & ~(uint32_t)COLOR_LUT_NEUTRAL) || b->bytes != sizeof(coming)) return FX_ARGUMENT;
     if (fx_lut_grade_place() != COLOR_LUT_READY) return FX_STATE;
+    if (b->flags && fx_lut_grade_base_place() != COLOR_LUT_READY) return FX_CAPABILITY;
     drop_stage();
     coming_on = b->domain;
     stage_bytes = b->bytes;
+    stage_flags = b->flags;
     stage_crc = 0u;
     return FX_OK;
 }
@@ -114,12 +117,13 @@ static FxResult begin(const FxServiceRequest *q)
     ColorLutBegin b;
     if (q->bytes != sizeof(b)) return FX_ARGUMENT;
     memcpy(&b, q->data, sizeof(b));
-    if (b.reserved || (b.flags & ~(uint32_t)COLOR_LUT_SWAP_CHROMA)) return FX_ARGUMENT;
+    if (b.reserved || (b.flags & ~(uint32_t)(COLOR_LUT_SWAP_CHROMA | COLOR_LUT_NEUTRAL))) return FX_ARGUMENT;
     if (b.kind == COLOR_LUT_KIND_GRADE) return begin_grade(&b);
     if (b.kind != COLOR_LUT_KIND_3D_YCC || b.domain != COLOR_LUT_DOMAIN_PHOTO ||
         b.grid < COLOR_LUT_GRID_MIN || b.grid > COLOR_LUT_GRID_MAX) return FX_CAPABILITY;
     if (b.bytes != size_of(b.grid)) return FX_ARGUMENT;
     if (fx_color_lut_place() != COLOR_LUT_READY) return FX_STATE;
+    if (b.flags & COLOR_LUT_NEUTRAL && fx_lut_grade_base_place() != COLOR_LUT_READY) return FX_CAPABILITY;
     if (!stage) stage = fx_color_lut_take((uint32_t)sizeof(*stage));
     if (!stage) {           /* photos matter more than live view */
         fx_lut_live_stop();
@@ -177,16 +181,18 @@ static FxResult commit_grade(void)
 {
     if (!fx_lut_grade_valid(&coming.grade)) { drop_stage(); return FX_INTEGRITY; }
     if (fx_lut_grade_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    const uint32_t grade_flags = coming.grade.flags;
+    if (stage_flags & COLOR_LUT_NEUTRAL) coming.grade.flags |= LUT_GRADE_NEUTRAL;
     if (coming_on == COLOR_LUT_DOMAIN_LIVE) {
         const FxResult shown = fx_lut_grade_show(&coming.grade);
-        if (shown != FX_OK) return shown;
+        if (shown != FX_OK) { coming.grade.flags = grade_flags; return shown; }
         fx_lut_live_stop();                     /* live view never has two */
         drop_stage();
         return FX_OK;
     }
     const int was_table = table != 0;
     const FxResult r = fx_lut_grade_set(&coming.grade);
-    if (r != FX_OK) return r;                   /* FX_BUSY: all of it is still here */
+    if (r != FX_OK) { coming.grade.flags = grade_flags; return r; }     /* FX_BUSY: all of it is still here */
     atomic_store(&active, 0u);
     if (was_table) fx_lut_live_stop();
     give(table);
@@ -211,6 +217,11 @@ static FxResult commit(const FxServiceRequest *q)
     if (coming_on) return commit_grade();
     if (fx_color_lut_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
     fx_lut_grade_no_photos();
+    if (!table) {
+        LutGradeCount n;
+        fx_lut_grade_count(&n);
+        by_grade = n.photos;
+    }
     graded = 0u;
     fx_lut_live_pause();
     give(table);
@@ -218,6 +229,7 @@ static FxResult commit(const FxServiceRequest *q)
     stage = 0;
     set(&staged, 0u);
     flags = stage_flags;
+    atomic_store(&neutral, flags & COLOR_LUT_NEUTRAL ? 1u : 0u);
     set(&active_crc, stage_crc);
     take_cache();
     count(&generation);
@@ -260,6 +272,11 @@ static ColorLutStatus status(void)
         s.skip = n.skip;
         s.repeated = s.last_format = s.last_size = s.last_us = 0u;
     }
+    else if (table) {                           /* at high speed the hardware does it */
+        LutGradeCount n;
+        fx_lut_grade_count(&n);
+        s.applied += n.photos - by_grade;
+    }
     return s;
 }
 
@@ -288,6 +305,7 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
 
 /* ---- pictures ---- */
 int fx_color_lut_wanted(void) { return atomic_load(&active) != 0u; }
+int fx_color_lut_neutral(void) { return atomic_load(&active) && atomic_load(&neutral); }
 uint32_t fx_color_lut_crc(void) { return get(&active_crc); }
 
 uint32_t fx_color_lut_skip(uint32_t why, uint32_t format, uint32_t size)

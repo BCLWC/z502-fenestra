@@ -639,7 +639,8 @@ def _z50ii_highlight_defines(spec, original=None):
 
 
 def _z50ii_color_lut_defines(spec, original=None):
-    """Bind plain BLs: five still JPEG calls of the encoder, two that show live view, eight that prepare a colour grade."""
+    """Bind plain BLs: five still JPEG calls of the encoder, two that show live view, eight that prepare a
+    colour grade, two that read the Picture Control."""
     lut = spec['color_lut']
     # role -> prefix of the symbol, names of its routes
     roles = {
@@ -649,10 +650,21 @@ def _z50ii_color_lut_defines(spec, original=None):
             ('live_1', ('grade_live_1',)), ('live_1b', ('grade_live_1b',)),
             ('live_2', ('grade_live_2',)), ('live_2b', ('grade_live_2b',)),
             ('photo_1', ('grade_front_1', 'grade_back_1')), ('photo_2', ('grade_front_2', 'grade_back_2')))},
+        'base_front': ('fx_z502_lut_grade_base_front', ('grade_base_front',)),
+        'base_back': ('fx_z502_lut_grade_base_back', ('grade_base_back',)),
     }
-    stock = {role: int(lut[role], 0) for role in roles}
+    stock = {role: int(lut['base' if role.startswith('base_') else role], 0) for role in roles}
     if any(at < BASE or at % 4 for at in stock.values()):
         raise ValueError('invalid color LUT function address')
+    neutral = int(lut['neutral'], 0)
+    if neutral < BASE or neutral % 4:
+        raise ValueError('invalid address of the Neutral Picture Control')
+    if original is not None:
+        # number, name, twenty values that the camera reads
+        at = neutral - BASE
+        if original[at:at + 24] != struct.pack('<Q16s', 0x3c2, b'NEUTRAL') or max(
+                struct.unpack('<20I', original[at + 28:at + 108])) > 255:
+            raise ValueError('Neutral Picture Control mismatch')
     mode = int(lut['movie_mode'], 0)
     if 'grid' in spec and mode != int(spec['grid']['mode_addr'], 0):
         raise ValueError('color LUT movie mode differs from the one of the grid')
@@ -681,7 +693,9 @@ def _z50ii_color_lut_defines(spec, original=None):
     return [f'Z502_LUT_STOCK_ENCODE={stock["stock_encode"]:#x}', f'Z502_LUT_PLACES={table("stock_encode")}',
             f'Z502_LUT_STOCK_SHOW={stock["stock_show"]:#x}', f'Z502_LUT_LIVE_PLACES={table("stock_show")}',
             *(f'Z502_{role.upper()}={stock[role]:#x}' for role in grade),
-            f'Z502_GRADE_PLACES={table(*grade)}', f'Z502_GRADE_MOVIE={mode:#x}', 'FX_Z502_MS_COLOR_LUT=20u']
+            f'Z502_GRADE_PLACES={table(*grade)}', f'Z502_GRADE_BASE={stock["base_front"]:#x}',
+            f'Z502_GRADE_BASE_PLACES={table("base_front", "base_back")}', f'Z502_GRADE_NEUTRAL={neutral:#x}',
+            f'Z502_GRADE_MOVIE={mode:#x}', 'FX_Z502_MS_COLOR_LUT=20u']
 
 
 def _z50ii_wav_shutter_defines(spec, original=None):

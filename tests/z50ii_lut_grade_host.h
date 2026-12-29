@@ -27,8 +27,37 @@ static void write_2(uint8_t *out, int which, int everything, const uint8_t *last
     if ((!phase || phase == 4) && (everything || fresh || curves)) { for (int k = 0; k < 3; ++k) memcpy(b + 0x9de + 0x82 * k, own.curve[k], 130); memset(f + 14, 1, 8); }
     if ((!phase || phase == 3) && (everything || fresh || chroma)) { for (int k = 0; k < 6; ++k) memcpy(b + 0x40 + 0x80 * k, own.chroma[k], 64); memset(f, 1, 12); }
 }
+/* What the second step finds of the settings beside its own: the user's tone curve, and the bytes that it reads there too. */
+static _Thread_local uint64_t curve_seen;
+static _Thread_local uint8_t also_seen[3];
+static uint64_t word_at(uint64_t at_) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)at_, 8); return v; }
+static void look_at_curve(uint32_t step, const void *in) {
+    const uint64_t in_ = (uintptr_t)in, back = word_at(in_);
+    memset(also_seen, 0, sizeof(also_seen));
+    if (step == Z502_GRADE_PHOTO_2 && back) {
+        const uint8_t *m = (const uint8_t *)(uintptr_t)word_at(back + 0x590);
+        curve_seen = word_at((uintptr_t)m + 0x418);
+        also_seen[0] = m[0xb8]; also_seen[1] = m[0x12d]; also_seen[2] = m[0x289c];
+        return;
+    }
+    const uint64_t info = step == Z502_GRADE_PHOTO_2 ? word_at(word_at(in_ + 0x40) + 0xa58) : word_at(in_ + 8);
+    curve_seen = word_at(info + 0x4e8);
+    also_seen[0] = ((const uint8_t *)(uintptr_t)info)[0xd24];
+}
+/* the Picture Control as the camera reads it */
+static _Thread_local uint32_t record_seen[21];
+uint64_t fx_test_base(const void *record, void *const out[3]) {
+    assert((uintptr_t)out[0] == 1 && (uintptr_t)out[1] == 2 && (uintptr_t)out[2] == 3);
+    memcpy(record_seen, (const uint8_t *)record + 0x20, 80);
+    memcpy(record_seen + 20, (const uint8_t *)record + 0x110, 4);
+    return 9;
+}
+uint64_t fx_z502_lut_grade_base_front_of(const void *, void *, void *, void *, uint64_t, uint64_t);
+uint64_t fx_z502_lut_grade_base_back_of(const void *, void *, void *, void *, uint64_t);
+
 uint64_t fx_test_step(uint32_t step, void *in, void *const *out) {
     ++steps;
+    if (step == Z502_GRADE_LIVE_2 || step == Z502_GRADE_LIVE_2B || step == Z502_GRADE_PHOTO_2) look_at_curve(step, in);
     if (idle) return 1;
     const uint8_t *last = 0;
     if (step == Z502_GRADE_LIVE_2 || step == Z502_GRADE_LIVE_2B) {
@@ -55,14 +84,15 @@ static void hardware_2(Colours *h, const uint8_t *out, int which) {
     for (int k = 0; k < 6; ++k) if (f[1 + 2 * k]) memcpy(h->chroma[k], b + 0x40 + 0x80 * k, 64);
 }
 
-typedef struct { uint8_t bytes[0xb00]; } Thing;
+typedef struct { uint8_t bytes[0x2900]; } Thing;
 static void pointer(void *base, uint32_t at_, const void *to) { const uint64_t v = (uintptr_t)to; memcpy((uint8_t *)base + at_, &v, 8); }
 static void number_at(void *base, uint32_t at_, uint32_t v) { memcpy((uint8_t *)base + at_, &v, 4); }
 
 /* one live view picture through both steps */
+static _Thread_local _Alignas(8) Thing picture_, info;
 static void live_picture(Colours h[2], int two, uint32_t kind) {
     static _Thread_local _Alignas(8) uint8_t a1[STEP_1], b1[STEP_1], a2[STEP_2], b2[STEP_2];
-    static _Thread_local _Alignas(8) Thing picture_, info, in, in_2;
+    static _Thread_local _Alignas(8) Thing in, in_2;
     static _Thread_local uint32_t number;
     pointer(&picture_, 0xa58, &info);
     number_at(&info, 0x3c0, kind);
@@ -112,9 +142,9 @@ static uint32_t showing(const Colours *h) {
     return !memcmp(h->matrix, g.matrix, 18) && !memcmp(h->curve, g.curve, sizeof(g.curve)) && !memcmp(h->chroma, g.chroma, sizeof(g.chroma)) ? k : ~0u;
 }
 static void wire_grade(const ColorLutGrade *g) { memcpy(wire, g, sizeof(*g)); wire_bytes = sizeof(*g); wire_grid = COLOR_LUT_GRID_GRADE; }
-static uint32_t grade_domain = COLOR_LUT_DOMAIN_PHOTO;
+static uint32_t grade_domain = COLOR_LUT_DOMAIN_PHOTO, base_flag;
 static FxResult begin_grade(void) {
-    const ColorLutBegin b = {COLOR_LUT_KIND_GRADE, grade_domain, wire_grid, wire_bytes, 0, 0};
+    const ColorLutBegin b = {COLOR_LUT_KIND_GRADE, grade_domain, wire_grid, wire_bytes, base_flag, 0};
     return call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b));
 }
 
@@ -195,11 +225,14 @@ static void grade_protocol(void) {
     wire_grade(&g);
     for (int field = 0; field < 6; ++field) {
         ColorLutBegin b = {COLOR_LUT_KIND_GRADE, COLOR_LUT_DOMAIN_PHOTO, 1, 800, 0, 0};
-        const uint32_t wrong[6] = {3, 2, 2, 798, 1, 1};
+        const uint32_t wrong[6] = {3, 2, 2, 798, 4, 1};
         const FxResult want[6] = {FX_CAPABILITY, FX_CAPABILITY, FX_CAPABILITY, FX_ARGUMENT, FX_ARGUMENT, FX_ARGUMENT};
         ((uint32_t *)&b)[field] = wrong[field];
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == want[field]);
     }
+    base_flag = COLOR_LUT_SWAP_CHROMA;          /* only for a table */
+    assert(begin_grade() == FX_ARGUMENT);
+    base_flag = 0;
     assert(chunk(0, 6) == FX_STATE);
     for (unsigned i = 0; i < 8; ++i) for (int how = 0; how < 2; ++how) {       /* photos by table do not depend on it */
         grade_live[i] = how ? 0 : grade_places[i].stock;
@@ -434,6 +467,205 @@ static void grade_apart(void) {
     assert(!photo_has() && query() == FX_OK && !st.active_grid);
 }
 
+/* C15 and C30: the hardware does it although photos have a table, and no photo gets both or nothing */
+enum { NORMAL = 0, HIGH_SPEED = 3 };
+static void speed(Photo *p, uint32_t kind) { number_at(&p->info, 0, kind); }
+static uint32_t develop(Photo *p, uint32_t kind) {
+    Colours h = own;
+    speed(p, kind);
+    photo_step(p, 1, 1, 0, &h); photo_step(p, 1, 2, 0, &h);
+    return showing(&h);
+}
+/* the five places, each with the photo in its own register and something else in the other */
+static int has_table(const Photo *p) {
+    static _Alignas(8) Thing other;
+    int with = 0;
+    for (uint32_t i = 0; i < 5; ++i) {
+        const int second = i == 2 || i == 3;
+        number_at(&other, 0x590, 0);
+        caller = places[i].site;
+        regs[second] = (uintptr_t)&p->photo; regs[!second] = (uintptr_t)&other;
+        shoot(); keep(); encode(&good);
+        if (!same()) { check_negative(); ++with; }
+    }
+    caller = 0; regs[0] = regs[1] = 0;
+    assert(with == 0 || with == 5);
+    return with == 5;
+}
+/* The Neutral Picture Control below a grade and below a table, and the camera's own for everything else. */
+static int neutral_here(int from, uint64_t answer) {
+    uint32_t own_ = 0, stock_ = 0;
+    assert(answer == 9);
+    for (uint32_t i = 0; i < 20; ++i) { own_ += record_seen[i] == 1 + i; stock_ += record_seen[i] == 100 + i; }
+    if (!(own_ == 20 && record_seen[20] == 0x20) && !(stock_ == 20 && record_seen[20] == 0x3c2)) { printf("line %d: a mixture\n", from); assert(0); }
+    return stock_ == 20;
+}
+#define NEUTRAL(x) neutral_here(__LINE__, x)
+static const void *user_record(void) {
+    static uint32_t r[0x158 / 4];
+    for (uint32_t i = 0; i < 20; ++i) r[8 + i] = 1 + i;
+    r[0x110 / 4] = 0x20;
+    return r;
+}
+static int live_base(void) { return NEUTRAL(fx_z502_lut_grade_base_front_of(user_record(), (void *)1, (void *)2, (void *)3, 5, (uintptr_t)&picture_)); }
+static int photo_base(Photo *p, int back, uint32_t kind) {
+    Colours h;
+    photo_step(p, back, 1, kind, &h);           /* fills in the links */
+    return NEUTRAL(back ? fx_z502_lut_grade_base_back_of(user_record(), (void *)1, (void *)2, (void *)3, (uintptr_t)&p->photo)
+                        : fx_z502_lut_grade_base_front_of(user_record(), (void *)1, (void *)2, (void *)3, 0, (uintptr_t)&p->photo));
+}
+static void grade_neutral(void) {
+    static Photo p;
+    static Colours h[2];
+    enum { CURVE = 0x7770 };
+    h[0] = h[1] = own;
+    base_flag = 0;
+    pointer(&info, 0x4e8, (void *)CURVE); info.bytes[0xd24] = 7;
+    pointer(&p.info, 0x418, (void *)CURVE); p.info.bytes[0xb8] = 3; p.info.bytes[0x12d] = 4; p.info.bytes[0x289c] = 5;
+    for (uint32_t flag = 0; flag < 2; ++flag) {
+        base_flag = flag * COLOR_LUT_NEUTRAL;
+        const int is = (int)flag;
+        const uint64_t left = is ? 0 : CURVE;
+        assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !live_base() && !photo_base(&p, 1, 0) && !photo_base(&p, 0, 0));
+        live_picture(h, 0, 0); assert(curve_seen == CURVE);
+        photo_step(&p, 1, 2, 0, h); assert(curve_seen == CURVE);
+        load_grade(5);
+        assert(view(0) == FX_OK && !live_base());
+        assert(view(1) == FX_OK && live_base() == is);
+        movie = 1; assert(!live_base()); movie = 0;
+        for (int two = 0; two < 2; ++two) { live_picture(h, two, 0); assert(curve_seen == left && also_seen[0] == 7); }
+        live_picture(h, 0, 1); assert(curve_seen == CURVE && !live_base());         /* HEIF */
+        live_picture(h, 0, 0);
+        for (int back = 0; back < 2; ++back) {
+            assert(!photo_base(&p, back, 1));
+            assert(photo_base(&p, back, 0) == is);
+            if (!back) { pointer(&p.info, 0x4e8, (void *)CURVE); p.info.bytes[0xd24] = 6; }
+            photo_step(&p, back, 2, 0, h);
+            assert(curve_seen == left && also_seen[0] == (back ? 3 : 6) && (!back || (also_seen[1] == 4 && also_seen[2] == 5)));
+            assert(word_at((uintptr_t)&p.info + (back ? 0x418 : 0x4e8)) == CURVE);  /* nothing of the camera's was changed */
+        }
+        /* the table for photos has its own, and so has live view beside it */
+        for (uint32_t other = 0; other < 2; ++other) {
+            load_live(6);
+            make(33, 1);
+            base_flag = other * COLOR_LUT_NEUTRAL;
+            const ColorLutBegin b = {COLOR_LUT_KIND_3D_YCC, COLOR_LUT_DOMAIN_PHOTO, wire_grid, wire_bytes, base_flag, 0};
+            assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == FX_OK && chunks() == FX_OK);
+            assert(photo_base(&p, 1, 0) == is);       /* the one before it, until COMMIT */
+            assert(commit() == FX_OK && view(1) == FX_OK && live_base() == is);
+            for (int back = 0; back < 2; ++back) assert(photo_base(&p, back, 0) == (int)other && !photo_base(&p, back, 1));
+            photo_step(&p, 1, 2, 0, h); assert(curve_seen == (other ? 0 : CURVE) && also_seen[2] == 5);
+            speed(&p, HIGH_SPEED);              /* this one gets what live view has */
+            assert(photo_base(&p, 1, 0) == is);
+            photo_step(&p, 1, 2, 0, h); assert(curve_seen == left);
+            speed(&p, NORMAL);
+            assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !photo_base(&p, 1, 0));
+            base_flag = flag * COLOR_LUT_NEUTRAL;
+            load_grade(5);
+        }
+    }
+    /* a busy camera: the same request once more */
+    assert(view(1) == FX_OK);
+    wire_grade(&(ColorLutGrade){0});
+    const ColorLutGrade g = grade_of(7);
+    wire_grade(&g);
+    const ColorLutGrade *held[4]; uint32_t n = 0;
+    for (; n < 4; ++n) { load_grade(20 + n); held[n] = fx_lut_grade_take(fx_lut_grade_now()); }
+    wire_grade(&g);
+    assert(begin_grade() == FX_OK && chunks() == FX_OK && commit() == FX_BUSY && commit() == FX_BUSY);
+    while (n) fx_lut_grade_give(held[--n]);
+    assert(commit() == FX_OK && photo_base(&p, 1, 0));
+    /* not possible: refused before anything is changed, and without the flag all goes on. A module cannot set it in the data */
+    for (uint32_t how = 0; how < 3; ++how) {
+        uint32_t *const at_ = how < 2 ? base_live + how : stock_neutral, was = *at_;
+        *at_ = 0;
+        base_flag = COLOR_LUT_NEUTRAL;
+        assert(begin_grade() == FX_CAPABILITY);
+        const ColorLutBegin b = {COLOR_LUT_KIND_3D_YCC, COLOR_LUT_DOMAIN_PHOTO, 33, 33 * 33 * 33 * 6, COLOR_LUT_NEUTRAL, 0};
+        assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == FX_CAPABILITY && fx_lut_grade_now());
+        if (how == 2) assert(!photo_base(&p, 1, 0));
+        base_flag = 0;
+        load_grade(8);
+        assert(!photo_base(&p, 1, 0));
+        *at_ = was;
+        base_flag = COLOR_LUT_NEUTRAL;
+        load_grade(9);
+        assert(photo_base(&p, 1, 0));
+    }
+    ColorLutGrade forged = grade_of(5);
+    forged.flags |= LUT_GRADE_NEUTRAL;
+    wire_grade(&forged);
+    assert(begin_grade() == FX_OK && chunks() == FX_OK && commit() == FX_INTEGRITY);
+    /* a picture that cannot be read keeps the camera's own */
+    unreadable = &p.photo.bytes[0x590];
+    assert(!NEUTRAL(fx_z502_lut_grade_base_back_of(user_record(), (void *)1, (void *)2, (void *)3, (uintptr_t)&p.photo)));
+    unreadable = 0;
+    base_flag = 0;
+    memset(&info, 0, sizeof(info));
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+}
+
+static void grade_high_speed(void) {
+    static Photo p[24];
+    static Colours h[2];
+    h[0] = h[1] = own;
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+    /* nothing chosen, then something for live view alone: photos stay the camera's */
+    assert(!develop(p, HIGH_SPEED) && !has_table(p));
+    load_live(5);
+    assert(!develop(p, HIGH_SPEED) && !has_table(p));
+    /* a table: only the photos at high speed have the grade, whether live view shows it or not */
+    make(33, 1);
+    load(0);
+    for (uint32_t on = 0; on < 2; ++on) {
+        assert(view(on) == FX_OK && query() == FX_OK);
+        const uint32_t done = st.applied;
+        assert(develop(p, HIGH_SPEED) == 5 && !has_table(p));
+        assert(query() == FX_OK && st.applied == done + 1 && st.active_grid == 33);
+        for (uint32_t kind = 0; kind < 6; ++kind) if (kind != HIGH_SPEED) assert(!develop(p, kind) && has_table(p));
+    }
+    /* another choice while photos are on their way: the one of the first step, never the table as well */
+    Colours a = own;
+    speed(p, HIGH_SPEED);
+    photo_step(p, 1, 1, 0, &a);
+    load_live(6);
+    photo_step(p, 1, 2, 0, &a);
+    assert(showing(&a) == 5 && !has_table(p));
+    /* the table comes between, or goes */
+    load_grade(7);
+    assert(develop(p, HIGH_SPEED) == 7 && develop(p + 1, NORMAL) == 7);
+    load_live(8);
+    make(33, 1);
+    load(0);
+    assert(!has_table(p) && develop(p + 2, HIGH_SPEED) == 8);
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
+    assert(!develop(p + 3, HIGH_SPEED) && !has_table(p + 2));
+    make(33, 1);
+    load(0);
+    assert(has_table(p + 3));                   /* had nothing from the hardware */
+    /* no grade for live view: the table after all */
+    assert(!develop(p, HIGH_SPEED) && has_table(p));
+    /* more at once than there are places to remember */
+    load_live(9);
+    for (uint32_t i = 0; i < 24; ++i) assert(develop(p + i, HIGH_SPEED) == 9);
+    for (uint32_t i = 0; i < 24; ++i) assert(!has_table(p + i));
+    /* HEIF has no colours from either; a photo that cannot be read and a call from elsewhere get the table */
+    a = own;
+    photo_step(p, 1, 1, 1, &a); photo_step(p, 1, 2, 1, &a);
+    assert(!showing(&a));
+    unreadable = &p[1].photo.bytes[0x590];
+    assert(has_table(p + 1));
+    unreadable = 0;
+    caller = 0x1234; regs[0] = regs[1] = (uintptr_t)&p[1].photo;
+    shoot(); keep(); encode(&good); check_negative();
+    caller = 0; regs[0] = regs[1] = 0;
+    /* the front stage has nothing to do with it */
+    a = own;
+    photo_step(p, 0, 1, 0, &a); photo_step(p, 0, 2, 0, &a);
+    assert(!showing(&a));
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+}
+
 static void grades(void) {
     grade_registers();
     grade_arithmetic();
@@ -442,6 +674,8 @@ static void grades(void) {
     grade_live_view();
     grade_photos();
     grade_apart();
+    grade_high_speed();
+    grade_neutral();
     /* a camera with colours of its own: they are still there below the grade */
     for (int i = 0; i < 32; ++i) { own.chroma[0][i] = 236; own.chroma[2][i] = -23; own.chroma[4][i] = 25; }
     load_grade(0);
