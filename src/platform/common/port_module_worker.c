@@ -331,3 +331,7 @@ int fx_port_worker_quiesced(const FxPortModuleWorker *w) {
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *w){return w && w->magic==MAGIC?atomic_load_explicit(&w->phase,memory_order_acquire):FX_PORT_WORKER_EMPTY;}
 uint32_t fx_port_worker_error(const FxPortModuleWorker *w){return w && w->magic==MAGIC?atomic_load_explicit(&w->error,memory_order_acquire):FX_ARGUMENT;}
 const char *fx_port_worker_identity(const FxPortModuleWorker *w){return w && w->magic==MAGIC?w->entry.id:0;}
+void fx_port_worker_stacks(const FxPortModuleWorker *w,FxModuleStacks *size,FxModuleStacks *most) {
+    *size=*most=(FxModuleStacks){0u,0u};
+    if(w && w->magic==MAGIC && w->session)fx_port_session_stacks(w->session,size,most);
+}

@@ -28,6 +28,8 @@ FxResult fx_port_session_invoke_grace(FxPortModuleSession *,uint64_t deadline_ms
 int fx_port_session_pending(const FxPortModuleSession *);
 FxResult fx_port_session_close(FxPortModuleSession *);
 const FxPortExecDiagnostics *fx_port_session_diagnostics(const FxPortModuleSession *);
+/* the bytes of both stacks and the most that was ever in use */
+void fx_port_session_stacks(const FxPortModuleSession *,FxModuleStacks *size,FxModuleStacks *most);
 
 /* --- Native module worker lifecycle --- */
 typedef struct FxPortModuleWorker FxPortModuleWorker;
@@ -50,4 +52,5 @@ int fx_port_worker_quiesced(const FxPortModuleWorker *);
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *);
 uint32_t fx_port_worker_error(const FxPortModuleWorker *);
 const char *fx_port_worker_identity(const FxPortModuleWorker *);
+void fx_port_worker_stacks(const FxPortModuleWorker *,FxModuleStacks *size,FxModuleStacks *most);
 #endif

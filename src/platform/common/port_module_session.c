@@ -99,19 +99,36 @@ FxResult fx_port_session_layout(uint32_t package,uint32_t image,FxExecLayout *la
     return fx_port_session_layout_stacks(package,image,
         (FxModuleStacks){FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT},layout);
 }
+#ifdef FX_PORT_SESSION_POOL
+/* how many pieces of 1<<shift bytes hold a part of the Core or of the Port; both together count once */
+static uint32_t spans(const FxImageBounds *b,unsigned shift) {
+    const uintptr_t a=b->core_rx_begin>>shift,z=(b->core_rw_end-1u)>>shift;
+    const uintptr_t p=b->port_rx_begin>>shift,q=(b->port_rw_end-1u)>>shift;
+    const uintptr_t first=a>p?a:p,last=z<q?z:q;
+    return (uint32_t)(2u+(z-a)+(q-p)-(last>=first?last-first+1u:0u));
+}
+#endif
 FxResult fx_port_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *layout) {
     if(package>PACKAGE || image>IMAGE)return FX_BOUNDS;
     FxResult r=fx_exec_layout_stacks((uint32_t)sizeof(FxPortModuleSession),package,image,EXCHANGE,0u,stacks,layout);
-#ifdef FX_PORT_SESSION_TABLES
-    /* The Core leaves room for the tables of a Core and a Port of 16 MiB each, in both views. A camera with little memory
-     * gives the number for its own images. Too few is no danger: the view cannot be built and the module does not start. */
-    const uint32_t tables=FX_PORT_SESSION_TABLES+(image+2097151u)/2097152u;
-    if(r==FX_OK && tables<layout->tables) {
-        const uint32_t cut=(layout->tables-tables)*4096u;
-        layout->tables=tables;layout->user_tables-=cut;
-        uint32_t *const after[]={&layout->native_stack,&layout->api,&layout->exchange,&layout->extra,&layout->user_stack,
-                                 &layout->expected,&layout->staging,&layout->image,&layout->bytes};
-        for(uint32_t i=0;i<sizeof(after)/sizeof(*after);++i)*after[i]-=2u*cut;
+#ifdef FX_PORT_SESSION_POOL
+    /* The Core leaves room for the tables of a Core and a Port of 16 MiB each, in both views. Where every session comes
+     * from one known pool of the camera, the number follows from where the images are: the root, one for each GiB, one
+     * for each 2 MiB with a part of an image or of the session, which may begin anywhere. Too few is no danger: the view
+     * cannot be built and the module does not start. */
+    FxImageBounds b={0};
+    fx_core_image_bounds(&b);
+    if(r==FX_OK && b.core_rx_begin && b.core_rw_end>b.core_rx_begin && b.port_rx_begin && b.port_rw_end>b.port_rx_begin) {
+        const uintptr_t pool=FX_PORT_SESSION_POOL,last=pool+FX_PORT_SESSION_POOL_BYTES-1u;
+        const uint32_t tables=1u+spans(&b,30u)+(uint32_t)((last>>30)-(pool>>30))+1u+spans(&b,21u)+
+            (layout->bytes+2097151u)/2097152u+1u;
+        if(tables<layout->tables) {
+            const uint32_t cut=(layout->tables-tables)*4096u;
+            layout->tables=tables;layout->user_tables-=cut;
+            uint32_t *const after[]={&layout->native_stack,&layout->api,&layout->exchange,&layout->extra,&layout->user_stack,
+                                     &layout->expected,&layout->staging,&layout->image,&layout->bytes};
+            for(uint32_t i=0;i<sizeof(after)/sizeof(*after);++i)*after[i]-=2u*cut;
+        }
     }
 #endif
     return r;
@@ -330,4 +347,13 @@ const uint32_t fx_native_load_buffer_metadata[]={0x46584c42u,1u,
     offsetof(FxPortModuleSession,stage)+offsetof(FxPortModuleStage,loader)+offsetof(FxLoader,runtime)+offsetof(FxRuntime,reserved_bytes),
     offsetof(FxPortModuleSession,stage)+offsetof(FxPortModuleStage,loader)+offsetof(FxLoader,source_reserved),
     offsetof(FxPortModuleSession,stage)+offsetof(FxPortModuleStage,loader)+offsetof(FxLoader,card)+offsetof(FxCardReceipt,verified)};
+static uint32_t deepest(const uint8_t *stack,uint32_t bytes) {
+    /* zeroed at the start, used from the end */
+    uint32_t i=0;while(i<bytes && !*(const volatile uint64_t *)(const volatile void *)(stack+i))i+=8u;
+    return bytes-i;
+}
+void fx_port_session_stacks(const FxPortModuleSession *s,FxModuleStacks *size,FxModuleStacks *most) {
+    *size=(FxModuleStacks){s->layout.native_stack_bytes,s->layout.user_stack_bytes};
+    *most=(FxModuleStacks){deepest(s->native_stack,size->native_bytes),deepest(s->user_stack,size->user_bytes)};
+}
 const FxPortExecDiagnostics *fx_port_session_diagnostics(const FxPortModuleSession *s){return s?&s->exec.diagnostics:0;}

@@ -17,7 +17,7 @@
 
 extern int fx_card_port_card_mounted(void);
 
-enum { TEXT = 24576u, FILES = 100u, SCREENS = 16u, KEEP = 1100u /* for the last lines */ };
+enum { TEXT = 24576u, FILES = 100u, SCREENS = 16u, KEEP = 1600u /* for the last lines */ };
 static char text[TEXT];
 static uint32_t used, parts, file, named, lowest = UINT32_MAX, faults, looked;
 static uint64_t loaded_at, sampled_at;
@@ -133,6 +133,18 @@ static const char *why(uint32_t r)
 }
 
 /* ---- one part of the report ---- */
+static void stacks(const FxPortState *s, uint32_t count)
+{
+    put("stacks (most used of KB, task and module):");
+    for (uint32_t i = 0u; i < count && i < s->capacity && used < TEXT - KEEP; ++i) {
+        FxModuleStacks size, most;
+        fx_port_worker_stacks(s->workers[i], &size, &most);
+        if (!size.native_bytes) continue;
+        number(" ", i); number(": ", most.native_bytes); number("/", size.native_bytes >> 10);
+        number(" ", most.user_bytes); number("/", size.user_bytes >> 10);
+    }
+    put("\n");
+}
 static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char *when)
 {
     static const char *const phases[] = {"none", "loading", "active", "stopping", "stopped", "FAILED", "finished"};
@@ -174,6 +186,7 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
         put("\n");
     }
     if (fine) { number("  active, no error: ", fine); put("\n"); }
+    if (phase >= 2u && s->workers) stacks(s, count);
     if (parts <= 3u) put("menu:");
     for (uint32_t i = 0u; parts <= 3u && i < Z63_MENU2_SLOTS && used < TEXT - KEEP; ++i) {
         const FxZ63Menu2Slot *m = &fs->menu2.slots[i];
