@@ -14,6 +14,7 @@ enum {
     Z502_MS_ORIENTATION = 4u,
     Z502_MS_POWER_STATUS = 5u,
     Z502_MS_HIGHLIGHT = 6u,
+    Z502_MS_UI_THEME = 9u,
     Z502_MS_H265_RATE = 14u,
     Z502_MS_MODULE_MEMORY = 16u,
     Z502_MS_DISPLAY_SCENE = 17u,
@@ -45,6 +46,9 @@ extern void fx_z502_wav_shutter_tick(void);
 extern const Z502ModuleService fx_z63_orientation_service;
 extern const Z502ModuleService fx_z63_power_status_service;
 extern const Z502ModuleService fx_z63_highlight_service;
+#ifdef FX_Z502_UI_THEME
+extern const Z502ModuleService fx_z63_ui_theme_service;
+#endif
 extern const Z502ModuleService fx_z63_h265_rate_service;
 extern void fx_z502_h265_tick(void);
 extern const Z502ModuleService fx_z63_module_memory_service;
@@ -74,6 +78,9 @@ static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_ORIENTATION - 1u]   = { &fx_z63_orientation_service,   0 },
     [Z502_MS_POWER_STATUS - 1u]  = { &fx_z63_power_status_service,  0 },
     [Z502_MS_HIGHLIGHT - 1u]     = { &fx_z63_highlight_service,     0 },
+#ifdef FX_Z502_UI_THEME
+    [Z502_MS_UI_THEME - 1u]      = { &fx_z63_ui_theme_service,      0 },
+#endif
     [Z502_MS_H265_RATE - 1u]     = { &fx_z63_h265_rate_service,     fx_z502_h265_tick },
     [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
     [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    fx_lut_live_tick },

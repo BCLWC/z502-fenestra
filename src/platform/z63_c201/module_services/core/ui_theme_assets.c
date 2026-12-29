@@ -2,11 +2,79 @@
 
 static uint64_t numbers = UINT64_C(0x100000000);
 
+#ifdef FX_Z502_UI_THEME
+static int ensure_icon_table(Look *l)
+{
+    if (l->icon) return 1;
+    const uint32_t bytes = ICONS * fx_theme_camera.icon_bytes;
+    uint8_t *t = fx_theme_alloc(bytes);
+    if (!t || (fx_th_here(t) & 7u) || !fx_theme_memory(fx_th_here(t), bytes)) {
+        if (t) fx_theme_free(t);
+        return 0;
+    }
+    memcpy(t, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_ICONS), bytes), bytes);
+    l->icon = t; l->own_icon = 1u;
+    return 1;
+}
+static int ensure_colour_tables(Look *l)
+{
+    if (l->colour) return 1;
+    const uint32_t bytes = (COLOURS + GRADIENTS) * 4u;
+    uint32_t *t = fx_theme_alloc(bytes);
+    if (!t || (fx_th_here(t) & 7u) || !fx_theme_memory(fx_th_here(t), bytes)) {
+        if (t) fx_theme_free(t);
+        return 0;
+    }
+    l->colour = t; l->gradient = t + COLOURS; l->own_colour = 1u;
+    memcpy(l->colour, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_COLOURS), COLOURS * 4u), COLOURS * 4u);
+    memcpy(l->gradient, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_GRADIENTS), GRADIENTS * 4u), GRADIENTS * 4u);
+    return 1;
+}
+static int ensure_font_tables(Look *l)
+{
+    if (l->font) return 1;
+    const uint32_t bytes = FONTS * (8u + 4u);
+    uint64_t *t = fx_theme_alloc(bytes);
+    if (!t || (fx_th_here(t) & 7u) || !fx_theme_memory(fx_th_here(t), bytes)) {
+        if (t) fx_theme_free(t);
+        return 0;
+    }
+    memset(t, 0, bytes);
+    l->font = t; l->font_bytes = (uint32_t *)(void *)(t + FONTS); l->own_font = 1u;
+    return 1;
+}
+static void pack_rgb565(const uint8_t *src, uint32_t len)
+{
+    uint16_t *dst = (uint16_t *)(void *)fx_th_tx.to;
+    for (uint32_t i = 0u; i < len; ++i) {
+        fx_th_tx.bg_rem[fx_th_tx.bg_rem_n++] = src[i];
+        if (fx_th_tx.bg_rem_n == 3u) {
+            const uint16_t r = fx_th_tx.bg_rem[0], g = fx_th_tx.bg_rem[1], b = fx_th_tx.bg_rem[2];
+            dst[fx_th_tx.bg_px++] = (uint16_t)(((r & 0xf8u) << 8) | ((g & 0xfcu) << 3) | (b >> 3));
+            fx_th_tx.bg_rem_n = 0u;
+        }
+    }
+}
+#endif
+
 FxResult fx_th_begin(const PortThemeBegin *b, FxServiceReply *a)
 {
     if (!b->key || b->reserved || b->name[39] || b->data_bytes > DATA_BYTES) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
     const uint32_t why = fx_th_trouble();
     if (why) return fx_th_refuse(a, why == PORT_THEME_WHY_OTHER ? FX_STATE : FX_CAPABILITY, why);
+#ifdef FX_Z502_UI_THEME
+    const uint32_t work = b->data_bytes >= PIXELS ? WORK : 0u;
+    const uint32_t alloc_data = b->data_bytes >= PIXELS ? b->data_bytes - (PIXELS - PIXELS565) : b->data_bytes;
+    const uint32_t bytes = (uint32_t)sizeof(Look) + alloc_data + 64u + work;
+    Look *l = fx_theme_alloc(bytes);
+    if (!l) { fx_th_try_reclaim(); l = fx_theme_alloc(bytes); }
+    if (!l) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
+    if ((fx_th_here(l) & 7u) || !fx_theme_memory(fx_th_here(l), bytes)) { fx_theme_free(l); return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY); }
+    memset(l, 0, offsetof(Look, room));
+    l->data = (uint8_t *)l->room;
+    l->key = b->key; l->planned = alloc_data; memcpy(l->name, b->name, sizeof l->name);
+    if (work) l->work = l->data + alloc_data + 64u;
+#else
     const uint32_t work = b->data_bytes >= PIXELS ? WORK : 0u, tables = ICONS * fx_theme_camera.icon_bytes + FONTS * 8u + (COLOURS + GRADIENTS + FONTS + 1u) * 4u,
                    bytes = (uint32_t)sizeof(Look) + tables + b->data_bytes + 64u + work;
     Look *l = fx_theme_alloc(bytes);
@@ -21,6 +89,7 @@ FxResult fx_th_begin(const PortThemeBegin *b, FxServiceReply *a)
     memcpy(l->icon, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_ICONS), ICONS * fx_theme_camera.icon_bytes), ICONS * fx_theme_camera.icon_bytes);
     memcpy(l->colour, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_COLOURS), COLOURS * 4u), COLOURS * 4u);
     memcpy(l->gradient, (const void *)(uintptr_t)fx_theme_memory(fx_theme_stock(FX_THEME_GRADIENTS), GRADIENTS * 4u), GRADIENTS * 4u);
+#endif
     fx_th_tx.look = l; a->value[0] = fx_th_tx.number = ++numbers;
     return FX_OK;
 }
@@ -83,6 +152,15 @@ FxResult fx_th_arrived(FxServiceReply *a)
     const uint32_t kind = fx_th_tx.kind;
     FxResult e = FX_OK;
     fx_th_tx.kind = 0u;
+#ifdef FX_Z502_UI_THEME
+    if (fx_th_tx.bg_stream) {
+        const int bad = fx_th_tx.bg_crc != fx_th_tx.crc || fx_th_tx.bg_rem_n || fx_th_tx.bg_px != WIDTH * HEIGHT;
+        fx_th_tx.bg_stream = 0u;
+        if (bad) return fx_th_refuse(a, FX_INTEGRITY, PORT_THEME_WHY_CHECKSUM);
+        fx_th_tx.look->pixels = fx_th_tx.to;
+        return FX_OK;
+    }
+#endif
     if (kind == PORT_THEME_LAYOUT) e = layout_done(a);
     else if (fx_th_crc_of(fx_th_tx.to, fx_th_tx.bytes) != fx_th_tx.crc && kind != PORT_THEME_FONT) return fx_th_refuse(a, FX_INTEGRITY, PORT_THEME_WHY_CHECKSUM);
     else if (kind == PORT_THEME_ICON) {
@@ -101,6 +179,21 @@ FxResult fx_th_arrived(FxServiceReply *a)
 FxResult fx_th_more(FxPlatformOwner *owner, const PortThemePiece *p, FxServiceReply *a)
 {
     if (p->reserved || p->bytes > PIECE || p->bytes > fx_th_tx.bytes - fx_th_tx.got) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+#ifdef FX_Z502_UI_THEME
+    if (fx_th_tx.bg_stream) {
+        uint8_t tmp[512];
+        for (uint32_t off = 0u; off < p->bytes;) {
+            const uint32_t n = p->bytes - off < sizeof tmp ? p->bytes - off : (uint32_t)sizeof tmp;
+            if (fx_platform_module_transfer(owner, p->address + off, tmp, n, 0u) != FX_OK) return fx_th_refuse(a, FX_BOUNDS, PORT_THEME_WHY_NONE);
+            fx_th_tx.bg_crc = fx_th_crc_step(fx_th_tx.bg_crc, tmp, n);
+            pack_rgb565(tmp, n);
+            off += n;
+        }
+        fx_th_tx.got += p->bytes;
+        a->value[0] = fx_th_tx.bytes - fx_th_tx.got;
+        return FX_OK;
+    }
+#endif
     if (p->bytes && fx_platform_module_transfer(owner, p->address, fx_th_tx.to + fx_th_tx.got, p->bytes, 0u) != FX_OK) return fx_th_refuse(a, FX_BOUNDS, PORT_THEME_WHY_NONE);
     fx_th_tx.got += p->bytes;
     a->value[0] = fx_th_tx.bytes - fx_th_tx.got;
@@ -110,9 +203,19 @@ FxResult fx_th_more(FxPlatformOwner *owner, const PortThemePiece *p, FxServiceRe
 static FxResult start(uint32_t kind, uint32_t index, uint32_t bytes, uint32_t sum, FxServiceReply *a)
 {
     if (kind == PORT_THEME_ICON || kind == PORT_THEME_BACKGROUND) {
+#ifdef FX_Z502_UI_THEME
+        const uint32_t reserve = (kind == PORT_THEME_BACKGROUND && index == PORT_THEME_PICTURE_PIXELS) ? PIXELS565 : bytes;
+        if (reserve > fx_th_tx.look->planned || ((reserve + 15u) & ~15u) > fx_th_tx.look->planned - fx_th_tx.look->used) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
+        fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->data + 15u) & ~(uintptr_t)15u) + fx_th_tx.look->used;
+        fx_th_tx.look->used += (reserve + 15u) & ~15u;
+        if (kind == PORT_THEME_BACKGROUND && index == PORT_THEME_PICTURE_PIXELS) {
+            fx_th_tx.bg_stream = 1u; fx_th_tx.bg_crc = 0u; fx_th_tx.bg_px = 0u; fx_th_tx.bg_rem_n = 0u;
+        }
+#else
         if (bytes > fx_th_tx.look->planned || ((bytes + 15u) & ~15u) > fx_th_tx.look->planned - fx_th_tx.look->used) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
         fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->data + 15u) & ~(uintptr_t)15u) + fx_th_tx.look->used;
         fx_th_tx.look->used += (bytes + 15u) & ~15u;
+#endif
     } else if (!(fx_th_tx.to = fx_th_tx.temporary = fx_theme_alloc((bytes + 15u) & ~15u))) {
         if (kind != PORT_THEME_FONT) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
         fx_th_tx.left |= PORT_THEME_LEFT_FONT_BAD;                    /* the look goes on without this font */
@@ -125,6 +228,9 @@ static FxResult start(uint32_t kind, uint32_t index, uint32_t bytes, uint32_t su
 FxResult fx_th_icon(FxPlatformOwner *owner, const PortThemeIcon *m, FxServiceReply *a)
 {
     if (m->icon >= ICONS || m->mask > 1u || m->first.bytes < 33u || m->bytes < 33u) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+#ifdef FX_Z502_UI_THEME
+    if (!ensure_icon_table(fx_th_tx.look)) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
+#endif
     FxResult e = start(PORT_THEME_ICON, m->icon, m->bytes, m->crc, a);
     if (e != FX_OK || (e = fx_th_more(owner, &m->first, a)) != FX_OK) return e;
     uint32_t mask = 0u;
@@ -194,6 +300,9 @@ FxResult fx_th_font_list(const FxServiceRequest *q, FxServiceReply *a)
     }
     fx_th_tx.fonts_known = 1u;
     if (fx_theme_fonts_cached() + need > fx_theme_camera.font_room) { fx_th_tx.left |= PORT_THEME_LEFT_FONTS_FULL; return FX_OK; }
+#ifdef FX_Z502_UI_THEME
+    if (!ensure_font_tables(fx_th_tx.look)) { fx_th_tx.left |= PORT_THEME_LEFT_FONTS_FULL; return FX_OK; }
+#endif
     for (uint32_t i = 0u; i < m->count; ++i) {
         const PortThemeFontUse *u = &m->font[i];
         const uint32_t n = u->source & ~PORT_THEME_FONT_CAMERA;
@@ -225,6 +334,9 @@ FxResult fx_th_colours(const FxServiceRequest *q, FxServiceReply *a)
     if (q->bytes < 24u || q->bytes > sizeof m) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
     memcpy(&m, q->data, q->bytes);
     if (m.reserved || !m.count || m.count > PORT_THEME_COLOURS_MAX || q->bytes != 16u + 8u * m.count) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+#ifdef FX_Z502_UI_THEME
+    if (!ensure_colour_tables(fx_th_tx.look)) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
+#endif
     for (uint32_t i = 0u; i < m.count; ++i) {
         const uint32_t g = m.colour[i].number >= PORT_THEME_GRADIENT, n = m.colour[i].number - (g ? PORT_THEME_GRADIENT : 0u);
         if (n >= (g ? GRADIENTS : COLOURS)) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
@@ -239,7 +351,11 @@ FxResult fx_th_query(FxServiceReply *a)
     PortThemeInfo i = {.abi = 1u, .bytes = (uint32_t)sizeof i, .why = fx_th_trouble(), .parts = fx_theme_parts(), .icons = ICONS, .icon_table_crc = fx_theme_stock_crc(FX_THEME_ICONS),
                        .colours = COLOURS, .gradient_colours = GRADIENTS, .fonts = FONTS, .screens_max = SCREENS_MAX, .places_max = PLACES_MAX,
                        .picture_width = WIDTH, .picture_height = HEIGHT, .piece_max = PIECE,
+#ifdef FX_Z502_UI_THEME
+                       .look = fx_th_ours(now) ? PORT_THEME_LOOK_THEME : now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : PORT_THEME_LOOK_OTHER};
+#else
                        .look = now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : fx_th_ours(now) ? PORT_THEME_LOOK_THEME : PORT_THEME_LOOK_OTHER};
+#endif
     if (i.look == PORT_THEME_LOOK_THEME) { i.key = fx_th_shown->key; memcpy(i.name, fx_th_shown->name, sizeof i.name); }
     memcpy(a->data, &i, sizeof i);
     a->bytes = (uint32_t)sizeof i;

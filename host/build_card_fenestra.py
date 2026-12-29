@@ -26,6 +26,7 @@ from platform_profiles import (
 )
 from toolchain import resolve_cross_tool
 from z50ii_service_specs import load_z50ii_module_services_spec
+from z50ii_ui_theme import ui_theme_defines as _z50ii_ui_theme_defines
 
 PAGE = 4096
 PORT_MAGIC = 0x31504e46
@@ -821,18 +822,29 @@ def _z50ii_rec_beep_defines(spec, original=None):
     au_state = int(rb['audio_rec_state'], 0)
     busy_state = int(rb['audio_busy_state'], 0)
     vol_addr = int(rb['wav_volume'], 0)
-    for addr in (mv_state, au_state, busy_state, vol_addr):
+    codec_state = int(rb['codec_state'], 0)
+    lv_state = int(rb['lv_audio_state'], 0)
+    lv_rec_state = int(rb['lv_audio_rec_state'], 0)
+    for addr in (mv_state, au_state, busy_state, vol_addr,
+                 codec_state, lv_state, lv_rec_state):
         if not (lo <= addr <= hi - 4 and addr % 4 == 0):
             raise ValueError(f'invalid rec_beep RAM address {addr:#x}')
+    if lv_rec_state != lv_state + 4:
+        raise ValueError('rec_beep lv_audio_rec_state must follow lv_audio_state')
     mv_acc = int(rb['movie_rec_accessor'], 0)
     au_acc = int(rb['audio_rec_accessor'], 0)
     busy_chk = int(rb['audio_busy_check'], 0)
     vol_acc = int(rb['wav_volume_accessor'], 0)
     play_fn = int(rb['play_fn'], 0)
     delay_fn = int(rb['task_delay_fn'], 0)
+    codec_acc = int(rb['codec_state_accessor'], 0)
+    lv_stop_impl = int(rb['lv_audio_stop_impl'], 0)
+    lv_stop_fn = int(rb['lv_audio_stop_fn'], 0)
+    lv_start_fn = int(rb['lv_audio_start_fn'], 0)
     max_pcm = int(rb['max_pcm_bytes'])
     dma_align = int(rb['dma_align'])
-    for addr in (mv_acc, au_acc, busy_chk, vol_acc, play_fn, delay_fn):
+    for addr in (mv_acc, au_acc, busy_chk, vol_acc, play_fn, delay_fn,
+                 codec_acc, lv_stop_impl, lv_stop_fn, lv_start_fn):
         if addr < BASE or addr % 4 != 0:
             raise ValueError(f'invalid rec_beep code address {addr:#x}')
     if delay_fn != int(TARGETS['z50ii-c103']['port']['TASK_DELAY']):
@@ -858,6 +870,11 @@ def _z50ii_rec_beep_defines(spec, original=None):
         f'Z502_RECBEEP_VOLUME_ADDR={vol_addr:#x}',
         f'Z502_RECBEEP_PLAY_FN={play_fn:#x}',
         f'Z502_RECBEEP_TASK_DELAY={delay_fn:#x}',
+        f'Z502_RECBEEP_CODEC_STATE={codec_state:#x}',
+        f'Z502_RECBEEP_LV_AUDIO_STATE={lv_state:#x}',
+        f'Z502_RECBEEP_LV_AUDIO_REC={lv_rec_state:#x}',
+        f'Z502_RECBEEP_LV_STOP_FN={lv_stop_fn:#x}',
+        f'Z502_RECBEEP_LV_START_FN={lv_start_fn:#x}',
         f'Z502_RECBEEP_MAX_PCM={max_pcm}',
         f'Z502_RECBEEP_DMA_ALIGN={dma_align}',
     ]
@@ -882,12 +899,14 @@ def _z50ii_rec_beep_defines(spec, original=None):
                 0xf2e00000 | rd | (((val >> 48) & 0xffff) << 5),
             )
 
-        # StartMovieRec: store 1 -> movie_rec_state, unlock mutex, w0=4, x1=0, bl movie_cmd_fn, mov w21, w0.
-        check(start_site - 0x2c, *mov64(23, mv_state), 0x320003e8, 0xb90002e8, 0x36000060,
-              0xaa1403e0, 0x97f70a53, 0x321e03e0, 0xaa1f03e1, start_before, 0x2a0003f5)
-        # MovieRec state getter loads [movie_rec_state].
-        check(mv_acc, 0xf81e0ff4, 0xa9017bf3, 0xd2900993, 0xf2a079d3, 0xf2c00153, 0xf2e00013,
-              0xaa1303e0, 0x97f70a18, *mov64(8, mv_state), 0xb9400114, 0x36000060)
+        # MovieRecordApplicationService start: checks [movie_rec_state] == 0, then trace(7,0,0,0).
+        check(start_site - 0x34, 0x36183553, *mov64(25, mv_state), 0xb9400328, 0x34000068,
+              0x2a1f03f5, 0x1400019d, 0x32000be0, 0x2a1f03e1, 0x2a1f03e2, 0x2a1f03e3, start_before)
+        # MovieRecordApplicationService start request reads [movie_rec_state].
+        check(mv_acc, *mov64(8, mv_state), 0xb9400108, 0x35000168)
+        # Trace function target (0x40ca3474).
+        check(cmd_fn, 0xd293820b, 0xf2a05fcb, 0xf2c0014b, 0xf2e0000b, 0x2a0303e8, 0x2a0203e9,
+              0x3940016b, 0x2a0103ea, 0x3400016b)
         # Audio movie-recording state getter loads [audio_rec_state].
         check(au_acc, *mov64(8, au_state), 0xb9400100, 0xd65f03c0)
         # WAV shutter/custom-chime volume getter loads [wav_volume].
@@ -905,6 +924,18 @@ def _z50ii_rec_beep_defines(spec, original=None):
               0xf2c00009, 0xf2e00009, 0xaa0803e2, 0xb860d921, 0x9400000c, 0xf84107fe, 0x36000100,
               0xd2804028, 0xf2a07448, 0xf2c00148, 0xf2e00008, 0x320003e0, 0x39000100, 0xd65f03c0,
               0x2a1f03e0, 0xd65f03c0)
+        # Audio codec state getter loads [codec_state].
+        check(codec_acc, *mov64(8, codec_state), 0xb9400100, 0xd65f03c0)
+        # Live-view audio stop queue wrapper (cmd 6, msg 0x04104006).
+        check(lv_stop_fn, 0xaa0003e8, 0x528800c2, 0x72a08202, 0x321f07e0, 0xaa0803e1, 0x14000001,
+              0xa9bd5bf7)
+        # Live-view audio start queue wrapper (mode 0..2, msg 0x04104005).
+        check(lv_start_fn, 0x7100081f, 0x54000128, 0xd2979408, 0xf2a87d48, 0xf2c00008, 0xf2e00008,
+              0x528800a2, 0x72a08202, 0xb860d900, 0x14000002, 0xd65f03c0)
+        # Live-view audio stop implementation loads [lv_audio_state] and [lv_audio_rec_state].
+        m0, m1, m2, m3 = mov64(19, lv_state - 4)
+        check(lv_stop_impl, 0xd10183ff, 0xa9057bf3, m0, 0xb9000fff, m1, m2, m3,
+              0xb9400668, 0x34000568, 0xb9400a69)
     return defines
 
 _RAW_PRECAPTURE_DEFINES = (
@@ -1376,6 +1407,46 @@ def _z50ii_imenu_row_defines(spec, original=None):
     return defines
 
 
+def _z50ii_battery_hud_defines(spec, original=None):
+    """Bind native PNG battery-capsule icon lookup and HUD icon draw sites."""
+    cfg = spec['battery_hud']
+    values = {
+        'icon_lookup_fn': 0x40337070,
+        'hud_icon_draw_fn': 0x4041f6c4,
+        'batt_mv_addr': 0xa03caf3ec,
+    }
+    if set(cfg) != set(values) or any(type(v) not in (int, str) or int(str(v), 0) != values[k] for k, v in cfg.items()):
+        raise ValueError('invalid battery_hud profile')
+    routes = [r for r in spec['routes'] if r['symbol'].startswith('fx_z502_batt_')]
+    expected = {
+        0x40326970: ('fx_z502_batt_icon_lookup', values['icon_lookup_fn']),
+        0x403343e0: ('fx_z502_batt_icon_lookup', values['icon_lookup_fn']),
+        0x404241b0: ('fx_z502_batt_hud_icon_draw', values['hud_icon_draw_fn']),
+        0x404243a8: ('fx_z502_batt_hud_icon_draw', values['hud_icon_draw_fn']),
+        0x40424594: ('fx_z502_batt_hud_icon_draw', values['hud_icon_draw_fn']),
+        0x40424740: ('fx_z502_batt_hud_icon_draw', values['hud_icon_draw_fn']),
+    }
+    if len(routes) != len(expected):
+        raise ValueError('unexpected battery_hud route count')
+    seen = set()
+    for r in routes:
+        site = int(r['site'], 0)
+        if site not in expected or site in seen:
+            raise ValueError(f'unexpected battery_hud site {site:#x}')
+        seen.add(site)
+        sym, target = expected[site]
+        word = 0x94000000 | (((target - site) >> 2) & 0x03ffffff)
+        if r['symbol'] != sym or int(r['before'], 0) != word or not r.get('link') or r.get('call_gate'):
+            raise ValueError(f'invalid battery_hud route at {site:#x}')
+        if original is not None and original[site - BASE:site - BASE + 4] != word.to_bytes(4, 'little'):
+            raise ValueError(f'battery_hud preimage mismatch at {site:#x}')
+    return [
+        f'Z502_BATT_ICON_LOOKUP_FN=UINT64_C({values["icon_lookup_fn"]:#x})',
+        f'Z502_BATT_HUD_DRAW_FN=UINT64_C({values["hud_icon_draw_fn"]:#x})',
+        f'Z502_BATT_MV_ADDR=UINT64_C({values["batt_mv_addr"]:#x})',
+    ]
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1398,11 +1469,13 @@ def _load_module_service_routes(target, original):
         _z50ii_color_lut_defines(spec, original)
         _z50ii_wav_shutter_defines(spec, original)
         _z50ii_rec_beep_defines(spec, original)
+        _z50ii_ui_theme_defines(spec, original)
         _z50ii_h265_quality_defines(spec, original)
         _z50ii_raw_precapture_defines(spec, original)
         _z50ii_af_models_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
         _z50ii_imenu_row_defines(spec, original)
+        _z50ii_battery_hud_defines(spec, original)
     return out
 
 
@@ -1642,11 +1715,13 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_color_lut_defines(spec, original))
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
+        port_defines.extend(_z50ii_ui_theme_defines(spec, original))
         port_defines.extend(_z50ii_h265_quality_defines(spec, original))
         port_defines.extend(_z50ii_raw_precapture_defines(spec, original))
         port_defines.extend(_z50ii_af_models_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend(_z50ii_imenu_row_defines(spec, original))
+        port_defines.extend(_z50ii_battery_hud_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1795,6 +1870,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z50ii_c103/z50ii_lut_grade.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
+        'src/platform/z63_c201/module_services/rec_beep_pcm.c',
+        'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
+        'src/platform/z63_c201/module_services/core/ui_theme.c',
+        'src/platform/z63_c201/module_services/core/ui_theme_assets.c',
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/z502_quality.c',
         'src/platform/z63_c201/module_services/raw_precapture.c',
         'src/platform/z63_c201/module_services/core/raw_precapture.c',
@@ -1807,6 +1886,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/display_scene_gates.S',
         'src/platform/z50ii_c103/z50ii_imenu_row.c',
         'src/platform/z50ii_c103/z50ii_imenu_draw.c',
+        'src/platform/z50ii_c103/z50ii_battery_hud.c',
         *(('src/platform/z63_c201/module_services/boot_report.c',) if boot_report else ()),
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',

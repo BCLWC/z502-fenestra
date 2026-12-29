@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 18)
+        self.assertEqual(len(files), 20)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -114,8 +114,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 2)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 64)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 2 + 6 + 6)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 76)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -133,7 +133,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         for row in spec['routes']:
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
-                                         'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_')):
+                                         'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_',
+                                         'fx_z502_batt_', 'fx_z502_theme_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -330,26 +331,111 @@ class Z50IIPortContractTests(unittest.TestCase):
             res = subprocess.run([str(bin_path)], capture_output=True, text=True, check=True)
             self.assertIn('z50ii_hot_reload_host PASS', res.stdout)
 
+    def test_battery_hud_routes_match_firmware(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(d.split('=', 1) for d in bcf._z50ii_battery_hud_defines(spec))
+        self.assertIn('0x40337070', defs['Z502_BATT_ICON_LOOKUP_FN'])
+        self.assertIn('0x4041f6c4', defs['Z502_BATT_HUD_DRAW_FN'])
+        self.assertIn('0xa03caf3ec', defs['Z502_BATT_MV_ADDR'])
+        for key in spec['battery_hud']:
+            bad = copy.deepcopy(spec)
+            bad['battery_hud'][key] = '0x0'
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bcf._z50ii_battery_hud_defines(bad)
+        batt_idx = next(i for i, r in enumerate(spec['routes']) if r['symbol'].startswith('fx_z502_batt_'))
+        for change in ('missing', 'link', 'before', 'symbol'):
+            bad = copy.deepcopy(spec)
+            if change == 'missing':
+                bad['routes'].pop(batt_idx)
+            elif change == 'link':
+                bad['routes'][batt_idx]['link'] = False
+            elif change == 'before':
+                bad['routes'][batt_idx]['before'] = hex(int(bad['routes'][batt_idx]['before'], 0) ^ 1)
+            else:
+                bad['routes'][batt_idx]['symbol'] = 'fx_z502_batt_wrong'
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bcf._z50ii_battery_hud_defines(bad)
+        fw_path = _z50ii_fw_path()
+        if fw_path is not None:
+            _, data = load('z50ii-c103', fw_path)
+            bcf._z50ii_battery_hud_defines(spec, data)
+
+    def test_battery_hud_curve_and_rendering(self) -> None:
+        import struct, zlib
+        cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('host C compiler required')
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        ms_dir = ROOT / 'src' / 'platform' / 'z63_c201' / 'module_services'
+        defs = [f'-D{d}' for d in bcf._z50ii_battery_hud_defines(spec)]
+        with tempfile.TemporaryDirectory(prefix='fx-z502-batt-') as td:
+            bin_path = Path(td) / 'z50ii_battery_hud_host'
+            fg_path, bg_path, ext_path = Path(td) / 'fg.png', Path(td) / 'bg.png', Path(td) / 'ext.png'
+            cmd = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                   '-DFX_Z502_ENGLISH_FALLBACK=1', *defs,
+                   '-I', str(ROOT / 'include'),
+                   '-I', str(ms_dir),
+                   '-I', str(ms_dir / 'core'),
+                   '-I', str(ms_dir / 'port_abi'),
+                   '-I', str(ROOT / 'src' / 'platform' / 'z50ii_c103'),
+                   str(ROOT / 'tests' / 'z50ii_battery_hud_host.c'),
+                   str(ms_dir / 'power_status.c'),
+                   str(ms_dir / 'core' / 'power_status.c'),
+                   str(ROOT / 'src' / 'platform' / 'z50ii_c103' / 'z50ii_battery_hud.c'),
+                   '-o', str(bin_path)]
+            subprocess.run(cmd, check=True)
+            res = subprocess.run([str(bin_path), str(fg_path), str(bg_path), str(ext_path)],
+                                 capture_output=True, text=True, check=True)
+            self.assertIn('z50ii_battery_hud_host PASS', res.stdout)
+            for label, path in (('fg', fg_path), ('bg', bg_path), ('ext', ext_path)):
+                raw = path.read_bytes()
+                self.assertEqual(raw[:8], b'\x89PNG\r\n\x1a\n', label)
+                pos, idat, ihdr = 8, bytearray(), None
+                while pos < len(raw):
+                    ln, ctype = struct.unpack_from('>I4s', raw, pos)
+                    body = raw[pos + 8:pos + 8 + ln]
+                    stored_crc, = struct.unpack_from('>I', raw, pos + 8 + ln)
+                    calc_crc = zlib.crc32(ctype + body) & 0xffffffff
+                    self.assertEqual(calc_crc, stored_crc, f'{label} chunk {ctype} CRC mismatch')
+                    if ctype == b'IHDR':
+                        ihdr = struct.unpack('>IIBBBBB', body)
+                    elif ctype == b'IDAT':
+                        idat.extend(body)
+                    pos += 12 + ln
+                self.assertEqual(pos, len(raw))
+                self.assertEqual(ihdr, (60, 32, 8, 0, 0, 0, 0))
+                pixels = zlib.decompress(bytes(idat))
+                self.assertEqual(len(pixels), 32 * 61)
+                # Ensure border, left nub, and interior content are non-empty.
+                row15 = pixels[15 * 61 + 1:16 * 61]
+                self.assertGreater(row15[3], 0)  # left nub
+                self.assertGreater(max(row15[10:50]), 0)  # glyph or pill fill
+
     def test_rec_beep_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
         defs = dict(item.split('=', 1) for item in bcf._z50ii_rec_beep_defines(spec))
-        self.assertEqual(int(defs['Z502_RECBEEP_START_SITE'], 0), 0x40f6ea48)
-        self.assertEqual(int(defs['Z502_RECBEEP_START_STOCK'], 0), 0x97fffc5b)
+        self.assertEqual(int(defs['Z502_RECBEEP_START_SITE'], 0), 0x4072a67c)
+        self.assertEqual(int(defs['Z502_RECBEEP_START_STOCK'], 0), 0x9415e37e)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_SITE'], 0), 0x40e2f7f8)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_STOCK'], 0), 0x9400021b)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_OPEN_SITE'], 0), 0x40e2f73c)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_OPEN_STOCK'], 0), 0x9400028d)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_DMA_SITE'], 0), 0x40e2f80c)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_DMA_STOCK'], 0), 0x94000259)
-        self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_CMD'], 0), 0x40f6dbb4)
+        self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_CMD'], 0), 0x40ca3474)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_PTR_FN'], 0), 0x40e30064)
         self.assertEqual(int(defs['Z502_RECBEEP_SLOT_LEN_FN'], 0), 0x40e30170)
-        self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_STATE'], 0), 0xa03ce8210)
+        self.assertEqual(int(defs['Z502_RECBEEP_MOVIE_STATE'], 0), 0xa047746b4)
         self.assertEqual(int(defs['Z502_RECBEEP_AUDIO_REC_STATE'], 0), 0xa03a20ed8)
         self.assertEqual(int(defs['Z502_RECBEEP_AUDIO_BUSY_STATE'], 0), 0xa03a20324)
         self.assertEqual(int(defs['Z502_RECBEEP_VOLUME_ADDR'], 0), 0xa03a20254)
         self.assertEqual(int(defs['Z502_RECBEEP_PLAY_FN'], 0), 0x40e2c538)
         self.assertEqual(int(defs['Z502_RECBEEP_TASK_DELAY'], 0), 0x40187b18)
+        self.assertEqual(int(defs['Z502_RECBEEP_CODEC_STATE'], 0), 0xa02e56908)
+        self.assertEqual(int(defs['Z502_RECBEEP_LV_AUDIO_STATE'], 0), 0xa03a2047c)
+        self.assertEqual(int(defs['Z502_RECBEEP_LV_AUDIO_REC'], 0), 0xa03a20480)
+        self.assertEqual(int(defs['Z502_RECBEEP_LV_STOP_FN'], 0), 0x40e31874)
+        self.assertEqual(int(defs['Z502_RECBEEP_LV_START_FN'], 0), 0x40e31764)
         self.assertEqual(int(defs['Z502_RECBEEP_MAX_PCM'], 0), 196608)
         self.assertEqual(int(defs['Z502_RECBEEP_DMA_ALIGN'], 0), 192)
         idx = next(i for i, r in enumerate(spec['routes']) if r['symbol'] == 'fx_z502_rec_beep_start_cmd')
@@ -367,10 +453,13 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bad['routes'][idx]['call_gate'] = True
             with self.subTest(change=change), self.assertRaises(ValueError):
                 bcf._z50ii_rec_beep_defines(bad)
-        for key, val in [('movie_cmd_fn', '0x40f6dbb8'), ('slot_ptr_fn', '0x40e30068'),
-                         ('slot_len_fn', '0x40e30174'), ('movie_rec_state', '0xa03ce8212'),
+        for key, val in [('movie_cmd_fn', '0x40ca3478'), ('slot_ptr_fn', '0x40e30068'),
+                         ('slot_len_fn', '0x40e30174'), ('movie_rec_state', '0xa047746b6'),
                          ('audio_rec_state', '0x40000000'), ('wav_volume', '0x40000000'),
                          ('play_fn', '0x40000000'), ('task_delay_fn', '0x40187b1c'),
+                         ('codec_state', '0x40000000'), ('lv_audio_state', '0xa03a2047e'),
+                         ('lv_audio_rec_state', '0xa03a20484'),
+                         ('lv_audio_stop_fn', '0x40000000'), ('lv_audio_start_fn', '0x40e31766'),
                          ('max_pcm_bytes', 1024)]:
             bad = copy.deepcopy(spec)
             bad['rec_beep'][key] = val
@@ -378,7 +467,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 bcf._z50ii_rec_beep_defines(bad)
 
     def test_rec_beep_dispatch_and_rollback(self) -> None:
-        self._run_service('rec_beep', bcf._z50ii_rec_beep_defines, ['rec_beep.c'])
+        self._run_service('rec_beep', bcf._z50ii_rec_beep_defines, ['rec_beep.c', 'rec_beep_pcm.c'])
 
     def test_h265_quality_contract_and_host(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
@@ -488,7 +577,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 64)
+        self.assertEqual(len(routes), 76)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -576,13 +665,18 @@ class Z50IIPortContractTests(unittest.TestCase):
 
         rb = spec['rec_beep']
         rb_words = [
-            *range(0x40f6ea1c, 0x40f6ea50, 4),
+            *range(0x4072a67c - 0x34, 0x4072a67c + 4, 4),
             0x40e2f73c, 0x40e2f7f8, 0x40e2f80c,
-            *range(int(rb['movie_rec_accessor'], 0), int(rb['movie_rec_accessor'], 0) + 14 * 4, 4),
+            *range(int(rb['movie_rec_accessor'], 0), int(rb['movie_rec_accessor'], 0) + 6 * 4, 4),
+            *range(int(rb['movie_cmd_fn'], 0), int(rb['movie_cmd_fn'], 0) + 9 * 4, 4),
             *range(int(rb['audio_rec_accessor'], 0), int(rb['audio_rec_accessor'], 0) + 6 * 4, 4),
             *range(int(rb['wav_volume_accessor'], 0), int(rb['wav_volume_accessor'], 0) + 6 * 4, 4),
             *range(int(rb['audio_busy_check'], 0), int(rb['audio_busy_check'], 0) + 10 * 4, 4),
             *range(int(rb['play_fn'], 0), int(rb['play_fn'], 0) + 22 * 4, 4),
+            *range(int(rb['codec_state_accessor'], 0), int(rb['codec_state_accessor'], 0) + 6 * 4, 4),
+            *range(int(rb['lv_audio_stop_fn'], 0), int(rb['lv_audio_stop_fn'], 0) + 7 * 4, 4),
+            *range(int(rb['lv_audio_start_fn'], 0), int(rb['lv_audio_start_fn'], 0) + 11 * 4, 4),
+            *range(int(rb['lv_audio_stop_impl'], 0), int(rb['lv_audio_stop_impl'], 0) + 10 * 4, 4),
         ]
         for addr in rb_words:
             with self.subTest(rec_beep=hex(addr)):
@@ -662,7 +756,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['status'], 'active')
         self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 64)
+        self.assertEqual(len(assembled['routes']), 76)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

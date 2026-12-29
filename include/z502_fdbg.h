@@ -90,6 +90,7 @@ typedef struct {
                        uint32_t *updated, uint32_t *failed, uint32_t *skipped);
     uint32_t (*hot_list)(void *ctx, uint32_t offset, uint8_t *out, uint32_t out_cap,
                          uint32_t *out_count, uint32_t *has_more);
+    uint32_t (*mkdir)(void *ctx, const char *path);
 } Z502FdbgIO;
 
 void z502_fdbg_init(Z502FdbgState *st);

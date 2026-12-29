@@ -1,0 +1,50 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "power_status",
+  "routes": [
+    {
+      "site": "0x40326970",
+      "before": "0x940041c0",
+      "link": true,
+      "symbol": "fx_z502_batt_icon_lookup"
+    },
+    {
+      "site": "0x403343e0",
+      "before": "0x94000b24",
+      "link": true,
+      "symbol": "fx_z502_batt_icon_lookup"
+    },
+    {
+      "site": "0x404241b0",
+      "before": "0x97ffed45",
+      "link": true,
+      "symbol": "fx_z502_batt_hud_icon_draw"
+    },
+    {
+      "site": "0x404243a8",
+      "before": "0x97ffecc7",
+      "link": true,
+      "symbol": "fx_z502_batt_hud_icon_draw"
+    },
+    {
+      "site": "0x40424594",
+      "before": "0x97ffec4c",
+      "link": true,
+      "symbol": "fx_z502_batt_hud_icon_draw"
+    },
+    {
+      "site": "0x40424740",
+      "before": "0x97ffebe1",
+      "link": true,
+      "symbol": "fx_z502_batt_hud_icon_draw"
+    }
+  ],
+  "section": {
+    "battery_hud": {
+      "icon_lookup_fn": "0x40337070",
+      "hud_icon_draw_fn": "0x4041f6c4",
+      "batt_mv_addr": "0xa03caf3ec"
+    }
+  }
+}

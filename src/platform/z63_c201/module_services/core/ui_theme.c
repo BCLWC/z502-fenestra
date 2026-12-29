@@ -35,6 +35,7 @@ static uint32_t crc(uint32_t c, const volatile uint8_t *p, uint32_t n)
     return ~c;
 }
 uint32_t fx_th_crc_of(const uint8_t *p, uint32_t n) { return crc(0u, p, n); }
+uint32_t fx_th_crc_step(uint32_t c, const uint8_t *p, uint32_t n) { return crc(c, p, n); }
 uint32_t fx_th_crc_at(uint32_t c, uint64_t at, uint32_t n)
 {
     const volatile uint8_t *p = fx_theme_memory(at, n);
@@ -42,7 +43,14 @@ uint32_t fx_th_crc_at(uint32_t c, uint64_t at, uint32_t n)
 }
 
 /* ---- what can be changed now ---- */
-int fx_th_ours(uint64_t table) { return fx_th_shown && table == fx_th_here(fx_th_shown->icon); }
+int fx_th_ours(uint64_t table)
+{
+    if (!fx_th_shown) return 0;
+#ifdef FX_Z502_UI_THEME
+    if (!fx_th_shown->icon) return table == fx_theme_stock(FX_THEME_ICONS);
+#endif
+    return table == fx_th_here(fx_th_shown->icon);
+}
 uint32_t fx_th_trouble(void)
 {
     if (!fx_theme_parts()) return PORT_THEME_WHY_CODE;
@@ -57,28 +65,76 @@ uint32_t fx_th_trouble(void)
 }
 
 /* ---- memory ---- */
+static void free_look(Look *l)
+{
+#ifdef FX_Z502_UI_THEME
+    if (l->own_icon && l->icon) fx_theme_free(l->icon);
+    if (l->own_colour && l->colour) fx_theme_free(l->colour);
+    if (l->own_font && l->font) fx_theme_free(l->font);
+#endif
+    fx_theme_free(l);
+}
 static void free_all(Look **list)
 {
-    while (*list) { Look *next = (*list)->before; fx_theme_free(*list); *list = next; }
+    while (*list) { Look *next = (*list)->before; free_look(*list); *list = next; }
 }
+#ifdef FX_Z502_UI_THEME
+static struct { void *ptr; uint32_t flush; } deferred[8];
+static void ask_flush(void);
+static void sweep_deferred(uint32_t done)
+{
+    for (uint32_t i = 0u; i < 8u; ++i)
+        if (deferred[i].ptr && (int32_t)(done - deferred[i].flush) >= 0) {
+            fx_theme_free(deferred[i].ptr);
+            deferred[i].ptr = 0;
+        }
+}
+static void reset_deferred(void) { memset(deferred, 0, sizeof deferred); }
+static int defer_colour(Look *l, int need_flush)
+{
+    if (!l->own_colour || !l->colour) return 1;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        if (!deferred[i].ptr) {
+            if (need_flush) ask_flush();
+            deferred[i].ptr = l->colour;
+            deferred[i].flush = atomic_load(&flush_wanted);
+            l->colour = l->gradient = 0;
+            l->own_colour = 0u;
+            l->has_colours = 0u;
+            return 1;
+        }
+    }
+    return 0;
+}
+static int look_busy(const Look *l) { return (l->pixels || l->png) && atomic_load(&picture.busy); }
+#else
+static void sweep_deferred(uint32_t done) { (void)done; }
+static void reset_deferred(void) {}
+static int look_busy(const Look *l) { (void)l; return 0; }
+#endif
 static void collect(void)
 {
     free_all(&trash);
     const uint32_t done = atomic_load(&flush_done);
+    sweep_deferred(done);
     for (Look **at = &old; *at;) {
         Look *l = *at;
-        if ((int32_t)(done - l->flush) < 0) { at = &l->before; continue; }
+        if (look_busy(l) || (int32_t)(done - l->flush) < 0) { at = &l->before; continue; }
         *at = l->before;
-        fx_theme_free(l);
+        free_look(l);
     }
 }
 /* the firmware started again under us: its heap and its variables are new, only the Port's memory is not */
 static void restarted(void)
 {
     if (!fx_th_shown || fx_theme_now(FX_THEME_ICONS) != fx_theme_stock(FX_THEME_ICONS)) return;
+#ifdef FX_Z502_UI_THEME
+    if (!fx_th_shown->icon) return;
+#endif
     for (uint32_t i = 0u; i < changes; ++i)
         if (fx_theme_place_now(changed[i].place) == fx_th_here(changed[i].records)) fx_theme_place_use(changed[i].place, changed[i].screen);
     atomic_store(&picture.look, (Look *)0);
+    reset_deferred();
     fx_th_shown = old = trash = 0;
     changes = fx_th_copy_count = fx_th_copy_bytes = fx_th_font_count = 0u;
     font_home = size_home = 0u;
@@ -88,6 +144,9 @@ void fx_th_drop(void)
 {
     if (fx_th_tx.look) { fx_th_tx.look->before = trash; trash = fx_th_tx.look; }
     fx_th_tx.look = 0; fx_th_tx.number = 0u;
+#ifdef FX_Z502_UI_THEME
+    fx_th_tx.bg_stream = 0u;
+#endif
 }
 static void clean(void)                         /* the pieces of a dropped transaction that are not in its look */
 {
@@ -134,9 +193,30 @@ static void revert(void)
     if (!fx_th_shown) return;
     home_colours(); home_fonts(); home_places(0); changes = 0u;
     picture_off();
+#ifdef FX_Z502_UI_THEME
+    if (fx_th_shown->icon && fx_th_ours(fx_theme_now(FX_THEME_ICONS))) {
+        barrier(); fx_theme_use(FX_THEME_ICONS, fx_theme_stock(FX_THEME_ICONS));
+    }
+    if (!fx_th_shown->icon && !fx_th_shown->has_fonts && !fx_th_shown->places && defer_colour(fx_th_shown, 1)) {
+        fx_th_shown->flush = atomic_load(&flush_done);
+        fx_th_shown->before = old;
+        old = fx_th_shown;
+        fx_th_shown = 0;
+        return;
+    }
+#else
     if (fx_th_ours(fx_theme_now(FX_THEME_ICONS))) { barrier(); fx_theme_use(FX_THEME_ICONS, fx_theme_stock(FX_THEME_ICONS)); }
+#endif
     ask_flush();
     retire(fx_th_shown); fx_th_shown = 0;
+}
+void fx_th_try_reclaim(void)
+{
+#ifdef FX_Z502_UI_THEME
+    if (fx_th_shown && !fx_th_shown->icon && !fx_th_shown->has_fonts && !fx_th_shown->places)
+        revert();
+    collect();
+#endif
 }
 
 static int sane_fonts(uint64_t table, uint64_t sizes)
@@ -208,12 +288,27 @@ static FxResult commit(FxServiceReply *a)
     picture_off();
     if (l->pixels) { atomic_store(&picture.wipe, 0u); atomic_store(&picture.look, l); }     /* idle until the table is in use */
     barrier();
+#ifdef FX_Z502_UI_THEME
+    int flushed = 0;
+    if (l->icon) { fx_theme_use(FX_THEME_ICONS, fx_th_here(l->icon)); ask_flush(); flushed = 1; }
+    else if (l->has_colours || l->has_fonts || l->places || (fx_th_shown && fx_th_shown->icon)) { ask_flush(); flushed = 1; }
+    if (fx_th_shown) {
+        if (!fx_th_shown->icon && !fx_th_shown->has_fonts && !fx_th_shown->places && defer_colour(fx_th_shown, !flushed)) {
+            fx_th_shown->flush = atomic_load(&flush_done);
+            fx_th_shown->before = old; old = fx_th_shown;
+        } else retire(fx_th_shown);
+    }
+#else
     fx_theme_use(FX_THEME_ICONS, fx_th_here(l->icon));
     ask_flush();
     if (fx_th_shown) retire(fx_th_shown);
+#endif
     fx_th_shown = l;
     a->value[0] = fx_th_tx.left;
     fx_th_tx.look = 0; fx_th_tx.number = 0u;
+#ifdef FX_Z502_UI_THEME
+    collect();
+#endif
     return FX_OK;
 }
 
@@ -227,7 +322,7 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
     if (op == PORT_THEME_QUERY || op == PORT_THEME_REVERT) {
         if (q->bytes) return FX_ARGUMENT;
         if (op == PORT_THEME_QUERY) return fx_th_query(a);
-        fx_th_drop(); revert();
+        fx_th_drop(); clean(); revert(); collect();
         return FX_OK;
     }
     if (op == PORT_THEME_BEGIN) {
@@ -259,7 +354,7 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
     default: { MESSAGE(PortThemeEnd); fx_th_drop(); return FX_OK; }
     }
 }
-void fx_theme_stop(void) { fx_th_drop(); revert(); }
+void fx_theme_stop(void) { fx_th_drop(); clean(); revert(); collect(); }
 
 /* ---- the camera's drawing code ---- */
 void fx_theme_before_icon(void)
@@ -280,34 +375,46 @@ static void draw_part(const Look *l, uint32_t x0, uint32_t y0, uint32_t x1, uint
     const uint32_t w = x1 - x0, most = STRIPE / (1u + 3u * w);
     for (uint32_t y = y0, h; y < y1; y += h) {
         h = y1 - y < most ? y1 - y : most;
+#ifdef FX_Z502_UI_THEME
+        fx_theme_draw_png(l->work, tp_make_rgb565(crc_table, l->work, (const uint16_t *)(const void *)l->pixels, WIDTH, x0, y, w, h), x0, y, w, h);
+#else
         fx_theme_draw_png(l->work, tp_make(crc_table, l->work, l->pixels, WIDTH, x0, y, w, h), x0, y, w, h);
+#endif
     }
 }
 static const Look *live(void)
 {
     const Look *l = atomic_load(&picture.look);
+#ifdef FX_Z502_UI_THEME
+    return l && (!l->icon || fx_theme_now(FX_THEME_ICONS) == fx_th_here(l->icon)) ? l : 0;
+#else
     return l && fx_theme_now(FX_THEME_ICONS) == fx_th_here(l->icon) ? l : 0;
+#endif
 }
 
 int fx_theme_picture_wanted(void) { return (atomic_load(&picture.look) || atomic_load(&picture.wipe)) && !atomic_load(&picture.busy); }
 void fx_theme_menu_ends(void) { atomic_store(&picture.on, 0u); }
 void fx_theme_tab_column(void)
 {
+    atomic_fetch_add(&picture.busy, 1u);
     const Look *l = live();
-    atomic_store(&picture.busy, 1u);
     if (l) {
         atomic_store(&picture.on, 1u);
         if (l->png) fx_theme_draw_png(l->png, l->png_bytes, 0u, 0u, WIDTH, HEIGHT); else draw_part(l, 0u, 0u, WIDTH, HEIGHT);
     } else if (atomic_exchange(&picture.wipe, 0u)) {
         /* a picture was fx_th_here and is gone: black, as the menu's own backdrop would have been */
+#ifdef FX_Z502_UI_THEME
+        enum { TILE_W = 72u, TILE_H = 16u };
+#else
         enum { TILE_W = 120u, TILE_H = 80u };
+#endif
         static uint8_t dark[TILE_W * 3u * TILE_H], png[(1u + TILE_W * 3u) * TILE_H + 80u];
         const uint32_t n = tp_make(crc_table, png, dark, TILE_W, 0u, 0u, TILE_W, TILE_H);
         /* the last ones overlap when the screen is no multiple of a tile */
         for (uint32_t y = 0u; y < HEIGHT; y += TILE_H) for (uint32_t x = 0u; x < WIDTH; x += TILE_W)
             fx_theme_draw_png(png, n, x + TILE_W > WIDTH ? WIDTH - TILE_W : x, y + TILE_H > HEIGHT ? HEIGHT - TILE_H : y, TILE_W, TILE_H);
     }
-    atomic_store(&picture.busy, 0u);
+    atomic_fetch_sub(&picture.busy, 1u);
 }
 int fx_theme_menu_shown(void) { return atomic_load(&picture.on) && !atomic_load(&picture.busy); }
 /* before a see-through colour goes on the rectangle, the picture goes back */
@@ -323,14 +430,17 @@ void fx_theme_erased(const int32_t rectangle[4])
         if (r[i + 2u] <= r[i]) return;
     }
     if (!r[0] && !r[1] && r[2] == (int32_t)WIDTH && r[3] == (int32_t)HEIGHT) { atomic_store(&picture.on, 0u); return; }
+    atomic_fetch_add(&picture.busy, 1u);
     const Look *l = live();
-    if (!l) return;
-    atomic_store(&picture.busy, 1u);
-    draw_part(l, (uint32_t)r[0], (uint32_t)r[1], (uint32_t)r[2], (uint32_t)r[3]);
-    atomic_store(&picture.busy, 0u);
+    if (l) draw_part(l, (uint32_t)r[0], (uint32_t)r[1], (uint32_t)r[2], (uint32_t)r[3]);
+    atomic_fetch_sub(&picture.busy, 1u);
 }
 uint32_t fx_theme_tab_colour(void)
 {
-    const Look *l = atomic_load(&picture.on) ? live() : 0;
-    return l ? l->tab : 0u;
+    if (!atomic_load(&picture.on)) return 0u;
+    atomic_fetch_add(&picture.busy, 1u);
+    const Look *l = live();
+    const uint32_t c = l ? l->tab : 0u;
+    atomic_fetch_sub(&picture.busy, 1u);
+    return c;
 }

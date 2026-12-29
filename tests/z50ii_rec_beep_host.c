@@ -1,6 +1,7 @@
-/* Real Z50II Slot 21 camera.video.rec_beep v2 dispatch, StartMovieRec hook, slot-10/11
- * PCM redirection, built-in integer synth, custom WAV publish/clear/fallback, volume 1..5
- * save/restore, and rollback tests with mock RAM. */
+/* Real Z50II Slot 21 camera.video.rec_beep v2 dispatch, MovieRecordApplicationService start hook,
+ * slot-10/11 PCM redirection, built-in integer synth, custom WAV publish/clear/fallback,
+ * volume 1..5 save/restore, Video Live View mic-capture pause/resume, error recovery, and
+ * rollback tests with mock RAM. */
 #include <assert.h>
 #include <string.h>
 #include <unistd.h>
@@ -25,7 +26,7 @@ void fx_z502_raw_precapture_tick(void) {}
 const FxZ63ModuleService fx_z502_af_models_service = {0};
 void fx_z502_af_models_tick(void) {}
 
-extern uint32_t fx_z502_rec_beep_start_cmd(uint32_t cmd, void *arg);
+extern void fx_z502_rec_beep_start_cmd(uint32_t id, uint32_t a1, uint32_t a2, uint32_t a3);
 extern uint64_t fx_z502_rec_beep_slot_ptr(uint32_t id);
 extern uint32_t fx_z502_rec_beep_slot_len(uint32_t id);
 
@@ -37,15 +38,18 @@ static uint32_t live_ptr_site = 0x94000002u;
 static uint32_t live_len_open_site = 0x94000003u;
 static uint32_t live_len_dma_site = 0x94000004u;
 static uint32_t movie_state = 0u, audio_rec = 0u, audio_busy = 0u, wav_volume = 1u;
+static uint32_t codec_state = 1u, lv_audio_state = 0u, lv_audio_rec = 0u;
 
-static uint32_t movie_cmd_calls, last_cmd, movie_cmd_ret = 0u;
+static uint32_t movie_cmd_calls, last_cmd;
+static uint32_t movie_cmd_seen_codec, movie_cmd_seen_lv_audio;
 static uint32_t play_calls, play_async_mode, delay_ms_total;
+static uint32_t lv_stop_calls, lv_start_calls, last_lv_start_mode, lv_async_mode;
 static uint32_t played_ids[32], played_vols[32];
 static uint64_t played_ptrs[32];
 static uint32_t played_lens[32];
 static uint32_t stock_ptr_calls, stock_len_calls;
-static TestCb pending_cb;
-static uint32_t pending_sound_id;
+static TestCb pending_cb, pending_lv_cb;
+static uint32_t pending_sound_id, pending_lv_msg;
 static int contend;
 extern const FxZ63ModuleService fx_z502_rec_beep_service;
 static uint8_t test_wav_a[768];
@@ -80,15 +84,19 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (at == Z502_RECBEEP_AUDIO_REC_STATE) return (const uint8_t *)&audio_rec;
     if (at == Z502_RECBEEP_AUDIO_BUSY_STATE) return (const uint8_t *)&audio_busy;
     if (at == Z502_RECBEEP_VOLUME_ADDR) return (const uint8_t *)&wav_volume;
+    if (at == Z502_RECBEEP_CODEC_STATE) return (const uint8_t *)&codec_state;
+    if (at == Z502_RECBEEP_LV_AUDIO_STATE) return (const uint8_t *)&lv_audio_state;
+    if (at == Z502_RECBEEP_LV_AUDIO_REC) return (const uint8_t *)&lv_audio_rec;
     assert(0);
     return 0;
 }
 
-uint32_t fx_test_rec_beep_movie_cmd(uint32_t cmd, void *arg) {
-    (void)arg;
+void fx_test_rec_beep_movie_cmd(uint32_t id, uint32_t a1, uint32_t a2, uint32_t a3) {
+    (void)a1; (void)a2; (void)a3;
     ++movie_cmd_calls;
-    last_cmd = cmd;
-    return movie_cmd_ret;
+    last_cmd = id;
+    movie_cmd_seen_codec = codec_state;
+    movie_cmd_seen_lv_audio = lv_audio_state;
 }
 
 uint64_t fx_test_rec_beep_slot_ptr(uint32_t id) {
@@ -101,7 +109,49 @@ uint32_t fx_test_rec_beep_slot_len(uint32_t id) {
     return 0x2000u + id;
 }
 
+static void complete_lv_pending(void) {
+    if (!pending_lv_cb) return;
+    TestCb cb = pending_lv_cb;
+    uint32_t msg = pending_lv_msg;
+    pending_lv_cb = 0;
+    if (msg == 0x04104006u) {
+        lv_audio_state = 0u;
+        codec_state = 1u;
+    } else if (msg == 0x04104005u) {
+        lv_audio_state = 1u;
+        codec_state = 5u;
+    }
+    cb(msg, 0);
+}
+
+void fx_test_rec_beep_lv_stop(TestCb cb) {
+    ++lv_stop_calls;
+    if (lv_async_mode) {
+        pending_lv_cb = cb;
+        pending_lv_msg = 0x04104006u;
+    } else {
+        lv_audio_state = 0u;
+        codec_state = 1u;
+        if (cb) cb(0x04104006u, 0);
+    }
+}
+
+void fx_test_rec_beep_lv_start(uint32_t mode_idx, TestCb cb) {
+    ++lv_start_calls;
+    last_lv_start_mode = mode_idx;
+    if (lv_async_mode) {
+        pending_lv_cb = cb;
+        pending_lv_msg = 0x04104005u;
+    } else {
+        lv_audio_state = 1u;
+        codec_state = 5u;
+        if (cb) cb(0x04104005u, 0);
+    }
+}
+
 uint32_t fx_test_rec_beep_play(uint32_t sound_id, TestCb cb) {
+    /* Mirror audio_worker (0x40e2f668): playback is rejected unless codec is IDLE (1). */
+    assert(codec_state == 1u);
     assert(play_calls < 32u);
     played_ids[play_calls] = sound_id;
     played_vols[play_calls] = wav_volume;
@@ -119,24 +169,26 @@ uint32_t fx_test_rec_beep_play(uint32_t sound_id, TestCb cb) {
     return 1u;
 }
 
+static void complete_play_pending(void) {
+    if (!pending_cb) return;
+    if (play_async_mode == 3u) {
+        audio_busy = 0u;
+        return;
+    }
+    TestCb cb = pending_cb;
+    uint32_t ev[2] = {pending_sound_id, play_async_mode == 2u ? 1u : 0u};
+    uint32_t msg = play_async_mode == 2u ? 0x04102004u : 0x04102005u;
+    pending_cb = 0;
+    audio_busy = 0u;
+    cb(msg, ev);
+}
+
 void fx_test_rec_beep_delay(uint32_t ms) {
     delay_ms_total += ms;
-    /* The loader can run while StartMovieRec waits for the audio task. */
+    /* The loader can run while MovieRecordApplicationService waits for the audio task. */
     fx_z63_module_services_tick();
-    if (play_async_mode == 3u) audio_busy = 0u;
-    if (pending_cb && play_async_mode == 1u) {
-        TestCb cb = pending_cb;
-        uint32_t ev[2] = {pending_sound_id, 0u};
-        pending_cb = 0;
-        audio_busy = 0u;
-        cb(0x04102005u, ev);
-    } else if (pending_cb && play_async_mode == 2u) {
-        TestCb cb = pending_cb;
-        uint32_t ev[2] = {pending_sound_id, 1u};
-        pending_cb = 0;
-        audio_busy = 0u;
-        cb(0x04102004u, ev);
-    }
+    complete_lv_pending();
+    complete_play_pending();
 }
 
 static FxServiceReply reply;
@@ -225,9 +277,9 @@ int main(void) {
            st.volume == FX_Z502_REC_BEEP_VOL_DEFAULT &&
            st.custom_mask == 0u);
 
-    /* Default OFF: StartMovieRec hook is zero-delay passthrough. */
-    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
-    assert(movie_cmd_calls == 1u && last_cmd == 4u && play_calls == 0u && delay_ms_total == 0u);
+    /* Default OFF: MovieRecordApplicationService start hook is zero-delay passthrough. */
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(movie_cmd_calls == 1u && last_cmd == 7u && play_calls == 0u && delay_ms_total == 0u);
 
     /* Argument validation on CONFIG_SET / PUBLISH_WAV / CLEAR_WAV / PREVIEW / CLEAR. */
     assert(set_cfg(4u, 0u, 3u, 0u) == FX_ARGUMENT);
@@ -243,26 +295,40 @@ int main(void) {
     assert(call_op(FX_Z502_REC_BEEP_OP_CLEAR, &st, 4u) == FX_ARGUMENT);
     assert(call_op(99u, 0, 0) == FX_ARGUMENT);
 
-    /* Classic preset (BOTH, vol=5): Start plays sound_id 10 synchronously and restores stock vol=1. */
+    /* Classic preset (BOTH, vol=5) with codec IDLE: Start plays sound_id 10 without touching LV audio. */
     wav_volume = 1u;
+    codec_state = 1u; lv_audio_state = 0u;
     assert(set_cfg(FX_Z502_REC_BEEP_BOTH, FX_Z502_REC_BEEP_TONE_CLASSIC, 5u, 0u) == FX_OK);
     play_async_mode = 1u;
-    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
-    assert(movie_cmd_calls == 2u && play_calls == 1u);
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(movie_cmd_calls == 2u && last_cmd == 7u && play_calls == 1u);
+    assert(lv_stop_calls == 0u && lv_start_calls == 0u);
     assert(played_ids[0] == 10u && played_vols[0] == 5u && wav_volume == 1u);
     assert(played_ptrs[0] != 0u && played_lens[0] >= 10560u && (played_lens[0] % 192u) == 0u);
     assert((played_ptrs[0] & 63u) == 0u);
     assert(delay_ms_total >= 20u);
     assert(query_status().start_plays == 1u);
 
+    /* Built-in sine peak should be boosted (24000 range, > 15000 peak). */
+    const int16_t *pcm0 = (const int16_t *)(uintptr_t)played_ptrs[0];
+    int32_t peak = 0;
+    for (uint32_t i = 0; i < played_lens[0] / 2u; ++i) {
+        int32_t v = pcm0[i] < 0 ? -pcm0[i] : pcm0[i];
+        if (v > peak) peak = v;
+    }
+    assert(peak > 15000 && peak <= 24000);
+
     /* Non-shutter slots 0..7 MUST still pass through to stock! */
     assert(fx_z502_rec_beep_slot_ptr(0u) == 0x11110000u);
     assert(fx_z502_rec_beep_slot_len(7u) == 0x2007u);
 
-    /* Stop recording -> waits for audio_rec == 0 -> plays sound_id 11 (one single buffer). */
-    movie_state = 2u; audio_rec = 1u;
+    /* Normal recording state 0 -> 1 -> 2 -> 0: waits for mv == 0 and audio_rec == 0 -> plays 11. */
+    movie_state = 1u; audio_rec = 1u;
     tick(2u);
     assert(query_status().recording == 1u);
+    movie_state = 2u; /* stopping */
+    tick(2u);
+    assert(query_status().recording == 0u && play_calls == 1u);
     movie_state = 0u;
     tick(3u);
     assert(play_calls == 1u);
@@ -273,40 +339,52 @@ int main(void) {
     assert(played_lens[1] >= 24960u && (played_lens[1] % 192u) == 0u);
     assert(query_status().stop_plays == 1u);
 
+    /* Alternate/timelapse recording state 0 -> 3 -> 4 -> 0 also triggers Stop chime. */
+    movie_state = 3u;
+    tick(1u);
+    assert(query_status().recording == 1u);
+    movie_state = 4u; /* stopping */
+    tick(1u);
+    assert(play_calls == 2u);
+    movie_state = 0u;
+    tick(1u);
+    assert(play_calls == 3u && played_ids[2] == 11u);
+    assert(query_status().stop_plays == 2u);
+
     /* Publish custom WAV to slot 0 only; in CUSTOM mode, start uses custom, stop falls back to built-in! */
     assert(publish_wav(FX_Z502_REC_BEEP_SLOT_START, test_wav_a, sizeof(test_wav_a)) == FX_OK);
     st = query_status();
     assert(st.custom_mask == 1u);
     assert(set_cfg(FX_Z502_REC_BEEP_BOTH, FX_Z502_REC_BEEP_TONE_CUSTOM, 3u, 0u) == FX_OK);
-    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
-    assert(play_calls == 3u && played_ids[2] == 10u && played_vols[2] == 3u);
-    assert(played_lens[2] == sizeof(test_wav_a));
-    assert(memcmp((const void *)(uintptr_t)played_ptrs[2], test_wav_a, sizeof(test_wav_a)) == 0);
-    movie_state = 2u; tick(1u);
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(play_calls == 4u && played_ids[3] == 10u && played_vols[3] == 3u);
+    assert(played_lens[3] == sizeof(test_wav_a));
+    assert(memcmp((const void *)(uintptr_t)played_ptrs[3], test_wav_a, sizeof(test_wav_a)) == 0);
+    movie_state = 1u; tick(1u);
     movie_state = 0u; tick(1u);
-    assert(play_calls == 4u && played_ids[3] == 11u && played_lens[3] >= 24960u);
+    assert(play_calls == 5u && played_ids[4] == 11u && played_lens[4] >= 24960u);
 
     /* Publish custom WAV to slot 1 -> stop uses custom WAV too. */
     assert(publish_wav(FX_Z502_REC_BEEP_SLOT_STOP, test_wav_b, sizeof(test_wav_b)) == FX_OK);
     assert(query_status().custom_mask == 3u);
-    movie_state = 2u; tick(1u);
+    movie_state = 1u; tick(1u);
     movie_state = 0u; tick(1u);
-    assert(play_calls == 5u && played_ids[4] == 11u && played_lens[4] == sizeof(test_wav_b));
-    assert(memcmp((const void *)(uintptr_t)played_ptrs[4], test_wav_b, sizeof(test_wav_b)) == 0);
+    assert(play_calls == 6u && played_ids[5] == 11u && played_lens[5] == sizeof(test_wav_b));
+    assert(memcmp((const void *)(uintptr_t)played_ptrs[5], test_wav_b, sizeof(test_wav_b)) == 0);
 
     /* CLEAR_WAV(BOTH) restores fallback cleanly. */
     assert(clear_wav(FX_Z502_REC_BEEP_SLOT_BOTH) == FX_OK);
     assert(query_status().custom_mask == 0u);
 
-    /* Preview works even when mode == OFF. */
+    /* Preview works even when mode == OFF (codec IDLE). */
     assert(call_op(FX_Z502_REC_BEEP_OP_CLEAR, 0, 0) == FX_OK);
     assert(preview(FX_Z502_REC_BEEP_PREVIEW_START, 0u) == FX_OK);
-    assert(play_calls == 6u && played_ids[5] == 10u && query_status().previews == 1u);
+    assert(play_calls == 7u && played_ids[6] == 10u && query_status().previews == 1u);
 
     /* Error callback increments skipped without hanging. */
     assert(set_cfg(FX_Z502_REC_BEEP_BOTH, FX_Z502_REC_BEEP_TONE_SINGLE, 2u, 0u) == FX_OK);
     play_async_mode = 2u;
-    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
     assert(query_status().skipped == 1u);
     play_async_mode = 0u;
 
@@ -314,11 +392,77 @@ int main(void) {
     const uint32_t before_ms = delay_ms_total, before_cmd = movie_cmd_calls;
     const uint32_t starts = query_status().start_plays;
     play_async_mode = 3u;
-    assert(fx_z502_rec_beep_start_cmd(4u, 0) == 0u);
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
     assert(movie_cmd_calls == before_cmd + 1u && delay_ms_total - before_ms == 175u);
     assert(query_status().start_plays == starts && query_status().skipped == 2u);
     pending_cb = 0;
     play_async_mode = 0u;
+
+    /* 1. Video Live View Start (codec=5, lv_audio=1):
+     * MUST pause LV audio -> play(10) with codec=1 -> resume LV audio(1) BEFORE trace fn (7). */
+    codec_state = 5u; lv_audio_state = 1u; lv_audio_rec = 0u;
+    lv_async_mode = 1u; play_async_mode = 1u;
+    const uint32_t lv_stops_0 = lv_stop_calls, lv_starts_0 = lv_start_calls;
+    const uint32_t plays_0 = play_calls, starts_0 = query_status().start_plays;
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(lv_stop_calls == lv_stops_0 + 1u && lv_start_calls == lv_starts_0 + 1u);
+    assert(last_lv_start_mode == 1u);
+    assert(play_calls == plays_0 + 1u && played_ids[plays_0] == 10u);
+    assert(query_status().start_plays == starts_0 + 1u);
+    assert(movie_cmd_seen_codec == 5u && movie_cmd_seen_lv_audio == 1u);
+
+    /* 2. Video Live View Stop (non-blocking tick state machine):
+     * movie_state 1->2->0 while codec=5, lv_audio=1 -> pause -> play(11) -> ALWAYS resume(1). */
+    movie_state = 1u; tick(1u);
+    movie_state = 2u; tick(1u);
+    movie_state = 0u;
+    const uint32_t lv_stops_1 = lv_stop_calls, lv_starts_1 = lv_start_calls;
+    const uint32_t plays_1 = play_calls, stops_1 = query_status().stop_plays;
+    tick(1u); /* Q_PENDING -> Q_PAUSING_LV */
+    assert(lv_stop_calls == lv_stops_1 + 1u && play_calls == plays_1);
+    complete_lv_pending();
+    tick(1u); /* Q_PAUSING_LV -> Q_PLAYING */
+    assert(play_calls == plays_1 + 1u && played_ids[plays_1] == 11u);
+    assert(set_cfg(FX_Z502_REC_BEEP_OFF, 0u, 3u, 0u) == FX_BUSY);
+    complete_play_pending();
+    tick(1u); /* Q_PLAYING -> Q_RESUMING_LV */
+    assert(lv_start_calls == lv_starts_1 + 1u && query_status().stop_plays == stops_1 + 1u);
+    complete_lv_pending();
+    tick(1u); /* Q_RESUMING_LV -> Q_IDLE */
+    assert(codec_state == 5u && lv_audio_state == 1u);
+
+    /* 3. Error recovery in Video Live View: play err=1 -> skipped++ AND LV audio STILL resumed! */
+    play_async_mode = 2u;
+    const uint32_t lv_stops_2 = lv_stop_calls, lv_starts_2 = lv_start_calls;
+    const uint32_t skips_2 = query_status().skipped;
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(lv_stop_calls == lv_stops_2 + 1u && lv_start_calls == lv_starts_2 + 1u);
+    assert(query_status().skipped == skips_2 + 1u);
+    assert(codec_state == 5u && lv_audio_state == 1u);
+    play_async_mode = 0u;
+
+    /* 4. Rapid Stop -> Start race: stop chime paused LV audio, user immediately hits REC! */
+    codec_state = 5u; lv_audio_state = 1u;
+    lv_async_mode = 1u; play_async_mode = 1u;
+    movie_state = 1u; tick(1u);
+    movie_state = 0u;
+    tick(1u); /* Q_PAUSING_LV */
+    complete_lv_pending();
+    tick(1u); /* Q_PLAYING, LV audio is currently paused! */
+    assert(lv_audio_state == 0u);
+    const uint32_t lv_starts_4 = lv_start_calls, skips_4 = query_status().skipped;
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(lv_start_calls == lv_starts_4 + 1u);
+    assert(query_status().skipped == skips_4 + 1u);
+    assert(movie_cmd_seen_codec == 5u && movie_cmd_seen_lv_audio == 1u);
+    lv_async_mode = 0u; play_async_mode = 0u; pending_cb = 0; pending_lv_cb = 0;
+
+    /* 5. USB Audio mode (lv_audio_state == 2): fail closed without calling lv_stop. */
+    codec_state = 5u; lv_audio_state = 2u;
+    const uint32_t lv_stops_5 = lv_stop_calls, skips_5 = query_status().skipped;
+    fx_z502_rec_beep_start_cmd(7u, 0u, 0u, 0u);
+    assert(lv_stop_calls == lv_stops_5 && query_status().skipped == skips_5 + 1u);
+    codec_state = 1u; lv_audio_state = 0u;
 
     /* Any unpatched route or unmapped RAM reports ready=0 and refuses ops. */
     live_ptr_site = Z502_RECBEEP_SLOT_PTR_STOCK;

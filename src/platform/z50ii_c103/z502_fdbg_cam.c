@@ -6,6 +6,7 @@
 #include "fenestra_memory.h"
 #include "../common/port_state.h"
 #include "../common/port_card_dma.h"
+#include "card_port_generated_data.h"
 
 extern Z502FdbgState *fx_z502_fdbg_state(FxPortState *s);
 extern int fx_z502_dev_mode_on(FxPortState *s);
@@ -99,11 +100,21 @@ static uint32_t cam_hot_lst(void *ctx, uint32_t offset, uint8_t *out, uint32_t o
                             uint32_t *out_count, uint32_t *has_more) {
     return fx_z502_hot_list((FxPortState *)ctx, offset, out, out_cap, out_count, has_more);
 }
+static uint32_t cam_mkdir(void *ctx, const char *path) {
+    (void)ctx;
+#ifdef FX_PORT_SF_MKDIR
+    return ((uint32_t (*)(const char *))(uintptr_t)FX_PORT_SF_MKDIR)(path);
+#else
+    (void)path;
+    return 1u;
+#endif
+}
 static void cam_fill_io(Z502FdbgIO *io) {
     *io = (Z502FdbgIO){
         cam_open, cam_read, cam_write, cam_close, cam_unlink, cam_rename,
         cam_dir_open, cam_dir_next, cam_dir_close, cam_drive, cam_dev_mode,
         cam_mounted, cam_payload_limit, cam_hot_req, cam_hot_stat, cam_hot_lst,
+        cam_mkdir,
     };
 }
 
