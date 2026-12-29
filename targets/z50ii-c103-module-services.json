@@ -405,6 +405,12 @@
       "before": "0x9400006a",
       "link": true,
       "symbol": "fx_z502_imenu_draw"
+    },
+    {
+      "site": "0x4040bf20",
+      "before": "0x97ff6735",
+      "link": true,
+      "symbol": "fx_z502_imenu_event"
     }
   ],
   "grid": {
@@ -828,12 +834,16 @@
     "mark_fn": "0x403ff3a4",
     "text_fn": "0x403ff35c",
     "surface_fn": "0x4039de18",
+    "event_fn": "0x403e5bf4",
     "state": "0xa02841f20",
     "cursor": "0xa0344b4d8",
     "widgets": "0xa0344b0e0",
     "surface": "0xa0344b0a8",
     "surface_fixed": "0xa0344b0d0",
     "page_stack": "0xa033f8e18",
+    "event": "0xa033414c8",
+    "mode": "0xa0343dc48",
+    "movie": "0xa03413bd8",
     "screen": 89,
     "page": 1640,
     "page_lcd": 1565,

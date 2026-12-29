@@ -27,8 +27,8 @@ const uint32_t fx_z502_imenu_title = 4321u;
 
 /* ---- the camera ---- */
 #define P(x) ((uint64_t)(uintptr_t)&(x))
-static uint32_t menu_state[2], cursor, surface_fixed, key_route, draw_route, layer_route;
-static uint8_t shooting = 1;
+static uint32_t menu_state[2], cursor, surface_fixed, key_route, draw_route, layer_route, event_route, mode, event[98];
+static uint8_t shooting = 1, movie;
 static uint32_t live_page = 0x061c0005u, grid_page = 0x06680005u, strip_page = 0x06640005u;
 static uint64_t pages[3], stack_at;
 static struct { uint32_t size, room, count, none; uint64_t list; } stack;
@@ -40,7 +40,8 @@ static const struct { uint64_t at; const void *p; size_t n; } map[] = {
     {Z502_IMENU_STATE, menu_state, sizeof menu_state}, {Z502_IMENU_CURSOR, &cursor, 4}, {Z63_DS_SHOOTING_SCREEN, &shooting, 1},
     {Z502_IMENU_PAGE_STACK, &stack_at, 8}, {Z502_IMENU_WIDGETS, &widgets_at, 8}, {Z502_IMENU_SURFACE, surface, sizeof surface},
     {Z502_IMENU_SURFACE_FIXED, &surface_fixed, 4}, {Z502_IMENU_KEY_SITE, &key_route, 4}, {Z502_IMENU_DRAW_SITE, &draw_route, 4},
-    {Z63_LAYER_SWITCH_SITE, &layer_route, 4},
+    {Z63_LAYER_SWITCH_SITE, &layer_route, 4}, {Z502_IMENU_EVENT_SITE, &event_route, 4}, {Z502_IMENU_MODE, &mode, 4},
+    {Z502_IMENU_EVENT, event, sizeof event}, {Z502_IMENU_MOVIE, &movie, 1},
 };
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t n)
 {
@@ -75,6 +76,11 @@ static void *stock_widget(uint32_t number, uint64_t at)
 }
 static void stock_mark(void *w, uint32_t on) { ((uint32_t *)w)[1] = on; }
 static uint32_t stock_text(void *w, uint32_t source, uint32_t text) { assert(w == &title && source == 2); title.text = text; return 1; }
+static uint32_t stock_events, got[4];
+static void stock_event(uint32_t kind, uint32_t a, uint32_t b, uint32_t c)
+{
+    ++stock_events; got[0] = kind; got[1] = a; got[2] = b; got[3] = c;
+}
 uintptr_t fx_test_stock(uint64_t at)
 {
     switch (at) {
@@ -84,6 +90,7 @@ uintptr_t fx_test_stock(uint64_t at)
     case Z502_IMENU_WIDGET_FN: return (uintptr_t)stock_widget;
     case Z502_IMENU_MARK_FN: return (uintptr_t)stock_mark;
     case Z502_IMENU_TEXT_FN: return (uintptr_t)stock_text;
+    case Z502_IMENU_EVENT_FN: return (uintptr_t)stock_event;
     default: assert(0); return 0;
     }
 }
@@ -180,6 +187,105 @@ static uint32_t key(uint32_t k)     /* 0: the firmware got it, else what the row
 static void open_menu(void) { menu_state[0] = 0; menu_state[1] = 0x59; stack.count = 2; cursor = 0; fx_z502_imenu_draw(); flip(1); }
 static void close_menu(void) { stack.count = 1; }
 
+/* The camera's own keys: what is pressed now, all three words. 1: the firmware saw the Picture Control button in it */
+static uint32_t raw[3];
+static uint32_t press(uint32_t a, uint32_t b, uint32_t c)
+{
+    const uint32_t to[3] = {a, b, c}, seen = stock_events;
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t changed = to[i] ^ raw[i], word[5] = {to[i], raw[i], changed, changed & to[i], changed & raw[i]};
+        memcpy(event + 2 + 5 * i, word, sizeof word);
+        raw[i] = to[i];
+    }
+    fx_z502_imenu_event(11, a, b, c);
+    assert(stock_events == seen + 1 && got[0] == 11 && got[1] == a && got[3] == c && (got[2] | 0x800u) == (b | 0x800u));
+    assert(event[2] == a && event[12] == c && (event[7] | 0x800u) == (b | 0x800u) && event[7] == got[2]);
+    uint32_t any = got[2];
+    for (uint32_t i = 7; i < 12; ++i) any |= event[i];
+    return any >> 11 & 1u;
+}
+static FxResult button_use(uint32_t use) { return dispatch(FX_RESOURCE_CALL, 5, FX_IMENU_ROW_BUTTON, &use, sizeof use, 0); }
+static uint32_t chosen(uint32_t active)         /* 99: nothing */
+{
+    const FxImenuRowReply r = ask_for(active, 0);
+    return r.flags & FX_IMENU_ROW_CHOSEN ? r.item : 99u;
+}
+static void blank_screen(void)                  /* the shooting screen has nothing at the place of the row */
+{
+    memset(clean_a, 0, sizeof clean_a);
+    restore();
+}
+
+/* The Picture Control button on the shooting screen */
+static void run_button(const RowPlace *p)
+{
+    screen(p); blank_screen(); close_menu(); front = 0; mode = 0;
+    menu_state[0] = 3; menu_state[1] = 0xf3;
+    assert(dispatch(FX_RESOURCE_ATTACH, 5, 0, 0, 0, 0) == FX_OK && list(4, 2, 0, 4) == FX_OK);
+    /* not asked for: the firmware gets all of it, press and release */
+    assert(press(0x200, 0x800, 0) && press(0x200, 0, 0) && chosen(2) == 99);
+    assert(button_use(2) == FX_BOUNDS && dispatch(FX_RESOURCE_CALL, 5, FX_IMENU_ROW_BUTTON, &mode, 3, 0) == FX_ARGUMENT);
+    event_route = Z502_IMENU_EVENT_STOCK; assert(button_use(1) == FX_CAPABILITY); event_route = 0x97000000u;
+    assert(press(0, 0x800, 0) && press(0, 0, 0) && button_use(1) == FX_OK);
+
+    /* a press: the next item when it is let go, its name for a moment, and other keys as they are */
+    assert(!press(0x200, 0x4800, 9)); assert(got[2] == 0x4000 && event[7] == 0x4000 && event[10] == 0x4000);
+    fx_z502_imenu_row_tick(); assert(chosen(2) == 99 && !row_there());
+    assert(!press(0x200, 0x4000, 9) && !event[9] && !event[11] && chosen(2) == 99);
+    fx_z502_imenu_row_tick(); assert(row_there() && !row_marked() && !strcmp(shown.name, "Item 3"));
+    wait_ms(SETTLE_MS); assert(chosen(2) == 3 && chosen(3) == 99);
+    for (int i = 0; i < 9; ++i) { flip(i % 3); assert(row_there()); }
+    wait_ms(POP_MS); fx_z502_imenu_row_tick(); assert(!row_there() && clean(0) && clean(1) && clean(2) && !atomic_load(&painted));
+    assert(!press(0, 0, 0));
+
+    /* quickly one after the other: only the last, past the end to "Off" */
+    for (int i = 0; i < 2; ++i) { assert(!press(0, 0x800, 0)); wait_ms(60); assert(!press(0, 0, 0)); wait_ms(60); assert(chosen(3) == 99); }
+    wait_ms(100); assert(chosen(3) == 1); assert(chosen(1) == 99);
+
+    /* held: off while it is still down, once, and nothing when it is let go; the same again: back */
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t was = i ? 0 : 1;
+        assert(!press(0, 0x800, 0)); wait_ms(HOLD_MS - 10); fx_z502_imenu_row_tick(); assert(chosen(was) == 99);
+        wait_ms(20); fx_z502_imenu_row_tick(); assert(chosen(was) == 1 - was);
+        wait_ms(2000); fx_z502_imenu_row_tick(); assert(chosen(1 - was) == 99);
+        assert(!press(0, 0, 0)); wait_ms(400); assert(chosen(1 - was) == 99);
+    }
+    /* with another key pressed and let go in between */
+    assert(!press(0, 0x800, 0) && !press(0x4000, 0x800, 0) && got[1] == 0x4000 && !press(0, 0x800, 0) && !press(0, 0, 0));
+    wait_ms(200); assert(chosen(1) == 2 && chosen(2) == 99);
+
+    /* not while the shutter button is down, and not half: half is still framing */
+    assert(!press(0xc0, 0x800, 0) && !press(0xc0, 0, 0)); wait_ms(700); fx_z502_imenu_row_tick(); assert(chosen(2) == 99);
+    assert(!press(0x80, 0x800, 0) && !press(0x80, 0, 0) && !press(0, 0, 0)); wait_ms(200); assert(chosen(2) == 3 && chosen(3) == 99);
+
+    /* everywhere else it is the camera's: the screen is off or a menu has the keys, video, a page above, the switch */
+    mode = 4; assert(press(0, 0x800, 0)); mode = 0; assert(press(0, 0, 0));        /* and so is its release */
+    shooting = 0; assert(press(0, 0x800, 0) && press(0, 0, 0)); shooting = 1;
+    movie = 1; assert(press(0, 0x800, 0) && press(0, 0, 0)); movie = 0;
+    stack.count = 2; assert(press(0, 0x800, 0) && press(0, 0, 0)); stack.count = 1;
+    master = 0; assert(press(0, 0x800, 0) && press(0, 0, 0)); master = 1;
+    stack_at = 0x50000000u; assert(press(0, 0x800, 0) && press(0, 0, 0)); stack_at = P(stack);
+    wait_ms(700); fx_z502_imenu_row_tick(); assert(chosen(3) == 99);
+    /* an event that is not the one in memory is left alone */
+    { const uint32_t n = stock_events; press(0, 0, 0); event[7] = 1; fx_z502_imenu_event(11, 0, 0x800, 0); assert(stock_events == n + 2 && got[2] == 0x800 && atomic_load(&button) == UP); }
+    /* it went down as ours: the camera does not see the release either, whatever has happened in between */
+    assert(!press(0, 0x800, 0)); mode = 4; shooting = 0; assert(!press(0, 0, 0)); mode = 0; shooting = 1;
+    wait_ms(200); assert(chosen(3) == 0 && chosen(0) == 99);
+    assert(!press(0, 0x800, 0) && button_use(0) == FX_OK && !press(0, 0, 0)); wait_ms(200); assert(chosen(0) == 1);
+    assert(press(0, 0x800, 0) && press(0, 0, 0) && button_use(1) == FX_OK);
+
+    /* the i menu is opened while the name is shown: its own row there, and nothing on the shooting screen afterwards */
+    assert(!press(0, 0x800, 0) && !press(0, 0, 0)); fx_z502_imenu_row_tick(); assert(row_there());
+    stack.count = 2; fx_z502_imenu_row_tick(); assert(!row_there());
+    stack.count = 1; wait_ms(POP_MS); fx_z502_imenu_row_tick(); assert(!row_there() && clean(0) && clean(1) && clean(2));
+
+    /* nothing to choose from; the end while it is down */
+    assert(list(1, 0, 0, 1) == FX_OK && press(0, 0x800, 0) && press(0, 0, 0));
+    assert(list(3, 0, 0, 3) == FX_OK && !press(0, 0x800, 0));
+    assert(dispatch(FX_RESOURCE_DETACH, 5, 0, 0, 0, 0) == FX_OK && !press(0, 0, 0) && press(0, 0x800, 0) && press(0, 0, 0));
+    fx_z502_imenu_row_tick(); assert(!row_there() && !atomic_load(&painted));
+}
+
 static void camera(void)
 {
     pages[0] = P(live_page); pages[1] = P(grid_page); pages[2] = P(strip_page);
@@ -187,7 +293,7 @@ static void camera(void)
     title_entry[0] = P(title.number); records[0][0] = P(title_entry);
     for (uint32_t i = 0; i < 12; ++i) { cell[i].number = 100 + i; cell_entry[i][1] = P(cell[i].number); records[i + 1][0] = P(cell_entry[i]); }
     screen_of[1] = P(records); widgets_at = P(screen_of);
-    key_route = draw_route = 0x97000000u; layer_route = 0x17000000u;
+    key_route = draw_route = event_route = 0x97000000u; layer_route = 0x17000000u;
 }
 
 static void run(void)
@@ -427,6 +533,7 @@ int main(void)
     screen(&row_screen); run();
     change(&row_finder, &row_screen); change(&row_screen, &row_finder);
     no_flicker(&row_finder); no_flicker(&row_screen);
+    run_button(&row_finder); run_button(&row_screen);
     not_the_menu();
     quick(&row_finder); quick(&row_screen);
     puts("i menu row: OK");

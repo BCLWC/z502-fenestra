@@ -1328,20 +1328,22 @@ def _z50ii_imenu_row_defines(spec, original=None):
     """Bind the third row of the photo i menu: key lookup, drawing of the two rows, and what they work with."""
     row = spec['imenu_row']
     routes = {r['symbol']: r for r in spec['routes'] if r['symbol'].startswith('fx_z502_imenu_')}
-    if len([r for r in spec['routes'] if r['symbol'].startswith('fx_z502_imenu_')]) != 2 or \
-            set(routes) != {'fx_z502_imenu_key', 'fx_z502_imenu_draw'}:
+    if len([r for r in spec['routes'] if r['symbol'].startswith('fx_z502_imenu_')]) != 3 or \
+            set(routes) != {'fx_z502_imenu_key', 'fx_z502_imenu_draw', 'fx_z502_imenu_event'}:
         raise ValueError('unexpected i menu row routes')
     values = {
         'key_fn': 0x4045afdc, 'draw_fn': 0x404d9ce4, 'widget_fn': 0x403a44e0, 'mark_fn': 0x403ff3a4,
         'text_fn': 0x403ff35c, 'surface_fn': 0x4039de18, 'state': 0xa02841f20, 'cursor': 0xa0344b4d8,
         'widgets': 0xa0344b0e0, 'surface': 0xa0344b0a8, 'surface_fixed': 0xa0344b0d0,
+        'event_fn': 0x403e5bf4, 'event': 0xa033414c8, 'mode': 0xa0343dc48, 'movie': 0xa03413bd8,
         'page_stack': 0xa033f8e18, 'screen': 0x59, 'page': 0x668, 'page_lcd': 0x61d,
         'lcd_width': 720, 'lcd_height': 480,
     }
     if set(row) != set(values) or any(type(v) not in (int, str) or int(str(v), 0) != values[k] for k, v in row.items()):
         raise ValueError('invalid i menu row profile')
     defines = [f'Z502_IMENU_{k.upper()}={v:#x}' for k, v in values.items()]
-    for name, site, target in (('KEY', 0x40457f40, values['key_fn']), ('DRAW', 0x404d9b3c, values['draw_fn'])):
+    for name, site, target in (('KEY', 0x40457f40, values['key_fn']), ('DRAW', 0x404d9b3c, values['draw_fn']),
+                               ('EVENT', 0x4040bf20, values['event_fn'])):
         r = routes['fx_z502_imenu_' + name.lower()]
         word = 0x94000000 | (((target - site) >> 2) & 0x03ffffff)
         if int(r['site'], 0) != site or int(r['before'], 0) != word or not r.get('link') or r.get('call_gate'):
@@ -1365,6 +1367,11 @@ def _z50ii_imenu_row_defines(spec, original=None):
         (0x403e3464, 44, 'df23de132c1d6509de475dd9837eba623af8a03103fb6dee8da0922236e0e0a9'),  # page on top
         (0x403f27b8, 44, 'f348ab6034fdce143ed13186dedf135e24c714c628e6200c31ec5b6e77e5741b'),  # last entry of a stack
         (0x404fa9f8, 148, '31a92d03f435a37578e11230d073eb6408abc9c00d2e279264929eacd39e8604'),  # which table of pages: viewfinder or rear screen
+        (0x4040bee0, 220, 'd315505ccad209f73b2673b87630938db7027ba0a2059de425c7247db1c2a259'),  # gives a new event of the keys to everything that looks at them
+        (0x403e5bf4, 16, '065af3c5bf383b26b3ed9e38f3353c899bfa6f7923381b115cd44a27edf88662'),  # the first of these: three words of what is pressed now
+        (0x40d29428, 28, '7a44c8a4233eac16e924113f7d6d3f23bcc105e012ef15ea80076a6177c0e1f0'),  # a word of an event: now, before, changed, pressed, released
+        (0x40d29824, 72, '4ce245d2a4b70125ec8b36364c0e52b52c3e7a7e9d1fb7f2df1996966449bd91'),  # makes the event; what was pressed before is kept elsewhere
+        (0x4046ce4c, 24, 'b8ba54fbdaed1e5f90fd9425f5b80cfe2079b16af6fd7a4e504b19a6d8a606a7'),  # 0: the shooting screen has the keys
         (0x429cae8c, 8, '9b93a45bacba78324261585d594ad2bf5a95d64d089b2083339540dafd6f7c6c'),  # the i menu's page on the rear screen
         (0x429cb27c, 8, '129bba3ba7f3514d9b4e6e1d8cb9af1e27d791093f18359db255b10d0ebedbf5'),  # the i menu's page in the viewfinder
     )
