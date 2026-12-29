@@ -82,6 +82,7 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
         {"camera.video.quality", 2u, FX_Z63_MS_H265_RATE},
         {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
         {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
+        {"camera.motion.gyro", 1u, FX_Z502_MS_GYRO},
 #else
         {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
 #endif

@@ -1,0 +1,52 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "gyro",
+  "routes": [
+    {
+      "site": "0x40c8b450",
+      "before": "0x94000400",
+      "link": true,
+      "symbol": "fx_z502_gyro_imu_poll"
+    },
+    {
+      "site": "0x402e2ca8",
+      "before": "0x97ffff7e",
+      "link": true,
+      "symbol": "fx_z502_gyro_file_open"
+    },
+    {
+      "site": "0x402e2f58",
+      "before": "0x97fffed2",
+      "link": true,
+      "symbol": "fx_z502_gyro_file_open"
+    },
+    {
+      "site": "0x40cf1060",
+      "before": "0x94000123",
+      "link": true,
+      "symbol": "fx_z502_gyro_movie_stop"
+    }
+  ],
+  "section": {
+    "gyro": {
+      "imu_i2c_handle": "0xa02f5fd70",
+      "imu_is_icm": "0xa02f5fd74",
+      "movie_rec_state": "0xa047746b4",
+      "imu_stock_read": "0x40c8c450",
+      "imu_write_reg": "0x40c8e158",
+      "i2c_lock": "0x40ca7978",
+      "i2c_xfer": "0x40ca7b38",
+      "i2c_unlock": "0x40ca7a60",
+      "file_dispatch": "0x402e2aa0",
+      "card_open": "0x402e2c60",
+      "card_creat": "0x402e2f18",
+      "card_read": "0x402e2d60",
+      "card_write": "0x402e2dcc",
+      "card_close": "0x402e2cc0",
+      "card_seek64": "0x402e2ea8",
+      "card_unlink": "0x402e2fbc",
+      "tkhd_writer": "0x40cf14ec"
+    }
+  }
+}

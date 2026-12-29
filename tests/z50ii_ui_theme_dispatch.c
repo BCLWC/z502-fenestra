@@ -14,7 +14,8 @@
 SVC(z63_language); SVC(z63_grid); SVC(z63_power_status); SVC(z63_orientation);
 SVC(z63_highlight); SVC(z63_module_memory); SVC(z502_wav_shutter);
 SVC(z502_color_lut); SVC(z63_h265_rate); SVC(z502_raw_precapture);
-SVC(z502_af_models); SVC(z502_rec_beep); SVC(z63_display_scene); SVC(z502_imenu_row);
+SVC(z502_af_models); SVC(z502_rec_beep); SVC(z63_display_scene); SVC(z502_imenu_row); SVC(z502_gyro);
+void fx_z63_grid_tick(void) {}
 void fx_z502_wav_shutter_tick(void) {}
 void fx_lut_live_tick(void) {}
 void fx_z502_h265_tick(void) {}
@@ -22,6 +23,7 @@ void fx_z502_raw_precapture_tick(void) {}
 void fx_z502_af_models_tick(void) {}
 void fx_z502_rec_beep_tick(void) {}
 void fx_z502_imenu_row_tick(void) {}
+void fx_z502_gyro_tick(void) {}
 void fx_z63_display_scene_stop_all(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 uint32_t fx_z502_theme_colour(uint32_t number);

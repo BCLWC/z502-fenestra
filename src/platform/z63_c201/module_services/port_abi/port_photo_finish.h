@@ -58,7 +58,9 @@ enum {
     FX_PHOTO_READ = 4,
     FX_PHOTO_WRITE = 5,
     /* FxPhotoDone: the picture goes on. FX_STALE: the lease had already ended. */
-    FX_PHOTO_DONE = 6
+    FX_PHOTO_DONE = 6,
+    /* no data. FX_OK: reply is FxPhotoTime (valid=0 if camera RTC inactive or unreadable). */
+    FX_PHOTO_TIME = 7
 };
 
 /* FxPhotoRegister.order: what works on colour as the camera made it comes first, what belongs to the film last */
@@ -106,6 +108,17 @@ typedef struct {
     uint32_t changed;                    /* 0 or 1: 1 sets FX_PHOTO_CHANGED for the modules that follow */
 } FxPhotoDone;
 
+typedef struct {
+    uint16_t year;                       /* 2000..2099 */
+    uint8_t  month;                      /* 1..12 */
+    uint8_t  day;                        /* 1..31 */
+    uint8_t  hour;                       /* 0..23 */
+    uint8_t  minute;                     /* 0..59 */
+    uint8_t  second;                     /* 0..59 */
+    uint8_t  valid;                      /* 1 when camera RTC is active and readable, else 0 */
+    uint32_t reserved[2];                /* always 0 */
+} FxPhotoTime;
+
 /* ---- */
 #define FX_PHOTO_LOG_BINDING "camera.photo.log"
 #define FX_PHOTO_LOG_VERSION 1u
@@ -121,5 +134,6 @@ _Static_assert(sizeof(FxPhotoRegister) == 16u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoPicture) == 48u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoRows) == 40u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoDone) == 8u, "camera.photo.finish v1");
+_Static_assert(sizeof(FxPhotoTime) == 16u, "camera.photo.finish v1 time");
 _Static_assert(sizeof(FxPhotoLog) == 8u, "camera.photo.log v1");
 #endif

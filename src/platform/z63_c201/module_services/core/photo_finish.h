@@ -40,4 +40,5 @@ uint32_t fx_photo_log_place(void);           /* the same for the tone */
 uint32_t fx_photo_ms(void);
 int fx_photo_wait(void);                     /* about 1 ms, on the photo task; 0: it cannot wait */
 void fx_photo_sync(void *memory, uint64_t bytes);     /* the CPU's cache and what the hardware reads and wrote agree */
+int fx_photo_time(FxPhotoTime *out);         /* local camera RTC date/time; 0 when unavailable */
 #endif

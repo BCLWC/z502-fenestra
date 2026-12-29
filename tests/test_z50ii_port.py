@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 20)
+        self.assertEqual(len(files), 21)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -114,8 +114,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 3 + 6 + 6)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 77)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 3 + 6 + 6 + 4 + 1)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 82)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -134,7 +134,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
                                          'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_',
-                                         'fx_z502_batt_', 'fx_z502_theme_')):
+                                         'fx_z502_batt_', 'fx_z502_theme_', 'fx_z502_gyro_', 'fx_z502_photo_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -411,6 +411,31 @@ class Z50IIPortContractTests(unittest.TestCase):
                 self.assertGreater(row15[3], 0)  # left nub
                 self.assertGreater(max(row15[10:50]), 0)  # glyph or pill fill
 
+    def test_gyro_route_contract(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defs = dict(item.split('=', 1) for item in bcf._z50ii_gyro_defines(spec))
+        self.assertIn('0x40c8b450', defs['Z502_GYRO_IMU_SITE'])
+        self.assertIn('0x402e2ca8', defs['Z502_GYRO_OPEN_SITE'])
+        self.assertIn('0x402e2f58', defs['Z502_GYRO_CREAT_SITE'])
+        self.assertIn('0x40cf1060', defs['Z502_GYRO_STOP_SITE'])
+        self.assertIn('0xa02f5fd70', defs['Z502_GYRO_IMU_I2C_HANDLE'])
+        self.assertIn('0xa02f5fd74', defs['Z502_GYRO_IMU_IS_ICM'])
+        idx = next(i for i, r in enumerate(spec['routes']) if r['symbol'] == 'fx_z502_gyro_imu_poll')
+        for change in ('missing', 'duplicate', 'link', 'before', 'call_gate'):
+            bad = copy.deepcopy(spec)
+            if change == 'missing':
+                bad['routes'].pop(idx)
+            elif change == 'duplicate':
+                bad['routes'].append(spec['routes'][idx])
+            elif change == 'link':
+                bad['routes'][idx]['link'] = False
+            elif change == 'before':
+                bad['routes'][idx]['before'] = '0xd503201f'
+            else:
+                bad['routes'][idx]['call_gate'] = True
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bcf._z50ii_gyro_defines(bad)
+
     def test_rec_beep_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
         defs = dict(item.split('=', 1) for item in bcf._z50ii_rec_beep_defines(spec))
@@ -571,13 +596,42 @@ class Z50IIPortContractTests(unittest.TestCase):
                     bcf._z50ii_raw_precapture_defines(spec, bytes(changed))
                 changed[addr - BASE] ^= 1
 
+    def test_photo_finish_is_primary_only(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        slots = {r['slot']: r for r in z502_specs.load_z50ii_service_registry(ROOT)['services']}
+        self.assertEqual(slots[11]['status'], 'active')
+        self.assertEqual(slots[12]['status'], 'reserved')
+        self.assertIn('FX_Z502_PHOTO_FINISH=1', bcf._z50ii_photo_finish_defines(spec))
+        for field in ('site', 'symbol', 'before', 'link', 'duplicate', 'drive'):
+            bad = copy.deepcopy(spec)
+            item = next(r for r in bad['routes'] if r['symbol'] == 'fx_z502_photo_finish_gate')
+            if field == 'duplicate':
+                bad['routes'].append(dict(item, symbol='other'))
+            elif field == 'drive':
+                bad['photo_finish']['drive'] = '0x1000'
+            else:
+                item[field] = False if field == 'link' else '0x1000'
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                bcf._z50ii_photo_finish_defines(bad)
+        if _z50ii_fw_path() is None:
+            return
+        from z50ii_photo_finish import CONTEXT
+        _, data = load('z50ii-c103', _z50ii_fw_path())
+        bcf._z50ii_photo_finish_defines(spec, data)
+        changed = bytearray(data)
+        for start, _, _ in CONTEXT:
+            changed[start - BASE] ^= 1
+            with self.subTest(site=hex(start)), self.assertRaisesRegex(ValueError, 'preimage mismatch'):
+                bcf._z50ii_photo_finish_defines(spec, changed)
+            changed[start - BASE] ^= 1
+
     def test_module_service_routes_match_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 77)
+        self.assertEqual(len(routes), 82)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -756,7 +810,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['status'], 'active')
         self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 77)
+        self.assertEqual(len(assembled['routes']), 82)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

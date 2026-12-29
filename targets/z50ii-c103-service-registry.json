@@ -98,7 +98,8 @@
       "version": 1,
       "symbol": "fx_z63_photo_finish_service",
       "header": "port_photo_finish.h",
-      "status": "reserved"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/photo_finish.json"
     },
     {
       "slot": 12,
@@ -197,6 +198,15 @@
       "header": "port_imenu_row.h",
       "status": "in_progress",
       "spec": "targets/z50ii_c103/services/imenu_row.json"
+    },
+    {
+      "slot": 23,
+      "binding": "camera.motion.gyro",
+      "version": 1,
+      "symbol": "fx_z502_gyro_service",
+      "header": "port_gyro.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/gyro.json"
     }
   ]
 }

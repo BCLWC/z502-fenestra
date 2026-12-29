@@ -27,6 +27,7 @@ from platform_profiles import (
 from toolchain import resolve_cross_tool
 from z50ii_service_specs import load_z50ii_module_services_spec
 from z50ii_ui_theme import ui_theme_defines as _z50ii_ui_theme_defines
+from z50ii_photo_finish import photo_finish_defines as _z50ii_photo_finish_defines
 
 PAGE = 4096
 PORT_MAGIC = 0x31504e46
@@ -1454,6 +1455,78 @@ def _z50ii_battery_hud_defines(spec, original=None):
     ]
 
 
+def _z50ii_gyro_defines(spec, original=None):
+    """Bind ICM-42605 200 Hz gyroscope hooks and hardware-verified I2C/card/movie anchors."""
+    cfg = spec['gyro']
+    ram_keys = ('imu_i2c_handle', 'imu_is_icm', 'movie_rec_state')
+    code_keys = (
+        'imu_stock_read', 'imu_write_reg', 'i2c_lock', 'i2c_xfer', 'i2c_unlock',
+        'file_dispatch', 'card_open', 'card_creat', 'card_read', 'card_write',
+        'card_close', 'card_seek64', 'card_unlink', 'tkhd_writer',
+    )
+    if set(cfg) != set(ram_keys) | set(code_keys):
+        raise ValueError('invalid gyro profile keys')
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    vals = {k: int(str(cfg[k]), 0) for k in cfg}
+    for k in ram_keys:
+        if not (lo <= vals[k] <= hi - 4):
+            raise ValueError(f'invalid gyro RAM address {k}={vals[k]:#x}')
+    for k in code_keys:
+        if vals[k] < BASE or vals[k] % 4 != 0:
+            raise ValueError(f'invalid gyro code address {k}={vals[k]:#x}')
+
+    routes = [r for r in spec['routes'] if r['symbol'].startswith('fx_z502_gyro_')]
+    expected = {
+        0x40c8b450: ('fx_z502_gyro_imu_poll', vals['imu_stock_read']),
+        0x402e2ca8: ('fx_z502_gyro_file_open', vals['file_dispatch']),
+        0x402e2f58: ('fx_z502_gyro_file_open', vals['file_dispatch']),
+        0x40cf1060: ('fx_z502_gyro_movie_stop', vals['tkhd_writer']),
+    }
+    if len(routes) != len(expected):
+        raise ValueError('unexpected gyro route count')
+    seen = set()
+    words = {}
+    for r in routes:
+        site = int(r['site'], 0)
+        if site not in expected or site in seen:
+            raise ValueError(f'unexpected gyro site {site:#x}')
+        seen.add(site)
+        sym, target = expected[site]
+        word = 0x94000000 | (((target - site) >> 2) & 0x03ffffff)
+        if r['symbol'] != sym or int(r['before'], 0) != word or not r.get('link') or r.get('call_gate'):
+            raise ValueError(f'invalid gyro route at {site:#x}')
+        if original is not None and original[site - BASE:site - BASE + 4] != word.to_bytes(4, 'little'):
+            raise ValueError(f'gyro preimage mismatch at {site:#x}')
+        words[site] = word
+    return [
+        f'Z502_GYRO_IMU_SITE=UINT64_C(0x40c8b450)',
+        f'Z502_GYRO_IMU_STOCK=UINT32_C({words[0x40c8b450]:#x})',
+        f'Z502_GYRO_OPEN_SITE=UINT64_C(0x402e2ca8)',
+        f'Z502_GYRO_OPEN_STOCK=UINT32_C({words[0x402e2ca8]:#x})',
+        f'Z502_GYRO_CREAT_SITE=UINT64_C(0x402e2f58)',
+        f'Z502_GYRO_CREAT_STOCK=UINT32_C({words[0x402e2f58]:#x})',
+        f'Z502_GYRO_STOP_SITE=UINT64_C(0x40cf1060)',
+        f'Z502_GYRO_STOP_STOCK=UINT32_C({words[0x40cf1060]:#x})',
+        f'Z502_GYRO_IMU_I2C_HANDLE=UINT64_C({vals["imu_i2c_handle"]:#x})',
+        f'Z502_GYRO_IMU_IS_ICM=UINT64_C({vals["imu_is_icm"]:#x})',
+        f'Z502_GYRO_MOVIE_REC_STATE=UINT64_C({vals["movie_rec_state"]:#x})',
+        f'Z502_GYRO_IMU_STOCK_READ=UINT64_C({vals["imu_stock_read"]:#x})',
+        f'Z502_GYRO_IMU_WRITE_REG=UINT64_C({vals["imu_write_reg"]:#x})',
+        f'Z502_GYRO_I2C_LOCK=UINT64_C({vals["i2c_lock"]:#x})',
+        f'Z502_GYRO_I2C_XFER=UINT64_C({vals["i2c_xfer"]:#x})',
+        f'Z502_GYRO_I2C_UNLOCK=UINT64_C({vals["i2c_unlock"]:#x})',
+        f'Z502_GYRO_FILE_DISPATCH=UINT64_C({vals["file_dispatch"]:#x})',
+        f'Z502_GYRO_CARD_OPEN=UINT64_C({vals["card_open"]:#x})',
+        f'Z502_GYRO_CARD_CREAT=UINT64_C({vals["card_creat"]:#x})',
+        f'Z502_GYRO_CARD_READ=UINT64_C({vals["card_read"]:#x})',
+        f'Z502_GYRO_CARD_WRITE=UINT64_C({vals["card_write"]:#x})',
+        f'Z502_GYRO_CARD_CLOSE=UINT64_C({vals["card_close"]:#x})',
+        f'Z502_GYRO_CARD_SEEK64=UINT64_C({vals["card_seek64"]:#x})',
+        f'Z502_GYRO_CARD_UNLINK=UINT64_C({vals["card_unlink"]:#x})',
+        f'Z502_GYRO_TKHD_WRITER=UINT64_C({vals["tkhd_writer"]:#x})',
+    ]
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1477,12 +1550,14 @@ def _load_module_service_routes(target, original):
         _z50ii_wav_shutter_defines(spec, original)
         _z50ii_rec_beep_defines(spec, original)
         _z50ii_ui_theme_defines(spec, original)
+        _z50ii_photo_finish_defines(spec, original)
         _z50ii_h265_quality_defines(spec, original)
         _z50ii_raw_precapture_defines(spec, original)
         _z50ii_af_models_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
         _z50ii_imenu_row_defines(spec, original)
         _z50ii_battery_hud_defines(spec, original)
+        _z50ii_gyro_defines(spec, original)
     return out
 
 
@@ -1723,12 +1798,14 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_wav_shutter_defines(spec, original))
         port_defines.extend(_z50ii_rec_beep_defines(spec, original))
         port_defines.extend(_z50ii_ui_theme_defines(spec, original))
+        port_defines.extend(_z50ii_photo_finish_defines(spec, original))
         port_defines.extend(_z50ii_h265_quality_defines(spec, original))
         port_defines.extend(_z50ii_raw_precapture_defines(spec, original))
         port_defines.extend(_z50ii_af_models_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
         port_defines.extend(_z50ii_imenu_row_defines(spec, original))
         port_defines.extend(_z50ii_battery_hud_defines(spec, original))
+        port_defines.extend(_z50ii_gyro_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1878,7 +1955,12 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/wav_shutter.c',
         'src/platform/z63_c201/module_services/rec_beep.c',
         'src/platform/z63_c201/module_services/rec_beep_pcm.c',
+        'src/platform/z63_c201/module_services/gyro_z50ii.c',
+        'src/platform/z63_c201/module_services/gyro_cal.c',
+        'src/platform/z63_c201/module_services/gyro_embed.c',
         'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
+        'src/platform/z50ii_c103/z50ii_photo_finish.c',
+        'src/platform/z63_c201/module_services/core/photo_finish.c',
         'src/platform/z63_c201/module_services/core/ui_theme.c',
         'src/platform/z63_c201/module_services/core/ui_theme_assets.c',
         'src/platform/z63_c201/module_services/rewrite/h265_quality/src/z502_quality.c',
