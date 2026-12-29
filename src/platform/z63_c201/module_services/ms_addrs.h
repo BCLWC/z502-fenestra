@@ -182,7 +182,7 @@
 #define Z502_WAV_ENABLE_SETTING     MS_U64(0xa03e7cd88)
 #define Z502_WAV_TYPE_SETTING       MS_U64(0xa03e70d28)
 #define Z502_WAV_SILENT_SETTING     MS_U64(0xa03e70d08)
-#define Z502_WAV_PLAY_FN            MS_U64(0x40e2cc14)
+#define Z502_WAV_PLAY_FN            MS_U64(0x40e2c538)
 #define Z502_WAV_MAX_PCM            MS_U32(196608)
 #define Z502_WAV_DMA_ALIGN          MS_U32(192)
 #endif

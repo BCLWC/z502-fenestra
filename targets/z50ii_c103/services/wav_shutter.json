@@ -11,7 +11,7 @@
       "slot_accessor": "0x40e30064",
       "volume": "0xa03a20254",
       "volume_accessor": "0x40e2dc58",
-      "play_fn": "0x40e2cc14",
+      "play_fn": "0x40e2c538",
       "max_pcm_bytes": 196608,
       "dma_align": 192,
       "dsid_names": "0x44b469a8",

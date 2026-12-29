@@ -758,12 +758,11 @@ def _z50ii_wav_shutter_defines(spec, original=None):
               0xf2a00008 | ((volume >> 16) & 0xffff) << 5,
               0xf2c00008 | ((volume >> 32) & 0xffff) << 5,
               0xf2e00008 | ((volume >> 48) & 0xffff) << 5, 0xb9400100, 0xd65f03c0)
-        # Sound preview entry: two 16/24-byte heap allocations and the 0x04100051 submit.
-        check(play, 0xf81d0ff6, 0xa90153f5, 0xa9027bf3, 0xaa0103f4, 0x2a0003f5, 0x321d07e0,
-              0x2a1f03e1, 0x97fc1140, 0xaa0003f3, 0xb4000333, 0x321c03e0, 0x2a1f03e1,
-              0x97fc113b, 0xaa0003f6, 0xb4000236, 0xd298ed88, 0xb90002d5, 0xf2a81c48,
-              0xf90006d4, 0xf2c00008, 0x52800a20, 0xf2e00008, 0x72a08200, 0xaa1303e1,
-              0xa9002276, 0x940004cf, 0x36000060, 0x320003e0, 0x14000006, 0xaa1603e0)
+        # Direct PCM shutter sound player (play_A): sound_id <= 25, table lookup, msg 0x04100030 submit.
+        check(play, 0xaa0103e8, 0x7100641f, 0x54000248, 0xf81f0ffe, 0xd286a809, 0xf2a87d49,
+              0xf2c00009, 0xf2e00009, 0xaa0803e2, 0xb860d921, 0x9400000c, 0xf84107fe, 0x36000100,
+              0xd2804028, 0xf2a07448, 0xf2c00148, 0xf2e00008, 0x320003e0, 0x39000100, 0xd65f03c0,
+              0x2a1f03e0, 0xd65f03c0)
     return defines
 
 

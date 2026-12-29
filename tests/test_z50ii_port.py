@@ -269,6 +269,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         defs = dict(item.split('=', 1) for item in bcf._z50ii_wav_shutter_defines(spec))
         self.assertEqual(int(defs['Z502_WAV_SLOT_BASE'], 0), 0xa03a20360)
         self.assertEqual(int(defs['Z502_WAV_VOLUME_ADDR'], 0), 0xa03a20254)
+        self.assertEqual(int(defs['Z502_WAV_PLAY_FN'], 0), 0x40e2c538)
         for role, setting in (('enable', 0xa03e7cd88), ('type', 0xa03e70d28), ('silent', 0xa03e70d08)):
             self.assertEqual(int(spec['wav_shutter'][role]['setting'], 0), setting)
             self.assertEqual(int(defs['Z502_WAV_' + role.upper() + '_SETTING'], 0), setting)
@@ -518,7 +519,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         acc, vacc, play = (int(wav[k], 0) for k in ('slot_accessor', 'volume_accessor', 'play_fn'))
         wav_words.extend(range(acc, acc + 0xd0, 4))
         wav_words.extend(range(vacc, vacc + 24, 4))
-        wav_words.extend(range(play, play + 120, 4))
+        wav_words.extend(range(play, play + 22 * 4, 4))
         for role in ('enable', 'type', 'silent'):
             for key in ('property', 'setting'):
                 bad = copy.deepcopy(spec)
