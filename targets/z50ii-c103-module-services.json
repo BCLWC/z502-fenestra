@@ -702,8 +702,8 @@
       ]
     },
     "limits": {
-      "chunk_bytes": 32768,
-      "readback_chunk": 65536,
+      "chunk_bytes": 131072,
+      "readback_chunk": 262144,
       "flush_chunk": 262144,
       "lock_timeout_ms": 2000,
       "busy_timeout_ms": 30000

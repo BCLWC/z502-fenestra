@@ -51,8 +51,7 @@ void fx_afm_step_restore_lock(void)
         const volatile uint8_t *rp = fx_afm.cfg->ops->view(st->rom_va + st->hoff + done, len);
         const volatile uint8_t *wp = fx_afm.cfg->ops->view(ipu.slot_va + st->hoff + done, len);
         if (!rp || !wp) { fault = AF_MODELS_ERR_ROM; break; }
-        volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)wp;
-        for (uint32_t i = 0u; i < len; ++i) dst[i] = rp[i];
+        memcpy((void *)(uintptr_t)wp, (const void *)(uintptr_t)rp, len);
         fx_afm.cfg->ops->flush(ipu.slot_va + st->hoff + done, len);
         fx_afm.flushes++;
         fx_afm.flush_bytes += len;
@@ -192,7 +191,7 @@ static FxResult do_scan(FxServiceReply *a)
         const int32_t dfd = fx_afm.cfg->ops->dir_open(dpath);
         if (dfd < 0) continue;
         fx_afm.last_dirs_ok |= 1u << d;
-        for (uint32_t step = 0u; step < 64u && fx_afm.discovered_count < AF_MODELS_MAX_DISCOVERED; ++step) {
+        for (uint32_t step = 0u; step < 256u && fx_afm.discovered_count < AF_MODELS_MAX_DISCOVERED; ++step) {
             FxAfModelsDirent ent;
             memset(&ent, 0, sizeof(ent));
             if (fx_afm.cfg->ops->dir_next(dfd, &ent) <= 0) break;

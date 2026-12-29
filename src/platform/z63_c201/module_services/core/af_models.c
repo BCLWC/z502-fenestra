@@ -246,8 +246,7 @@ static void step_apply_lock(void)
         if (len > st->plen - done) len = st->plen - done;
         const volatile uint8_t *vp = fx_afm.cfg->ops->view(ipu.slot_va + st->hoff + done, len);
         if (!vp) { fault = AF_MODELS_ERR_POOL; break; }
-        volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)vp;
-        for (uint32_t i = 0u; i < len; ++i) dst[i] = src[done + i];
+        memcpy((void *)(uintptr_t)vp, src + done, len);
         fx_afm.cfg->ops->flush(ipu.slot_va + st->hoff + done, len);
         fx_afm.flushes++;
         fx_afm.flush_bytes += len;

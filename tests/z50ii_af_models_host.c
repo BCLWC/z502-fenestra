@@ -240,7 +240,7 @@ int32_t fx_test_afm_open(const char *path, uint32_t flags, uint32_t attr)
     (void)flags; (void)attr;
     for (uint32_t i = 0u; i < g_file_count; ++i) {
         if (g_files[i].is_dir) continue;
-        char full[96];
+        char full[160];
         snprintf(full, sizeof(full), "%s\\%s", g_files[i].dir, g_files[i].name);
         if (strcmp(full, path) == 0) {
             for (int fd = 0; fd < 8; ++fd) {

@@ -1197,7 +1197,7 @@ def _z50ii_af_models_defines(spec, original=None):
         raise ValueError('missing af_models.limits')
     chunk, rchunk, fchunk = (num(lim[k]) for k in ('chunk_bytes', 'readback_chunk', 'flush_chunk'))
     ltimeout, btimeout = (num(lim[k]) for k in ('lock_timeout_ms', 'busy_timeout_ms'))
-    if (not 4096 <= chunk <= 65536 or not 4096 <= rchunk <= 131072
+    if (not 4096 <= chunk <= 262144 or not 4096 <= rchunk <= 524288
             or not 4096 <= fchunk <= 262144 or not 100 <= ltimeout <= 10000 or not 1000 <= btimeout <= 60000):
         raise ValueError('invalid af_models limits')
 
