@@ -847,6 +847,28 @@ class Z50IIPortContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stock ROM payload mismatch'):
             bcf._z50ii_af_models_defines(spec, bytes(bad))
 
+    def test_font_engine_ptr_matches_firmware(self) -> None:
+        cfg = json.loads((ROOT / 'targets/z50ii-c103.json').read_text(encoding='utf-8'))
+        ptr = int(cfg['port']['FONT_ENGINE_PTR'], 0)
+        # 0xa02f98708 is the layout object (0x408985fc); true font engine (0x4088d348) is 0xa02f98230.
+        self.assertEqual(ptr, 0xa02f98230)
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            return
+        _, data = load('z50ii-c103', fw_path)
+        # At 0x402f6100..0x402f6118: bl 0x4088d348; mov x20, #0x8230; movk x20, #0x2f9, lsl #16; movk x20, #0xa, lsl #32
+        w0, w1, w2, w3 = struct.unpack_from('<4I', data, 0x402f6100 - BASE)
+        self.assertEqual(w0, 0x94165c92)  # bl #0x4088d348
+        self.assertEqual((w1 >> 5) & 0xffff, ptr & 0xffff)
+        self.assertEqual((w2 >> 5) & 0xffff, (ptr >> 16) & 0xffff)
+        self.assertEqual((w3 >> 5) & 0xffff, (ptr >> 32) & 0xffff)
+
+    def test_boot_report_defaults_off(self) -> None:
+        import inspect
+        sig = inspect.signature(bcf.build_port)
+        self.assertIn('boot_report', sig.parameters)
+        self.assertIs(sig.parameters['boot_report'].default, False)
+
 
 if __name__ == '__main__':
     unittest.main()

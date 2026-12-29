@@ -1614,7 +1614,7 @@ def _m6ga_body_sha256(original: bytes) -> str:
 
 
 def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False,
-               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None):
+               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None, boot_report=False):
     firmware = firmware.resolve(strict=True)
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
@@ -1646,11 +1646,6 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             # Every module has its own tables, in the General pool of 11 MB for the whole camera (Z63_MM_GENERAL_BEGIN).
             'FX_PORT_SESSION_POOL=UINT64_C(0xa1702b000)',
             'FX_PORT_SESSION_POOL_BYTES=(11u << 20)',
-            'Z502_BOOT_REPORT=1',
-            'Z502_TASKS_KERNEL=UINT64_C(0xa04b40000)',
-            'Z502_TASKS_KERNEL_END=UINT64_C(0xa04b78000)',
-            'Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)',
-            'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)',
             'Z63_LANG_MENU_SITE=0x405af65c',
             'Z63_LANG_MENU_STOCK=0x340000a0',
             'Z63_LANG_MENU_RESUME=0x405af660',
@@ -1672,6 +1667,14 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             'Z63_MM_POOL_FREE_FN=0x40d311cc',
             'Z63_MM_POOL_LARGEST_FN=0x40d3121c',
         ])
+        if boot_report:
+            port_defines.extend([
+                'Z502_BOOT_REPORT=1',
+                'Z502_TASKS_KERNEL=UINT64_C(0xa04b40000)',
+                'Z502_TASKS_KERNEL_END=UINT64_C(0xa04b78000)',
+                'Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)',
+                'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)',
+            ])
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
@@ -1791,7 +1794,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/display_scene_gates.S',
         'src/platform/z50ii_c103/z50ii_imenu_row.c',
         'src/platform/z50ii_c103/z50ii_imenu_draw.c',
-        'src/platform/z63_c201/module_services/boot_report.c',
+        *(('src/platform/z63_c201/module_services/boot_report.c',) if boot_report else ()),
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()
@@ -1878,6 +1881,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         pie=True,
         m6ga_body_identity=m6ga_body_identity,
         port_version=port_version,
+        boot_report=bool(boot_report),
         core_sha256=core['core_sha256'],
         core_abi_sha256=core['core_abi_sha256'],
         boot_sha256=sha(payload),

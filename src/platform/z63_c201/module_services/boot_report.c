@@ -15,12 +15,18 @@
 #include "boot_report.h"
 #include "firmware.h"
 
+#ifndef FX_PORT_VERSION_STR
+#define FX_PORT_VERSION_STR "v0.4.0-dev.1"
+#endif
+
 extern int fx_card_port_card_mounted(void);
 
 enum { TEXT = 24576u, FILES = 100u, SCREENS = 16u, KEEP = 1600u /* for the last lines */ };
 static char text[TEXT];
-static uint32_t used, parts, file, named, lowest = UINT32_MAX, faults, looked;
-static uint64_t loaded_at, sampled_at;
+static uint32_t used, parts, lowest = UINT32_MAX, faults, looked;
+static _Atomic uint32_t file, named, task_dump_busy;
+static _Atomic uint64_t loaded_at;
+static uint64_t sampled_at;
 static _Atomic uint32_t row_seen[ROW_SEEN], screen_at, asked;
 static _Atomic uint32_t live_pictures, live_grade, live_groups, live_full;
 static _Atomic uint64_t screens[SCREENS];           /* the last ones, each only when it is another than before */
@@ -253,16 +259,18 @@ static void path_of(char out[32], uint32_t n)
 static void save(void)
 {
     char path[32];
-    if (!named) {                                       /* every start has a file of its own, the last one is used again */
-        for (file = 0u; file + 1u < FILES; ++file) {
-            path_of(path, file);
+    if (!atomic_load_explicit(&named, memory_order_acquire)) { /* every start has a file of its own, the last one is used again */
+        uint32_t slot = 0u;
+        for (; slot + 1u < FILES; ++slot) {
+            path_of(path, slot);
             const int32_t fd = fx_port_card_open(path, 0u, 0u);
             if (fd < 0) break;
             (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         }
-        named = 1u;
+        atomic_store_explicit(&file, slot, memory_order_relaxed);
+        atomic_store_explicit(&named, 1u, memory_order_release);
     }
-    path_of(path, file);
+    path_of(path, atomic_load_explicit(&file, memory_order_relaxed));
     (void)fx_port_card_unlink(path);
     const int32_t fd = fx_port_card_open(path, 0x101u, 0u);
     if (fd < 0) return;
@@ -325,10 +333,14 @@ static uint32_t menu_pages(uint64_t page[8], uint64_t *sum)
 static void save_tasks(const uint64_t *page, uint32_t pages, uint64_t seconds)
 {
     if (word(BLOCKS + 0x20u) != BLOCK_MARK) return;
+    if (atomic_exchange_explicit(&task_dump_busy, 1u, memory_order_acquire)) return;
     Out o = {.data = fx_port_allocate(PIECE)};
     char path[32];
-    if (!o.data) return;
-    path_of(path, file);
+    if (!o.data) {
+        atomic_store_explicit(&task_dump_busy, 0u, memory_order_release);
+        return;
+    }
+    path_of(path, atomic_load_explicit(&file, memory_order_relaxed));
     memcpy(path + 12u, "TASK", 4u);
     memcpy(path + 21u, "BIN", 3u);
     (void)fx_port_card_unlink(path);
@@ -353,16 +365,21 @@ static void save_tasks(const uint64_t *page, uint32_t pages, uint64_t seconds)
         (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(o.fd);
     }
     fx_port_release(o.data);
+    atomic_store_explicit(&task_dump_busy, 0u, memory_order_release);
 }
 /* A plugin's task, often. The loader task takes the count back each time: if it stands still, nothing else
  * would say where. The card may be what it waits for; then this task waits as well, and there is no file. */
 void fx_z502_boot_report_asked(void)
 {
-    static uint64_t counted;
+    static _Atomic uint64_t counted;
     uint64_t page[8], sum;
     const uint64_t hz = fx_load_frq_hz(), now = fx_load_ticks_now();
-    if (!hz || !loaded_at || !named || now - counted < hz / 20u) return;    /* the clock goes on while the camera sleeps, the count does not */
-    counted = now;
+    if (!hz || !atomic_load_explicit(&loaded_at, memory_order_acquire) ||
+        !atomic_load_explicit(&named, memory_order_acquire)) return;
+    uint64_t prev = atomic_load_explicit(&counted, memory_order_relaxed);
+    if (now - prev < hz / 20u) return;    /* the clock goes on while the camera sleeps, the count does not */
+    if (!atomic_compare_exchange_strong_explicit(&counted, &prev, now, memory_order_acq_rel, memory_order_relaxed))
+        return;
     if (atomic_fetch_add(&asked, 1u) == ASKED) save_tasks(page, menu_pages(page, &sum), now / hz);
 }
 /* Once a second. 1: the file was written */
@@ -410,8 +427,9 @@ void fx_z502_boot_report_tick(FxPortState *s)
         return;
     }
     if (atomic_load(&s->phase) < 2u) return;
-    if (!loaded_at) {
-        loaded_at = now ? now : 1u;
+    const uint64_t loaded = atomic_load_explicit(&loaded_at, memory_order_relaxed);
+    if (!loaded) {
+        atomic_store_explicit(&loaded_at, now ? now : 1u, memory_order_release);
         part(s, fs, hz, "plugins loaded");
         save();
         return;
@@ -430,7 +448,7 @@ void fx_z502_boot_report_tick(FxPortState *s)
     else if ((stopped = watch_live(now, hz)) != 0) when = "live view has stopped: TASK_nnn.BIN";
     else if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
     else if (row) { looked = 1u; when = "i menu opened"; }
-    else if (next < sizeof at / sizeof *at && now - loaded_at >= at[next] * hz) { ++next; when = "later"; }
+    else if (next < sizeof at / sizeof *at && now - loaded >= at[next] * hz) { ++next; when = "later"; }
     if (!when || used >= TEXT - KEEP) return;           /* the text is full, the task file is still written */
     part(s, fs, hz, when);
     if (stopped) last_seconds(hz);
