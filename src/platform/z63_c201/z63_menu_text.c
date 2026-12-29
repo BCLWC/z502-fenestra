@@ -231,6 +231,33 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
                              const uint16_t **text, uint32_t *bytes) {
     if (off == Z63_TEXT_IMENU_ROW - Z63_TEXT_BASE) return (int)set_out(u"LUT", text, bytes);
 #ifdef FX_Z502_ENGLISH_FALLBACK
+    if (off == Z63_TEXT_HOT_RELOAD - Z63_TEXT_BASE) {
+        uint32_t h_st = 0u, h_res = 0u, h_up = 0u, h_fl = 0u, h_sk = 0u;
+        z502_hot_status(&fs->hot, &h_st, &h_res, &h_up, &h_fl, &h_sk);
+        uint16_t *buf = fs->hot_status_buf;
+        uint32_t pos = append_u16(buf, 64u, 0u,
+            li == 2u ? u"Hot-reload plugins" : (li ? u"熱更新插件" : u"热更新插件"));
+        if (h_st != FX_Z502_HOT_IDLE || h_res == FX_Z502_HOT_RES_RUNNING) {
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Working" : (li ? u": 更新中" : u": 更新中"));
+        } else if (h_res == FX_Z502_HOT_RES_UPDATED) {
+            pos = append_u16(buf, 64u, pos, li == 2u ? u": Updated " : (li ? u": 已更新 " : u": 已更新 "));
+            (void)append_u32(buf, 64u, pos, h_up);
+        } else if (h_res == FX_Z502_HOT_RES_NO_CHANGE) {
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Unchanged" : (li ? u": 無變化" : u": 无变化"));
+        } else if (h_res == FX_Z502_HOT_RES_BUSY_MENU) {
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Exit submenu" : (li ? u": 請退出子選單" : u": 请退出子菜单"));
+        } else if (h_res == FX_Z502_HOT_RES_BUSY_STATE) {
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Busy" : (li ? u": 忙碌稍後" : u": 忙碌稍后"));
+        } else if (h_res == FX_Z502_HOT_RES_NEED_REBOOT) {
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Reboot needed" : (li ? u": 需重啟" : u": 需重启"));
+        } else if (h_res == FX_Z502_HOT_RES_FAILED) {
+            pos = append_u16(buf, 64u, pos, li == 2u ? u": Failed " : (li ? u": 失敗 " : u": 失败 "));
+            (void)append_u32(buf, 64u, pos, h_fl);
+        }
+        return (int)set_out(buf, text, bytes);
+    }
+#endif
+#ifdef FX_Z502_ENGLISH_FALLBACK
     if (li == 2u) {
         if (off == 0u) {
             int on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;

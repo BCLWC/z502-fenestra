@@ -2,9 +2,11 @@
  * All runtime logic lives in src/platform/common/port_*.c. */
 #include "port_state.h"
 #include "z502_debug_identity.h"
+#include "z502_fdbg.h"
 
 #define Z502_PTP_CAPS ((1u << (FX_PTP_STATUS - 1u)) | (1u << (FX_PTP_ECHO - 1u)) | \
-                       (1u << (FX_PTP_IDENTITY - 1u)) | (1u << (FX_PTP_RTOS_MONITOR - 1u)))
+                       (1u << (FX_PTP_IDENTITY - 1u)) | (1u << (FX_PTP_RTOS_MONITOR - 1u)) | \
+                       (1u << (FX_Z502_PTP_FDBG - 1u)))
 
 extern void *fx_z502_current_page(void);
 extern const FxPortFeatureHooks fx_z63_feature_hooks;

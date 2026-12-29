@@ -40,7 +40,7 @@ def device_info(raw):
 
 class UsbPtp:
     def __init__(self,timeout_ms=5000,profile='auto',*,serial=None,device_index=None,
-                 detach_kernel_driver=False,read_chunk=4096):
+                 detach_kernel_driver=False,read_chunk=4096,reclaim_session=False):
         if not 1<=timeout_ms<=300000:raise ValueError('USB timeout 1..300000 ms')
         if not (512<=read_chunk<=65536 and read_chunk%512==0):raise ValueError('USB read chunk 512..65536 (512B aligned)')
         if serial is not None and device_index is not None:
@@ -52,7 +52,7 @@ class UsbPtp:
         self.expected_profile=check_profile(profile)
         self.serial=serial;self.device_index=device_index
         self.detach_kernel_driver=bool(detach_kernel_driver);self.detached_kernel=False
-        self.read_chunk=read_chunk
+        self.read_chunk=read_chunk;self.reclaim_session=bool(reclaim_session)
 
     @staticmethod
     def _device_serial(dev):
@@ -81,7 +81,17 @@ class UsbPtp:
         import usb.core
         import usb.util
         self.util=usb.util
-        matches=list(usb.core.find(find_all=True,idVendor=0x04b0))
+        try:
+            matches=list(usb.core.find(find_all=True,idVendor=0x04b0))
+        except usb.core.NoBackendError:
+            try:
+                import libusb_package
+                backend=libusb_package.get_libusb1_backend()
+            except Exception:
+                backend=None
+            if backend is None:
+                raise
+            matches=list(usb.core.find(find_all=True,idVendor=0x04b0,backend=backend))
         self.device=self._select_device(matches)
         try:
             config=self.device.get_active_configuration()
@@ -106,20 +116,38 @@ class UsbPtp:
             if self.packet not in (64,512,1024) or self.out_packet not in (64,512,1024):raise RuntimeError('unsupported USB bulk packet size')
             self.util.claim_interface(self.device,interface.bInterfaceNumber)
             self.interface=interface.bInterfaceNumber
+            if self.reclaim_session:self._drain_ep_in(usb.core)
             info=device_info(self._exchange(0x1001,(),None,65536,0))
             if info['manufacturer'].strip().lower() not in ('nikon','nikon corporation'):
                 raise ValueError('expected Nikon manufacturer')
             self.profile=identify(info['model'],info['version'],self.expected_profile)
             self.identity=info
-            # Never close/reuse a pre-existing session: OpenSession's 0x201e
-            # remains an error and close() sends nothing unless OUR open passed.
-            self._exchange(0x1002,(secrets.randbelow(0xffffffff)+1,),None,0,0)
+            # Never close/reuse a pre-existing session unless the caller explicitly
+            # opts in via reclaim_session (e.g. recovering an orphaned session left
+            # behind when macOS ptpcamerad was stopped).
+            try:
+                self._exchange(0x1002,(secrets.randbelow(0xffffffff)+1,),None,0,0)
+            except PtpError as exc:
+                if not self.reclaim_session or exc.code!=0x201e:raise
+                self._exchange(0x1003,(),None,0,0)
+                self._exchange(0x1002,(secrets.randbelow(0xffffffff)+1,),None,0,0)
             self.opened=True
             return self
         except BaseException:
             try:self.close()
             except Exception:pass
             raise
+
+    def _drain_ep_in(self,usb_core,max_bytes=8*1024*1024):
+        """Drain unread bulk-IN residue left after stopping host PTP daemons (no clear_halt)."""
+        timeout_exc=(getattr(usb_core,'USBTimeoutError',TimeoutError),TimeoutError)
+        chunk=max(self.read_chunk,16384)
+        total=0
+        while total<max_bytes:
+            try:part=bytes(self.device.read(self.ep_in,chunk,timeout=150))
+            except timeout_exc:break
+            if not part:break
+            total+=len(part)
 
     def _milliseconds(self,deadline):
         remaining=deadline-time.monotonic()

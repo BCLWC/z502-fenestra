@@ -1,0 +1,164 @@
+/* Z50II C1.03 FDBG v2 camera-side I/O adapter and PTP glue (zero .data/.bss).
+ * Kept separate from z502_fdbg.c protocol logic for clean architecture bounds. */
+#ifndef FX_Z502_FDBG_HOST_ONLY
+#include "z502_fdbg.h"
+#include "fenestra_ptp.h"
+#include "fenestra_memory.h"
+#include "../common/port_state.h"
+#include "../common/port_card_dma.h"
+
+extern Z502FdbgState *fx_z502_fdbg_state(FxPortState *s);
+extern int fx_z502_dev_mode_on(FxPortState *s);
+extern FxResult fx_z502_hot_request(FxPortState *s, uint32_t mode, const char *target_name);
+extern void fx_z502_hot_status(FxPortState *s, uint32_t *state, uint32_t *result,
+                               uint32_t *updated, uint32_t *failed, uint32_t *skipped);
+extern uint32_t fx_z502_hot_list(FxPortState *s, uint32_t offset, uint8_t *out, uint32_t out_cap,
+                                 uint32_t *out_count, uint32_t *has_more);
+
+#ifdef FX_CARD_PORT_INPUTS
+extern int fx_card_port_card_mounted(void);
+#endif
+
+static uint32_t cam_get32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static void cam_copy_str(char *dst, uint32_t cap, const char *src) {
+    if (!cap) return;
+    uint32_t i = 0u;
+    while (src && src[i] && i + 1u < cap) { dst[i] = src[i]; ++i; }
+    dst[i] = '\0';
+}
+static int32_t cam_open(void *ctx, const char *path, uint32_t flags, uint32_t attr) {
+    (void)ctx; return fx_port_card_open(path, flags, attr);
+}
+static uint32_t cam_read(void *ctx, int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
+    (void)ctx;
+    return fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                                     fd, dst, bytes, done);
+}
+static uint32_t cam_write(void *ctx, int32_t fd, const void *src, uint32_t bytes, uint32_t *done) {
+    (void)ctx;
+    return fx_port_card_write_bounced(FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn),
+                                      fd, src, bytes, done, 0);
+}
+static uint32_t cam_close(void *ctx, int32_t fd) {
+    (void)ctx; return FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+}
+static uint32_t cam_unlink(void *ctx, const char *path) {
+    (void)ctx; return fx_port_card_unlink(path);
+}
+static uint32_t cam_rename(void *ctx, const char *old_path, const char *new_path) {
+    (void)ctx;
+    return FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(old_path, new_path);
+}
+static uint32_t cam_dir_open(void *ctx, const char *path, int32_t *fd) {
+    (void)ctx; return fx_port_card_dir_open(path, fd);
+}
+static uint32_t cam_dir_next(void *ctx, int32_t fd, char name_out[FX_Z502_FDBG_NAME_MAX],
+                             uint64_t *size_out, uint32_t *attr_out) {
+    (void)ctx;
+    uint8_t data[0x220] __attribute__((aligned(8))) = {0};
+    uint32_t r = fx_port_card_dir_next(fd, data);
+    if (r == UINT32_C(0x80000030)) return 1u;
+    if (r) return 2u;
+    char tmp[FX_MODULE_FILE_BYTES];
+    memset(tmp, 0, sizeof(tmp));
+    fx_port_decode_module_dirent_name(data, tmp, FX_MODULE_FILE_BYTES);
+    cam_copy_str(name_out, FX_Z502_FDBG_NAME_MAX, tmp);
+    *size_out = (uint64_t)cam_get32(data + 0x218u) |
+                ((uint64_t)cam_get32(data + 0x21cu) << 32);
+    *attr_out = (uint32_t)data[0x20eu];
+    return 0u;
+}
+static uint32_t cam_dir_close(void *ctx, int32_t fd) {
+    (void)ctx; return FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd);
+}
+static char cam_drive(void *ctx) { (void)ctx; return fx_port_active_drive(); }
+static int cam_dev_mode(void *ctx) { return fx_z502_dev_mode_on((FxPortState *)ctx); }
+static int cam_mounted(void *ctx) {
+    (void)ctx;
+#ifdef FX_CARD_PORT_INPUTS
+    return fx_card_port_card_mounted();
+#else
+    return 1;
+#endif
+}
+static uint32_t cam_payload_limit(void *ctx) {
+    FxPtp *ptp = fx_port_core_ptp((FxPortState *)ctx);
+    return ptp ? fx_ptp_payload_limit(ptp) : FX_PTP_PAYLOAD;
+}
+static uint32_t cam_hot_req(void *ctx, uint32_t mode, const char *target_name) {
+    return (uint32_t)fx_z502_hot_request((FxPortState *)ctx, mode, target_name);
+}
+static void cam_hot_stat(void *ctx, uint32_t *state, uint32_t *result,
+                         uint32_t *updated, uint32_t *failed, uint32_t *skipped) {
+    fx_z502_hot_status((FxPortState *)ctx, state, result, updated, failed, skipped);
+}
+static uint32_t cam_hot_lst(void *ctx, uint32_t offset, uint8_t *out, uint32_t out_cap,
+                            uint32_t *out_count, uint32_t *has_more) {
+    return fx_z502_hot_list((FxPortState *)ctx, offset, out, out_cap, out_count, has_more);
+}
+static void cam_fill_io(Z502FdbgIO *io) {
+    *io = (Z502FdbgIO){
+        cam_open, cam_read, cam_write, cam_close, cam_unlink, cam_rename,
+        cam_dir_open, cam_dir_next, cam_dir_close, cam_drive, cam_dev_mode,
+        cam_mounted, cam_payload_limit, cam_hot_req, cam_hot_stat, cam_hot_lst,
+    };
+}
+
+void fx_z502_fdbg_maybe_attach_buffers(FxPortState *s) {
+    Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
+    if (!fdbg || fdbg->ext_attached || fdbg->ext_oom) return;
+    FxPtp *ptp = fx_port_core_ptp(s);
+    if (!ptp) return;
+    uint32_t fl = FX_PTP_HEADER + FX_Z502_PTP_EXT_PAYLOAD;
+    uint8_t *req = fx_port_allocate(fl);
+    uint8_t *res = fx_port_allocate(fl);
+    uint8_t *cmp = fx_port_allocate(fl);
+    if (!req || !res || !cmp) {
+        if (req) fx_port_release(req);
+        if (res) fx_port_release(res);
+        if (cmp) fx_port_release(cmp);
+        fdbg->ext_oom = 1u;
+        return;
+    }
+    if (fx_ptp_attach_buffers(ptp, req, res, cmp, FX_Z502_PTP_EXT_PAYLOAD) == FX_PTP_OK) {
+        fdbg->ext_attached = 1u;
+    } else {
+        fx_port_release(req); fx_port_release(res); fx_port_release(cmp);
+    }
+}
+
+uint32_t fx_z502_fdbg_ptp_backend(FxPortState *s, uint16_t op, const uint8_t *in,
+                                  uint32_t bytes, uint8_t *out, uint32_t *count,
+                                  int *handled) {
+    if (op != FX_Z502_PTP_FDBG) return FX_PTP_UNSUPPORTED;
+    *handled = 1;
+    Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
+    if (!fdbg) return FX_PTP_CLOSED;
+    Z502FdbgIO io;
+    cam_fill_io(&io);
+    return z502_fdbg_handle(fdbg, &io, s, in, bytes, out, *count, count);
+}
+
+void fx_z502_fdbg_on_tick(FxPortState *s, uint64_t session, uint32_t generation, int enabled) {
+    Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
+    if (!fdbg) return;
+    Z502FdbgIO io;
+    cam_fill_io(&io);
+    z502_fdbg_tick(fdbg, &io, s, session, generation, enabled);
+}
+
+void fx_z502_fdbg_on_revoke(FxPortState *s) {
+    Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
+    if (fdbg) z502_fdbg_request_abort(fdbg);
+}
+
+int fx_z502_fdbg_quiesced(FxPortState *s) {
+    Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
+    if (!fdbg) return 1;
+    return !fdbg->rd_active && !fdbg->wr_active &&
+           !atomic_load_explicit(&fdbg->abort_req, memory_order_acquire);
+}
+#endif

@@ -32,7 +32,7 @@
 #define WAV_BUFFERS  2u
 #define WAV_MEM      (WAV_BUFFERS * (WAV_BUF_STRIDE + 64u))
 
-enum { WAV_VERIFY_DIV = 50, WAV_PREVIEW_SOUND = 6u, WAV_LOCK_TICKS = 500 };
+enum { WAV_VERIFY_DIV = 50, WAV_PREVIEW_SOUND = 0u, WAV_LOCK_TICKS = 500 };
 
 typedef struct { uint64_t ptr; uint32_t length, reserved; } WavSlot;
 
@@ -358,7 +358,9 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
         const uint32_t allow_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
         if (custom_on || allow_silent) {
             volatile uint32_t *silent = wav_word(Z502_WAV_SILENT_SETTING, 0);
-            if (!silent || *silent != 1u || allow_silent) {
+            volatile WavSlot *hw = wav_slots(0);
+            if ((!silent || *silent != 1u || allow_silent) &&
+                hw && hw[WAV_PREVIEW_SOUND].ptr != 0u && hw[WAV_PREVIEW_SOUND].length != 0u) {
                 ++s.previews;
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
                 (void)((uint32_t (*)(uint32_t, void *))(uintptr_t)Z502_WAV_PLAY_FN)(WAV_PREVIEW_SOUND, 0);

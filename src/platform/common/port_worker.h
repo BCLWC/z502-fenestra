@@ -21,6 +21,11 @@ FxResult fx_port_session_init(void *allocation,uint32_t bytes,uint32_t package_b
                               FxPortModuleSession **,FxPortSessionBuffers *);
 FxResult fx_port_session_init_stacks(void *allocation,uint32_t bytes,uint32_t package_bytes,uint32_t image_bytes,
                                      FxModuleStacks,FxPortModuleSession **,FxPortSessionBuffers *);
+FxResult fx_port_split_layout(uint32_t package_bytes,uint32_t image_bytes,FxModuleStacks,FxExecLayout *);
+FxResult fx_port_split_init(void *raw,uint32_t bytes,const FxDiscoveredModule *,void *kernel_stack,
+                            FxPortModuleSession **,FxPortSessionBuffers *);
+int fx_port_session_releasable(const FxPortModuleSession *);
+int fx_port_session_digest(const FxPortModuleSession *,uint8_t out_sha256[32]);
 FxResult fx_port_session_load(FxPortModuleSession *,const char *native_path,const char *logical_path,
                               uint32_t module_bytes,const uint8_t *digest,uint64_t capabilities);
 FxResult fx_port_session_invoke(FxPortModuleSession *,uint32_t budget_ms,int *module_result);
@@ -46,11 +51,25 @@ FxResult fx_port_worker_start_wait(void *worker_allocation,uint32_t worker_bytes
                                    const FxDiscoveredModule *,uint32_t owner,uint32_t generation,
                                    uint32_t verified_capabilities,FxServiceBackend,
                                    FxWorkerWait *ready_wait,FxPortModuleWorker **out);
+FxResult fx_port_worker_start_split(void *worker_allocation,uint32_t worker_bytes,
+                                    void *stack_allocation,uint32_t stack_bytes,
+                                    void *session_allocation,uint32_t session_bytes,
+                                    const FxDiscoveredModule *,uint32_t owner,uint32_t generation,
+                                    uint32_t verified_capabilities,FxServiceBackend,
+                                    FxWorkerWait *ready_wait,FxPortModuleWorker **out);
+FxResult fx_port_worker_reclaim(FxPortModuleWorker *,uint32_t *released_bytes);
+FxResult fx_port_worker_restart(FxPortModuleWorker *,const FxDiscoveredModule *entry,uint32_t generation);
 FxResult fx_port_worker_action(FxPortModuleWorker *,uint32_t action);
 void fx_port_worker_shutdown(FxPortModuleWorker *);
 int fx_port_worker_quiesced(const FxPortModuleWorker *);
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *);
+int fx_port_worker_responded(const FxPortModuleWorker *);
 uint32_t fx_port_worker_error(const FxPortModuleWorker *);
 const char *fx_port_worker_identity(const FxPortModuleWorker *);
+const char *fx_port_worker_file(const FxPortModuleWorker *);
+int fx_port_worker_digest(const FxPortModuleWorker *,uint8_t out_sha256[32]);
+uint32_t fx_port_worker_generation(const FxPortModuleWorker *);
+uint32_t fx_port_worker_capabilities(const FxPortModuleWorker *);
+uint32_t fx_port_worker_native_stack_bytes(const FxPortModuleWorker *);
 void fx_port_worker_stacks(const FxPortModuleWorker *,FxModuleStacks *size,FxModuleStacks *most);
 #endif

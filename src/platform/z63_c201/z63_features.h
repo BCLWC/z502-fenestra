@@ -3,6 +3,10 @@
 
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
+#ifdef FX_Z502_ENGLISH_FALLBACK
+#include "z502_fdbg.h"
+#include "z502_hot_reload.h"
+#endif
 
 /* Page IDs in the free [0x7010..0x7016] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
@@ -28,6 +32,7 @@
 #define Z63_ROW_ABOUT       0x7e09u
 #define Z63_ROW_CAT_ASSIST  0x7e0au
 #define Z63_ROW_CAT_DEBUG   0x7e0bu
+#define Z63_ROW_HOT_RELOAD  0x7e0cu
 #define Z63_ROW_ABOUT_BASE  0x7e10u
 #define Z63_ABOUT_ROWS      6u
 #define Z63_ROW_M2_BASE     0x7e40u
@@ -62,6 +67,7 @@
 #define Z63_TEXT_CAT_DEBUG    (Z63_TEXT_BASE + 30u)
 #define Z63_TEXT_IMENU_ROW    (Z63_TEXT_BASE + 31u) /* title of camera.imenu.row */
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
+#define Z63_TEXT_HOT_RELOAD   (Z63_TEXT_BASE + 42u)
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
 #define Z63_TEXT_M2_STRIDE    12u
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
@@ -177,9 +183,14 @@ typedef struct FxZ63FeatureState {
     uint16_t status_buf[64];
     uint16_t about_port_buf[64];
     uint16_t about_loader_buf[64];
+    uint16_t hot_status_buf[64];
     FxStartupIO startup_io_orig;
     uint8_t ram_boot_flag[FX_STARTUP_RECORD];
     uint8_t ram_boot_flag_present;
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    Z502FdbgState fdbg;
+    Z502HotReloadState hot;
+#endif
 } FxZ63FeatureState;
 
 /* Accessor helper */
@@ -284,5 +295,23 @@ extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxN
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
 extern void fx_z63_module_services_tick(void);
+
+#ifdef FX_Z502_ENGLISH_FALLBACK
+void fx_z502_fdbg_maybe_attach_buffers(FxPortState *s);
+uint32_t fx_z502_fdbg_ptp_backend(FxPortState *s, uint16_t op, const uint8_t *in,
+                                  uint32_t bytes, uint8_t *out, uint32_t *count, int *handled);
+void fx_z502_fdbg_on_tick(FxPortState *s, uint64_t session, uint32_t generation, int enabled);
+void fx_z502_fdbg_on_revoke(FxPortState *s);
+int fx_z502_fdbg_quiesced(FxPortState *s);
+void fx_z502_hot_init(FxPortState *s);
+void fx_z502_hot_abort(FxPortState *s);
+int fx_z502_hot_quiesced(FxPortState *s);
+FxResult fx_z502_hot_request(FxPortState *s, uint32_t mode, const char *target_name);
+void fx_z502_hot_tick(FxPortState *s);
+void fx_z502_hot_status(FxPortState *s, uint32_t *state, uint32_t *result,
+                        uint32_t *updated, uint32_t *failed, uint32_t *skipped);
+uint32_t fx_z502_hot_list(FxPortState *s, uint32_t offset, uint8_t *out, uint32_t out_cap,
+                          uint32_t *out_count, uint32_t *has_more);
+#endif
 
 #endif
