@@ -57,6 +57,9 @@
       creditsSpecialLabel: "特别鸣谢",
       footerNotice: "安全说明：本工具仅处理 SD 卡上的 FENESTRA/ 文件，绝不触碰 DCIM/、NIKON/、NVM/ 或机身闪存；所有插件默认关闭、可随时在相机菜单或拔卡恢复原厂。仅适用于 Nikon Z50II 固件 C 1.03。",
       searchPlaceholder: "搜索插件名称或关键词...",
+      updatedPrefix: "更新 ",
+      sortByUpdated: "按更新时间",
+      sortByUpdatedActive: "最新更新优先",
       badgeVerified: "真机已测",
       badgeTested: "稳定测试",
       badgeExperimental: "实验性",
@@ -115,6 +118,9 @@
       creditsSpecialLabel: "Special Thanks",
       footerNotice: "Safety: This tool only produces FENESTRA/ card files and never touches DCIM/, NIKON/, NVM/, or camera flash. All plugins start disabled and are fully reversible. Nikon Z50II C 1.03 only.",
       searchPlaceholder: "Search plugins...",
+      updatedPrefix: "Updated ",
+      sortByUpdated: "Sort: Updated",
+      sortByUpdatedActive: "Newest First",
       badgeVerified: "HW Verified",
       badgeTested: "Tested",
       badgeExperimental: "Experimental",
@@ -138,6 +144,8 @@
     category: "all",
     search: "",
     activePreset: "recommended",
+    sortByUpdated: false,
+    pluginMeta: Object.create(null),
     loader: null,
     source: null, // { label, version, bootBin, portName, portBin, identity, identityHex, plugins: Map<stem,{file,data,source}>, extraDirs: Set }
     selected: new Set(Catalog.PRESETS[0].plugins),
@@ -243,7 +251,56 @@
     renderDock();
     renderCredits();
     renderLoaderPanel();
+    updateSortButton();
     if (state.showTree) renderTreePreview();
+  }
+
+  function updateSortButton() {
+    const btn = $("sort-toggle-btn");
+    if (!btn) return;
+    btn.classList.toggle("active", !!state.sortByUpdated);
+    btn.textContent = state.sortByUpdated ? t("sortByUpdatedActive") : t("sortByUpdated");
+  }
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function parseTimestampMs(val) {
+    if (!val) return 0;
+    if (typeof val === "number") return Number.isFinite(val) && val > 0 ? val : 0;
+    if (val instanceof Date) {
+      const ms = val.getTime();
+      return Number.isFinite(ms) && ms > 0 ? ms : 0;
+    }
+    const ms = Date.parse(String(val));
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+
+  function fmtUpdatedTime(val) {
+    const ms = parseTimestampMs(val);
+    if (!ms) return { ms: 0, short: "", full: "" };
+    const d = new Date(ms);
+    const ymd = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const hms = `${hm}:${pad2(d.getSeconds())}`;
+    return { ms: ms, short: `${ymd} ${hm}`, full: `${ymd} ${hms}` };
+  }
+
+  function getPluginMeta(id, modInfo) {
+    const pm = state.pluginMeta[id] || {};
+    const version = (modInfo && modInfo.version) || pm.version || "";
+    const rawUpdated = (modInfo && modInfo.updatedAt) || pm.updatedAt || "";
+    const commit = (modInfo && modInfo.commit) || pm.commit || "";
+    const fmt = fmtUpdatedTime(rawUpdated);
+    return {
+      version: version,
+      updatedAt: rawUpdated,
+      updatedMs: fmt.ms,
+      updatedShort: fmt.short,
+      updatedFull: fmt.full,
+      commit: commit
+    };
   }
 
   function safeLoaderUrl(url) {
@@ -359,13 +416,18 @@
     return parts.join("/");
   }
 
-  function ingestFileMap(fileMap, label, hosted) {
+  function ingestFileMap(fileMap, label, hosted, metaByPath) {
     let bootBin = null;
     let portName = null;
     let portBin = null;
     let bootpkgRaw = null;
     const plugins = new Map();
     const preservedSnd = new Map();
+
+    const lookupMeta = (rawPath, rel, stem) => {
+      if (!(metaByPath instanceof Map)) return null;
+      return metaByPath.get(rel) || metaByPath.get(rawPath) || metaByPath.get(stem) || null;
+    };
 
     for (const [rawPath, bytes] of fileMap.entries()) {
       const rel = normalizeFenestraPath(rawPath);
@@ -383,7 +445,16 @@
         const fname = rel.split("/").pop();
         const stem = fname.replace(/\.wlm$/i, "").toLowerCase();
         if (BootPkg.isValidStem(stem)) {
-          plugins.set(stem, { stem: stem, file: stem.toUpperCase() + ".WLM", data: bytes, from: "PLUGINS" });
+          const meta = lookupMeta(rawPath, rel, stem) || {};
+          plugins.set(stem, {
+            stem: stem,
+            file: stem.toUpperCase() + ".WLM",
+            data: bytes,
+            from: "PLUGINS",
+            version: meta.version || "",
+            updatedAt: meta.updatedAt || "",
+            commit: meta.commit || ""
+          });
         }
       } else if (/^SND\/[^/]+$/.test(up) && !up.endsWith("/")) {
         preservedSnd.set(rel.split("/").pop(), bytes);
@@ -464,10 +535,14 @@
       const buf = new Uint8Array(await file.arrayBuffer());
       const entries = await Zip.parseZip(buf);
       const map = new Map();
+      const metaByPath = new Map();
       for (const [p, entry] of entries.entries()) {
-        if (!entry.isDir) map.set(p, entry.data);
+        if (!entry.isDir) {
+          map.set(p, entry.data);
+          if (entry.mtime) metaByPath.set(p, { updatedAt: entry.mtime });
+        }
       }
-      ingestFileMap(map, file.name, false);
+      ingestFileMap(map, file.name, false, metaByPath);
       showToast(
         state.lang === "zh"
           ? `已加载 ${file.name}（识别到 ${state.source.plugins.size} 个插件）`
@@ -482,6 +557,7 @@
   async function loadFromFileList(fileList) {
     try {
       const map = new Map();
+      const metaByPath = new Map();
       let rootLabel = "FENESTRA/";
       for (const f of Array.from(fileList)) {
         const rel = f.webkitRelativePath || f.name;
@@ -489,9 +565,10 @@
         const up = rel.toUpperCase();
         if (up.endsWith(".BIN") || up.endsWith(".WLM") || up.includes("/SND/")) {
           map.set(rel, new Uint8Array(await f.arrayBuffer()));
+          if (f.lastModified > 0) metaByPath.set(rel, { updatedAt: f.lastModified });
         }
       }
-      ingestFileMap(map, rootLabel, false);
+      ingestFileMap(map, rootLabel, false, metaByPath);
       showToast(
         state.lang === "zh"
           ? `已读取本地目录（识别到 ${state.source.plugins.size} 个插件）`
@@ -510,9 +587,22 @@
       if (!res.ok) return;
       const manifest = await res.json();
       if (manifest && manifest.loader) applyLoaderMetadata(manifest.loader);
+      if (manifest && manifest.plugin_meta && typeof manifest.plugin_meta === "object") {
+        const nextMeta = Object.create(null);
+        for (const [pid, pm] of Object.entries(manifest.plugin_meta)) {
+          if (!pm || typeof pm !== "object") continue;
+          nextMeta[pid.toLowerCase()] = {
+            version: typeof pm.version === "string" ? pm.version : "",
+            updatedAt: typeof pm.updated_at === "string" ? pm.updated_at : "",
+            commit: typeof pm.commit === "string" ? pm.commit : ""
+          };
+        }
+        state.pluginMeta = nextMeta;
+      }
       if (!manifest || !manifest.boot || !manifest.port || !Array.isArray(manifest.plugins)) return;
 
       const map = new Map();
+      const metaByPath = new Map();
       const jobs = [];
       const fetchBin = async (relUrl, fenPath) => {
         const r = await fetch("./release/" + relUrl, { cache: "no-store" });
@@ -523,9 +613,17 @@
       jobs.push(fetchBin(manifest.port, "PORTS/" + manifest.port.split("/").pop()));
       for (const p of manifest.plugins) {
         jobs.push(fetchBin(p.path, "PLUGINS/" + p.file));
+        const stem = String(p.id || "").toLowerCase();
+        if (stem) {
+          metaByPath.set(stem, {
+            version: typeof p.version === "string" ? p.version : "",
+            updatedAt: typeof p.updated_at === "string" ? p.updated_at : "",
+            commit: typeof p.commit === "string" ? p.commit : ""
+          });
+        }
       }
       await Promise.all(jobs);
-      ingestFileMap(map, manifest.version || "Hosted Release", true);
+      ingestFileMap(map, manifest.version || "Hosted Release", true, metaByPath);
     } catch (_err) {
       // No hosted bundle present; stay in clean drag-and-drop mode
     }
@@ -640,6 +738,17 @@
       return hay.includes(q);
     });
 
+    if (state.sortByUpdated) {
+      const indexed = all.map((p, idx) => ({
+        p: p,
+        idx: idx,
+        ms: getPluginMeta(p.id, state.source ? state.source.plugins.get(p.id) : null).updatedMs
+      }));
+      indexed.sort((a, b) => (b.ms - a.ms) || (a.idx - b.idx));
+      all.length = 0;
+      for (const it of indexed) all.push(it.p);
+    }
+
     const catMap = Object.create(null);
     for (const c of Catalog.CATEGORIES) catMap[c.id] = state.lang === "zh" ? c.zh : c.en;
 
@@ -647,6 +756,7 @@
       const available = !state.source || state.source.plugins.has(p.id);
       const checked = available && state.selected.has(p.id);
       const modInfo = state.source ? state.source.plugins.get(p.id) : null;
+      const meta = getPluginMeta(p.id, modInfo);
 
       const card = document.createElement("div");
       card.className = "plugin-card" + (checked ? " selected" : "") + (!available ? " unavailable" : "");
@@ -660,7 +770,12 @@
       const desc = state.lang === "zh" ? p.descZh : p.descEn;
       const caution = state.lang === "zh" ? p.cautionZh : p.cautionEn;
       const fileLabel = p.id.toUpperCase() + ".WLM";
+      const verStr = meta.version ? ` · v${meta.version}` : "";
       const sizeStr = modInfo ? ` · ${fmtBytes(modInfo.data.length)}` : "";
+      const updatedTitle = meta.updatedFull + (meta.commit ? ` (${meta.commit})` : "");
+      const updatedHtml = meta.updatedMs > 0
+        ? ` <span class="card-updated" title="${escapeHtml(updatedTitle)}">· ${escapeHtml(t("updatedPrefix") + meta.updatedShort)}</span>`
+        : "";
 
       let tagsHtml = "";
       const est = getPluginRamKb(p.id, modInfo);
@@ -680,7 +795,7 @@
             `<input class="card-checkbox" type="checkbox" ${checked ? "checked" : ""} ${!available ? "disabled" : ""}>` +
             `<div>` +
               `<div class="card-title">${escapeHtml(title)}</div>` +
-              `<div class="card-meta-line"><span>${escapeHtml(fileLabel)}${escapeHtml(sizeStr)}</span></div>` +
+              `<div class="card-meta-line"><span>${escapeHtml(fileLabel)}${escapeHtml(verStr)}${escapeHtml(sizeStr)}</span>${updatedHtml}</div>` +
             `</div>` +
           `</div>` +
           `<div class="badges">` +
@@ -1202,6 +1317,15 @@
       renderDock();
       if (state.showTree) renderTreePreview();
     });
+
+    const sortBtn = $("sort-toggle-btn");
+    if (sortBtn) {
+      sortBtn.addEventListener("click", () => {
+        state.sortByUpdated = !state.sortByUpdated;
+        updateSortButton();
+        renderGrid();
+      });
+    }
 
     $("search-input").addEventListener("input", (e) => {
       state.search = e.target.value;

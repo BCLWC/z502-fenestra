@@ -63,11 +63,19 @@ jobs:
         run: |
           gh api "repos/BCLWC/z502-loader/releases?per_page=1" > /tmp/loader-release.json || rm -f /tmp/loader-release.json
 
+      - name: Fetch z502-plugins metadata repo (best-effort)
+        run: |
+          rm -rf /tmp/z502-plugins-repo
+          git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo || rm -rf /tmp/z502-plugins-repo
+
       - name: Stage static site
         run: |
           EXTRA_ARGS=""
           if [ -s /tmp/loader-release.json ]; then
             EXTRA_ARGS="--loader-json /tmp/loader-release.json"
+          fi
+          if [ -d /tmp/z502-plugins-repo/.git ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --plugins-repo /tmp/z502-plugins-repo"
           fi
           if [ -n "${{ steps.fetch_release.outputs.zip }}" ]; then
             python3 -B tools/export_web_release.py \

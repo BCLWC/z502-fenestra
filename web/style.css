@@ -165,6 +165,12 @@ a.btn:hover { text-decoration: none; }
   color: var(--text-muted);
 }
 
+.btn-ghost.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
 .btn-sm { padding: 5px 10px; font-size: 12px; }
 
 /* Source Panel */
@@ -458,6 +464,10 @@ a.btn:hover { text-decoration: none; }
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-dim);
+}
+
+.card-updated {
+  color: var(--text-muted);
 }
 
 .badges {

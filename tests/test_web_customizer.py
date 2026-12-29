@@ -353,6 +353,95 @@ class WebCustomizerTests(unittest.TestCase):
                 },
             )
 
+    def test_zip_parse_preserves_mtime(self) -> None:
+        js = """
+        (async () => {
+          const targetMs = new Date(2026, 11, 28, 14, 22, 10).getTime();
+          const zipBytes = await Zip.createZip([
+            { path: 'FENESTRA/PLUGINS/GRID.WLM', data: new Uint8Array([1, 2, 3, 4]), mtime: new Date(targetMs) }
+          ], { compress: false });
+          const parsed = await Zip.parseZip(zipBytes);
+          const entry = parsed.get('FENESTRA/PLUGINS/GRID.WLM');
+          emit({ targetMs: targetMs, gotMs: entry ? entry.mtime : null });
+        })().catch((e) => { emit({ error: String(e) }); });
+        """
+        out = _run_js(js, {})
+        self.assertNotIn("error", out)
+        self.assertIsNotNone(out["gotMs"])
+        self.assertLessEqual(abs(out["gotMs"] - out["targetMs"]), 2000)
+
+    def test_export_web_release_with_plugins_repo(self) -> None:
+        exporter = _load_module("export_web_release", EXPORTER_PATH)
+        with tempfile.TemporaryDirectory(prefix="fx-export-plugins-") as td:
+            td_path = Path(td)
+            repo = td_path / "plugins-repo"
+            (repo / "plugins" / "shutter").mkdir(parents=True)
+            (repo / "plugins" / "grid").mkdir(parents=True)
+            (repo / "common").mkdir(parents=True)
+            (repo / "release.json").write_text(
+                json.dumps({
+                    "plugins": [
+                        {"id": "shuttr", "version": "0.4.0", "menu": "wav", "source_dir": "plugins/shutter"},
+                        {"id": "grid", "version": "0.1.1", "menu": "toggle", "source_dir": "plugins/grid"},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test Builder",
+                "GIT_AUTHOR_EMAIL": "builder@test",
+                "GIT_COMMITTER_NAME": "Test Builder",
+                "GIT_COMMITTER_EMAIL": "builder@test",
+            }
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+            (repo / "plugins" / "grid" / "module.c").write_text("int g = 1;\n", encoding="utf-8")
+            (repo / "plugins" / "shutter" / "module.c").write_text("int s = 1;\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=env)
+            subprocess.run(
+                ["git", "-C", str(repo), "commit", "-q", "-m", "initial"],
+                check=True,
+                env={**env, "GIT_AUTHOR_DATE": "2026-12-20T08:00:00Z", "GIT_COMMITTER_DATE": "2026-12-20T08:00:00Z"},
+            )
+            (repo / "common" / "wav.c").write_text("int w = 2;\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "common/wav.c"], check=True, env=env)
+            subprocess.run(
+                ["git", "-C", str(repo), "commit", "-q", "-m", "update wav"],
+                check=True,
+                env={**env, "GIT_AUTHOR_DATE": "2026-12-29T02:58:17Z", "GIT_COMMITTER_DATE": "2026-12-29T02:58:17Z"},
+            )
+
+            card_zip = td_path / "sample-card.zip"
+            with zipfile.ZipFile(card_zip, "w") as zf:
+                zf.writestr("FENESTRA/BOOT.BIN", b"BOOT" + b"\x01" * 60)
+                zf.writestr("FENESTRA/PORTS/P_824B1C.BIN", b"FNP1" + b"\x00" * 12 + bytes(range(32)) + b"\x02" * 32)
+                for name, dt in (
+                    ("SHUTTR.WLM", (2026, 12, 29, 10, 0, 0)),
+                    ("GRID.WLM", (2026, 12, 29, 10, 0, 0)),
+                    ("PRECAP.WLM", (2026, 12, 25, 12, 30, 0)),
+                ):
+                    zi = zipfile.ZipInfo(f"FENESTRA/PLUGINS/{name}", date_time=dt)
+                    zf.writestr(zi, b"FXM1" + b"\x03" * 80)
+
+            out_site = td_path / "site"
+            rc = exporter.main([
+                "--card-zip", str(card_zip),
+                "--version", "v1.0.0-test",
+                "--plugins-repo", str(repo),
+                "--out", str(out_site),
+            ])
+            self.assertEqual(rc, 0)
+            manifest = json.loads((out_site / "release" / "manifest.json").read_text(encoding="utf-8"))
+            by_id = {p["id"]: p for p in manifest["plugins"]}
+            self.assertEqual(by_id["shuttr"]["version"], "0.4.0")
+            self.assertEqual(by_id["shuttr"]["updated_at"], "2026-12-29T02:58:17Z")
+            self.assertTrue(by_id["shuttr"].get("commit"))
+            self.assertEqual(by_id["grid"]["version"], "0.1.1")
+            self.assertEqual(by_id["grid"]["updated_at"], "2026-12-20T08:00:00Z")
+            self.assertEqual(by_id["precap"]["updated_at"], "2026-12-25T12:30:00Z")
+            self.assertIn("shuttr", manifest["plugin_meta"])
+            self.assertIn("grid", manifest["plugin_meta"])
+
     def test_loader_links_and_app_js_syntax(self) -> None:
         html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("https://github.com/BCLWC/z502-loader/releases", html)
@@ -363,14 +452,25 @@ class WebCustomizerTests(unittest.TestCase):
             "loader-download-btn",
             "loader-releases-btn",
             "loader-sha-btn",
+            "sort-toggle-btn",
         ):
             self.assertIn(f'id="{elem_id}"', html)
 
         app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1", app_js)
+        self.assertIn("updated_at", app_js)
         node = shutil.which("node")
         if node:
             subprocess.run([node, "--check", str(WEB_DIR / "app.js")], check=True)
+            subprocess.run([node, "--check", str(WEB_DIR / "lib" / "zip.js")], check=True)
+        else:
+            jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc")
+            if jsc.is_file():
+                for js_file in (WEB_DIR / "app.js", WEB_DIR / "lib" / "zip.js"):
+                    subprocess.run(
+                        [str(jsc), "-e", f"new Function(readFile({json.dumps(str(js_file))}));"],
+                        check=True,
+                    )
 
 
 if __name__ == "__main__":

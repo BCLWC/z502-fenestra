@@ -80,6 +80,18 @@
     return { dosTime: dosTime, dosDate: dosDate };
   }
 
+  function fromDosDateTime(dosTime, dosDate) {
+    if (!dosDate) return null;
+    const year = ((dosDate >> 9) & 0x7f) + 1980;
+    const month = (dosDate >> 5) & 0x0f;
+    const day = dosDate & 0x1f;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const hour = (dosTime >> 11) & 0x1f;
+    const minute = (dosTime >> 5) & 0x3f;
+    const second = (dosTime & 0x1f) * 2;
+    return new Date(year, month - 1, day, hour, minute, second).getTime();
+  }
+
   async function deflateRaw(bytes) {
     if (typeof CompressionStream === "undefined") return null;
     try {
@@ -263,6 +275,9 @@
         throw new Error("Corrupt ZIP Central Directory entry");
       }
       const method = dv.getUint16(ptr + 10, true);
+      const dosTime = dv.getUint16(ptr + 12, true);
+      const dosDate = dv.getUint16(ptr + 14, true);
+      const mtime = fromDosDateTime(dosTime, dosDate);
       const expectedCrc = dv.getUint32(ptr + 16, true);
       const compSize = dv.getUint32(ptr + 20, true);
       const uncompSize = dv.getUint32(ptr + 24, true);
@@ -303,7 +318,7 @@
       if (crc32(fileBytes) !== expectedCrc) {
         throw new Error("ZIP CRC-32 mismatch for " + path);
       }
-      result.set(path, { path: path, isDir: false, data: fileBytes });
+      result.set(path, { path: path, isDir: false, data: fileBytes, mtime: mtime });
     }
     return result;
   }
