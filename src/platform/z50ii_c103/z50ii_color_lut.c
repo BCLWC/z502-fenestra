@@ -80,6 +80,15 @@ static uint32_t clock_ms(void)
     return rate ? (uint32_t)(fw_ticks() / rate) : 0u;
 }
 
+/* the photos in the encoder, and when the last one was done, for others that keep away from the card meanwhile */
+static _Atomic uint32_t photos, photo_at;
+uint32_t fx_z502_photo_ms(void)
+{
+    if (atomic_load(&photos)) return 1u;
+    const uint32_t at = atomic_load(&photo_at), ago = clock_ms() - at;
+    return !at ? 0u : ago ? ago : 1u;
+}
+
 typedef struct { uint32_t site, stock; } Place;
 static uint32_t routed(const Place *p, uint32_t n)
 {
@@ -175,9 +184,13 @@ uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t 
     const uint32_t path = path_of(CALLER());
     const uint64_t photo = path == COLOR_LUT_PATH_OTHER ? 0u : path == COLOR_LUT_PATH_MEDIUM || path == COLOR_LUT_PATH_SMALL ? x21 : x19;
     const int log = fx_lut_log_on(), has = (log || fx_color_lut_wanted()) && fx_lut_grade_has(photo);
-    if (log) return logged(engine, params, path, has);
-    if (!has && fx_color_lut_wanted()) (void)picture(params);
-    return encode(engine, params);
+    atomic_fetch_add(&photos, 1u);
+    if (!log && !has && fx_color_lut_wanted()) (void)picture(params);
+    const uint64_t r = log ? logged(engine, params, path, has) : encode(engine, params);
+    const uint32_t done = clock_ms();
+    atomic_store(&photo_at, done ? done : 1u);
+    atomic_fetch_sub(&photos, 1u);
+    return r;
 }
 
 /* Takes the place of the encoder at the routes of color_lut.json. */

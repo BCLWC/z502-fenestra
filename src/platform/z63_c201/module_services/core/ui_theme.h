@@ -61,6 +61,9 @@ void fx_theme_place_use(uint32_t place, uint64_t elements);
 uint32_t fx_theme_fonts_cached(void);        /* entries of the camera's font cache; it is never emptied */
 int fx_theme_font_cached(uint32_t slot, uint64_t font);
 
+uint32_t fx_theme_photo_ms(void);            /* PortThemeInfo.photo_ms */
+void fx_theme_note(const PortThemeNote *note);       /* the text in it ends with a 0 */
+
 void *fx_theme_alloc(uint32_t bytes);
 void fx_theme_free(void *block);
 void fx_theme_icon_lock(void);               /* the lock of the camera's cache of decoded icons */

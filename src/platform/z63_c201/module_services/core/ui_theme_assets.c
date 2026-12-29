@@ -363,6 +363,7 @@ FxResult fx_th_query(FxServiceReply *a)
                        .colours = COLOURS, .gradient_colours = GRADIENTS, .fonts = FONTS, .screens_max = SCREENS_MAX, .places_max = PLACES_MAX,
                        .picture_width = WIDTH, .picture_height = HEIGHT, .piece_max = PIECE,
 #ifdef FX_Z502_UI_THEME
+                       .photo_ms = fx_theme_photo_ms(),
                        .look = fx_th_ours(now) ? PORT_THEME_LOOK_THEME : now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : PORT_THEME_LOOK_OTHER};
 #else
                        .look = now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : fx_th_ours(now) ? PORT_THEME_LOOK_THEME : PORT_THEME_LOOK_OTHER};

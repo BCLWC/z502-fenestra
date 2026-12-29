@@ -95,6 +95,8 @@ uint64_t fx_theme_place_now(u32 p) { assert(p == PLACE); return place; }
 void fx_theme_place_use(u32 p, uint64_t a) { assert(p == PLACE); place = a; }
 u32 fx_theme_fonts_cached(void) { return cached; }
 int fx_theme_font_cached(u32 slot, uint64_t f) { (void)slot; (void)f; return 0; }
+u32 fx_theme_photo_ms(void) { return 0; }
+void fx_theme_note(const PortThemeNote *n) { (void)n; }
 void *fx_theme_alloc(u32 bytes) {
     if (denied || (budget_limit && live_bytes + bytes > budget_limit)) return NULL;
     u8 *raw = malloc((size_t)bytes + 16u);

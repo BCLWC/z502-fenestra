@@ -342,6 +342,16 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
         memcpy(&m, q->data, sizeof m);
         return fx_th_begin(&m, a);
     }
+#ifdef FX_Z502_UI_THEME
+    if (op == PORT_THEME_NOTE) {
+        PortThemeNote m;
+        if (q->bytes != sizeof m) return FX_ARGUMENT;
+        memcpy(&m, q->data, sizeof m);
+        if (m.reserved || !m.what || m.what > PORT_THEME_NOTE_AGAIN || m.step[sizeof m.step - 1u] || m.file[sizeof m.file - 1u]) return FX_ARGUMENT;
+        fx_theme_note(&m);
+        return FX_OK;
+    }
+#endif
     uint64_t number;
     if (op < PORT_THEME_COLOURS || op > PORT_THEME_ABORT || q->bytes < sizeof number) return FX_ARGUMENT;
     memcpy(&number, q->data, sizeof number);

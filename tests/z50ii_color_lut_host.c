@@ -96,8 +96,10 @@ static _Thread_local uint32_t caller, encoder_ms;
 uint32_t fx_test_caller(void) { return caller; }
 static _Thread_local uint64_t regs[2];           /* x19 and x21 where the encoder is called */
 void fx_test_registers(uint64_t *x19, uint64_t *x21) { *x19 = regs[0]; *x21 = regs[1]; }
+uint32_t fx_z502_photo_ms(void);
 uint64_t fx_test_encode(uint32_t engine, void *params) {
     ++encodes;
+    assert(fx_z502_photo_ms() == 1u);           /* others see that a photo is being made */
     if (encoder_ms) pass(encoder_ms);
     return ((uint64_t)engine << 32) + (uintptr_t)params % 1000u;
 }
@@ -978,11 +980,16 @@ static void logging(void) {
 int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     assert(dispatch(FX_RESOURCE_ATTACH, 8, 0, 0, 0) == FX_BUSY && dispatch(FX_RESOURCE_CALL, 8, COLOR_LUT_QUERY, 0, 0) == FX_STALE);
+    assert(!fx_z502_photo_ms());
     protocol();
+    assert(!fx_z502_photo_ms());
     pictures();
     burst();
     live_view();
     rollback();
+    const uint32_t ago = fx_z502_photo_ms();
+    pass(5000);
+    assert(ago && fx_z502_photo_ms() >= ago + 5000u && fx_z502_photo_ms() < ago + 5100u);
     grades();
     logging();
     return 0;
