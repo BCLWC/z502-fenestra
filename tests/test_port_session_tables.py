@@ -84,6 +84,7 @@ int main(void)
 
 
 class PortSessionTablesTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == 'win32', 'the linker must drop unused functions')
     def test_parts_follow_each_other_with_fewer_tables(self) -> None:
         cc = shutil.which('clang') or shutil.which('cc')
         if not cc:

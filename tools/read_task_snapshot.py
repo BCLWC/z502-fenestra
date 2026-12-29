@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read FENESTRA/TASK_nnn.BIN (src/platform/z63_c201/boot_report.c): where every task of the Z50II stands.
+"""Read FENESTRA/TASK_nnn.BIN (src/platform/z63_c201/module_services/boot_report.c): where every task of the Z50II stands.
 
     read_task_snapshot.py TASK_000.BIN [--port port.elf] [--all]
 

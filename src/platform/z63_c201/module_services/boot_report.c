@@ -8,8 +8,8 @@
  * Or when live view has stopped without a menu, as it does when the camera goes to sleep, for playback and in a hang.
  * Either nobody touches the camera, or it hangs; then the file says where every task of the firmware stands. A plugin's
  * task writes it too, when the loader task has stood still for some seconds. */
-#include "z63_features.h"
-#include "../common/port_card_dma.h"
+#include "../z63_features.h"
+#include "../../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "core/module_memory.h"
 #include "boot_report.h"

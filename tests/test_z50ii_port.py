@@ -685,6 +685,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             with self.subTest(at=hex(at)), self.assertRaisesRegex(ValueError, 'i menu row preimage'):
                 bcf._z50ii_imenu_row_defines(spec, bytes(changed))
 
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX threads required')
     def test_imenu_row_keys_picture_and_service(self) -> None:
         def defines(spec):
             return bcf._z50ii_display_scene_defines(spec) + bcf._z50ii_imenu_row_defines(spec)
