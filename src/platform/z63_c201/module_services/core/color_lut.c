@@ -17,7 +17,7 @@ static uint32_t flags;
 static _Atomic uint32_t active_crc;
 static uint32_t stage_bytes, stage_flags, stage_crc;
 static union { ColorLutGrade grade; uint8_t bytes[sizeof(ColorLutGrade)]; } coming;
-static uint32_t coming_on, graded;              /* a grade is being received; one is in use */
+static uint32_t coming_on, graded;              /* a grade is being received, its domain; photos have one */
 typedef struct { uint64_t id, sum; uint32_t size, hash, whole, used; } Seen;
 static Seen seen[SEEN];
 static uint32_t seen_time;
@@ -87,11 +87,11 @@ static uint32_t crc32(uint32_t crc, const uint8_t *data, uint32_t bytes)
 
 static FxResult begin_grade(const ColorLutBegin *b)
 {
-    if (b->domain != COLOR_LUT_DOMAIN_PHOTO || b->grid != COLOR_LUT_GRID_GRADE) return FX_CAPABILITY;
+    if ((b->domain != COLOR_LUT_DOMAIN_PHOTO && b->domain != COLOR_LUT_DOMAIN_LIVE) || b->grid != COLOR_LUT_GRID_GRADE) return FX_CAPABILITY;
     if (b->flags || b->bytes != sizeof(coming)) return FX_ARGUMENT;
     if (fx_lut_grade_place() != COLOR_LUT_READY) return FX_STATE;
     drop_stage();
-    coming_on = 1u;
+    coming_on = b->domain;
     stage_bytes = b->bytes;
     stage_crc = 0u;
     return FX_OK;
@@ -177,6 +177,13 @@ static FxResult commit_grade(void)
 {
     if (!fx_lut_grade_valid(&coming.grade)) { drop_stage(); return FX_INTEGRITY; }
     if (fx_lut_grade_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
+    if (coming_on == COLOR_LUT_DOMAIN_LIVE) {
+        const FxResult shown = fx_lut_grade_show(&coming.grade);
+        if (shown != FX_OK) return shown;
+        fx_lut_live_stop();                     /* live view never has two */
+        drop_stage();
+        return FX_OK;
+    }
     const int was_table = table != 0;
     const FxResult r = fx_lut_grade_set(&coming.grade);
     if (r != FX_OK) return r;                   /* FX_BUSY: all of it is still here */
@@ -203,7 +210,7 @@ static FxResult commit(const FxServiceRequest *q)
     if (get(&staged) != stage_bytes || c.crc32 != stage_crc) { drop_stage(); return FX_INTEGRITY; }
     if (coming_on) return commit_grade();
     if (fx_color_lut_place() != COLOR_LUT_READY) { drop_stage(); return FX_STATE; }
-    (void)fx_lut_grade_set(0);
+    fx_lut_grade_no_photos();
     graded = 0u;
     fx_lut_live_pause();
     give(table);
@@ -243,7 +250,7 @@ static ColorLutStatus status(void)
         .applied = get(&applied), .repeated = get(&repeated), .skipped = get(&skipped), .skip = get(&last_skip),
         .last_format = get(&last_format), .last_size = get(&last_size), .last_us = get(&last_us),
     };
-    if (fx_lut_grade_place() == COLOR_LUT_READY) s.kinds |= 1u << COLOR_LUT_KIND_GRADE;
+    if (fx_lut_grade_place() == COLOR_LUT_READY) { s.kinds |= 1u << COLOR_LUT_KIND_GRADE; s.domains |= COLOR_LUT_DOMAIN_LIVE; }
     if (graded) {
         LutGradeCount n;
         fx_lut_grade_count(&n);
@@ -268,7 +275,7 @@ FxResult fx_color_lut_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
     else if (op == COLOR_LUT_STAGE_CHUNK) r = chunk(q);
     else if (op == COLOR_LUT_COMMIT) r = commit(q);
     else if (op == COLOR_LUT_RESTORE) { stock(); drop_stage(); }
-    else if (op == COLOR_LUT_LIVE && graded) r = live_grade(q, a);
+    else if (op == COLOR_LUT_LIVE && fx_lut_grade_shown()) r = live_grade(q, a);
     else if (op == COLOR_LUT_LIVE) r = fx_lut_live_call(table, get(&generation), q, a);
     if (r == FX_OK && op != COLOR_LUT_STAGE_CHUNK && op != COLOR_LUT_LIVE) {
         const ColorLutStatus s = status();

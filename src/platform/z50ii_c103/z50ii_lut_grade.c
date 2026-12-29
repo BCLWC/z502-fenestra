@@ -93,7 +93,7 @@ static void clear(uint8_t *out, const Layout *l) { for (uint32_t i = 0; i < FLAG
 /* ---- live view, one task ---- */
 static uint32_t live_number(uint64_t info)
 {
-    const uint32_t number = fx_lut_grade_is_live() ? fx_lut_grade_now() : 0u;
+    const uint32_t number = fx_lut_grade_is_live() ? fx_lut_grade_shown() : 0u;
     if (!number || FW_AT(uint8_t, Z502_GRADE_MOVIE)) return 0u;
     return heif(info, LIVE_KIND) ? 0u : number;
 }

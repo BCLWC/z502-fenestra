@@ -293,7 +293,7 @@ static void detach(void) { assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX
 
 static void protocol(void) {
     assert(query() == FX_OK && st.reason == COLOR_LUT_READY && !st.active_grid && !st.staged && !blocks);
-    assert(st.kinds == 6 && st.domains == 1 && st.grid_max == 33);
+    assert(st.kinds == 6 && st.domains == 5 && st.grid_max == 33);
     make(17, 1);
     for (int field = 0; field < 6; ++field) {
         ColorLutBegin b = {COLOR_LUT_KIND_3D_YCC, COLOR_LUT_DOMAIN_PHOTO, 17, wire_bytes, 0, 0};
@@ -1016,7 +1016,7 @@ static void *photographer(void *arg) {
         const int k = (i + 1) % 3;      /* two behind */
         photo_step(p + k, back, 2, 0, h + k);
         const uint32_t which = showing(h + k);
-        assert(which != ~0u);
+        assert(which != ~0u && which != 120);   /* that is for live view */
         graded_photos += which != 0;
     }
     return 0;
@@ -1126,11 +1126,21 @@ int main(void) {
             const unsigned had[2] = {turns[0], turns[1]};
             while (turns[0] - had[0] < 3 || turns[1] - had[1] < 3) sched_yield();
         }
+        if (i % 5 == 4) {                       /* one for live view alone, which stays there with the table */
+            const ColorLutGrade g = grade_of(120);
+            wire_grade(&g);
+            grade_domain = COLOR_LUT_DOMAIN_LIVE;
+            assert(again(begin_grade) == FX_OK);
+            for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
+            assert(again(commit) == FX_OK && st.active_grid == 1);
+            grade_domain = COLOR_LUT_DOMAIN_PHOTO;
+        }
         make(9, 1);
         assert(again(begin0) == FX_OK);
         for (at = 0; at < wire_bytes; at += 636) assert(again(next) == FX_OK);
         assert(again(commit) == FX_OK && st.active_grid == 9);
-        if (i % 4) {
+        if (i % 5 == 4) assert(again(watch_too) == FX_OK && vs.on && vs.total == 1 && !fx_lut_live_on());
+        else if (i % 4) {
             const unsigned had = seen_live;
             do assert(again(watch_too) == FX_OK); while (vs.built < vs.total);
             assert(vs.on);

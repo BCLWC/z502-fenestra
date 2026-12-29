@@ -14,8 +14,12 @@
  *
  * The other kind is a grade: settings for the camera's own colour hardware, fitted to a cube by the module. Near the
  * cube, not exact, but without any time per picture or memory, and live view can have it as well. The camera gets the
- * settings while it prepares a photo, together with its own. HEIF pictures and movies stay as they are. Only one of
- * the two is in use: COMMIT of one ends the other.
+ * settings while it prepares a photo, together with its own. HEIF pictures and movies stay as they are. Photos get only
+ * one of the two: COMMIT of one ends the other.
+ *
+ * With the domain LIVE a grade is for live view only, whatever the photos have: a table for exact photos and a grade to
+ * see about the same before. COMMIT of it changes nothing for photos, and `active_*` go on to tell about them. It stays
+ * until RESTORE or until COMMIT of a grade for photos, which live view then has too.
  *
  * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
  * picture is being processed, or BEGIN waits for memory of live view: repeat the request. After any other error in CHUNK or COMMIT start
@@ -32,7 +36,7 @@ enum {
     COLOR_LUT_STAGE_CHUNK,      /* ColorLutChunk, only the bytes in use */
     COLOR_LUT_COMMIT,           /* ColorLutCommit. FX_INTEGRITY: incomplete or damaged */
     COLOR_LUT_RESTORE,          /* no data */
-    COLOR_LUT_LIVE,             /* A grade: `on` is all there is to it, `built` and `total` are 1, and COMMIT of another
+    COLOR_LUT_LIVE,             /* A grade, also one of the domain LIVE: `on` is all there is to it, `built` and `total` are 1, and COMMIT of another
                                    grade keeps it. A table: ColorLutLive, replies with ColorLutLiveStatus. Every request with `on` prepares a part
                                    of the table: repeat it until `built` is `total`, also after each COMMIT. After that it
                                    only asks. BEGIN can end live view when memory is short. FX_STATE: no
@@ -41,7 +45,7 @@ enum {
                                    An older Port: FX_ARGUMENT */
 };
 enum { COLOR_LUT_KIND_3D_YCC = 1u, COLOR_LUT_KIND_GRADE = 2u };     /* bits of `kinds` are 1 << kind */
-enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u };
+enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u, COLOR_LUT_DOMAIN_LIVE = 4u };    /* `domains` has all that are possible. LIVE: only a grade */
 enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture holds Cr before Cb */
 enum { COLOR_LUT_READY = 0u,
        COLOR_LUT_TAKEN,         /* a place holds neither the camera's instruction nor the Port's */
