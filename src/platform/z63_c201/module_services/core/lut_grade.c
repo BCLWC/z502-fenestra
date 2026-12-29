@@ -77,21 +77,20 @@ void fx_lut_grade_chroma(const ColorLutGrade *g, int16_t *const rows[6])
 /* ---- which one is in use ----
  * A place is written only while its number is 0, and its number becomes 0 only while nobody reads it. A reader counts
  * itself first and looks at the number afterwards. Four places: a photo between its two steps finds its grade again
- * although another one was chosen meanwhile. */
+ * although another one was chosen meanwhile. Photos and live view have the same one, or live view has its own. */
 typedef struct { _Atomic uint32_t number, readers; ColorLutGrade grade; } Place;
 static Place places[PLACES];
-static _Atomic uint32_t now, live, photos, frames, skipped, last_skip;
+static _Atomic uint32_t now, shown, live, photos, frames, skipped, last_skip;
 static uint32_t numbers;                        /* the last number, belongs to the request */
 
-FxResult fx_lut_grade_set(const ColorLutGrade *g)
+static FxResult keep(const ColorLutGrade *g)
 {
-    if (!g) { atomic_store(&now, 0u); atomic_store(&live, 0u); return FX_OK; }
-    const uint32_t used = atomic_load(&now);
+    const uint32_t used = atomic_load(&now), seen = atomic_load(&shown);
     Place *free = 0;
     uint32_t oldest = 0u;
     for (uint32_t i = 0; i < PLACES; ++i) {
         const uint32_t n = atomic_load(&places[i].number);
-        if ((n && n == used) || atomic_load(&places[i].readers)) continue;
+        if ((n && (n == used || n == seen)) || atomic_load(&places[i].readers)) continue;
         if (!free || numbers - n > oldest) { free = places + i; oldest = numbers - n; }
     }
     if (!free) return FX_BUSY;
@@ -103,13 +102,37 @@ FxResult fx_lut_grade_set(const ColorLutGrade *g)
     free->grade = *g;
     if (!++numbers) ++numbers;
     atomic_store(&free->number, numbers);
-    atomic_store(&now, numbers);
     return FX_OK;
 }
 
+FxResult fx_lut_grade_set(const ColorLutGrade *g)
+{
+    const FxResult r = g ? keep(g) : FX_OK;
+    if (r != FX_OK) return r;
+    if (!g) atomic_store(&live, 0u);
+    atomic_store(&now, g ? numbers : 0u);
+    atomic_store(&shown, g ? numbers : 0u);
+    return FX_OK;
+}
+
+FxResult fx_lut_grade_show(const ColorLutGrade *g)
+{
+    const FxResult r = keep(g);
+    if (r == FX_OK) atomic_store(&shown, numbers);
+    return r;
+}
+
+void fx_lut_grade_no_photos(void)
+{
+    if (atomic_exchange(&now, 0u) != atomic_load(&shown)) return;
+    atomic_store(&shown, 0u);
+    atomic_store(&live, 0u);
+}
+
 void fx_lut_grade_live(int on) { atomic_store(&live, on ? 1u : 0u); }
-int fx_lut_grade_is_live(void) { return atomic_load(&now) && atomic_load(&live); }
+int fx_lut_grade_is_live(void) { return atomic_load(&shown) && atomic_load(&live); }
 uint32_t fx_lut_grade_now(void) { return atomic_load(&now); }
+uint32_t fx_lut_grade_shown(void) { return atomic_load(&shown); }
 
 const ColorLutGrade *fx_lut_grade_take(uint32_t number)
 {

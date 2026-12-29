@@ -1311,6 +1311,58 @@ def _z50ii_display_scene_defines(spec, original=None):
         'Z63_LAYER_SWITCH_STOCK=' + route[0]['before'], 'DS_CLIENTS=4', 'DS_NO_STABILIZER=1']
 
 
+def _z50ii_imenu_row_defines(spec, original=None):
+    """Bind the third row of the photo i menu: key lookup, drawing of the two rows, and what they work with."""
+    row = spec['imenu_row']
+    routes = {r['symbol']: r for r in spec['routes'] if r['symbol'].startswith('fx_z502_imenu_')}
+    if len([r for r in spec['routes'] if r['symbol'].startswith('fx_z502_imenu_')]) != 2 or \
+            set(routes) != {'fx_z502_imenu_key', 'fx_z502_imenu_draw'}:
+        raise ValueError('unexpected i menu row routes')
+    values = {
+        'key_fn': 0x4045afdc, 'draw_fn': 0x404d9ce4, 'widget_fn': 0x403a44e0, 'mark_fn': 0x403ff3a4,
+        'text_fn': 0x403ff35c, 'surface_fn': 0x4039de18, 'state': 0xa02841f20, 'cursor': 0xa0344b4d8,
+        'widgets': 0xa0344b0e0, 'surface': 0xa0344b0a8, 'surface_fixed': 0xa0344b0d0,
+        'page_stack': 0xa033f8e18, 'screen': 0x59, 'page': 0x668, 'page_lcd': 0x61d,
+        'lcd_width': 720, 'lcd_height': 480,
+    }
+    if set(row) != set(values) or any(type(v) not in (int, str) or int(str(v), 0) != values[k] for k, v in row.items()):
+        raise ValueError('invalid i menu row profile')
+    defines = [f'Z502_IMENU_{k.upper()}={v:#x}' for k, v in values.items()]
+    for name, site, target in (('KEY', 0x40457f40, values['key_fn']), ('DRAW', 0x404d9b3c, values['draw_fn'])):
+        r = routes['fx_z502_imenu_' + name.lower()]
+        word = 0x94000000 | (((target - site) >> 2) & 0x03ffffff)
+        if int(r['site'], 0) != site or int(r['before'], 0) != word or not r.get('link') or r.get('call_gate'):
+            raise ValueError(f'invalid i menu row route {name}')
+        defines += [f'Z502_IMENU_{name}_SITE={site:#x}', f'Z502_IMENU_{name}_STOCK={word:#x}']
+    evidence = (
+        (0x40457f08, 68, '0c2ed2ace17d00b3cba29437912918bddbeef185c35ab7873c4c0d78faa2b8d8'),  # state and event of this call, and where the answer goes
+        (0x4045afdc, 172, 'f3363a830078269992155cf53237392212db46c2070f8a2b5105c932bb25bfda'),  # looks a key up in the table of the state and calls its function
+        (0x43956e70, 464, '7aeebb67abee0f8320cf2fb172d843d1a100cfd3e742304bf48306c8c601db49'),  # keys of the photo i menu
+        (0x404d6160, 316, '239d8945a824988d0dc4a7d7e0e6d41fb4734d5e282cefb1d9ea2b7a6f7aac09'),  # the arrow keys move between twelve cells, two rows
+        (0x404d9abc, 140, '72ce230c39fdb6bbfb83d5c5bcb692f82ab0951fade26a77379306e045ed05cb'),  # draws the i menu
+        (0x404d9ce4, 884, '258ed2dd6aa623986f143ed303b02e0486df0b98a558428e1df3111f8fabd920'),  # draws the two rows: marks the cell, title from its record
+        (0x404e2d18, 1132, '08a5f1ac1f343ac8bdc129f5ff96eccb12006e1336d506601b66b607de9e2fe4'),  # title: number of its text
+        (0x404e90f4, 132, 'ca682e06b37c7833050526a9be3fc410f1d79dc325c4cd849135f99fa0a3a1ce'),  # which cell
+        (0x403a44e0, 56, 'bbb90ed29d08e1200efabcf50e4a5b115d9ce45d737de4417d710f20022beaf9'),  # widget by number
+        (0x403ff35c, 20, '682330af60029eb5b40e016ba4c01b5e2575115956cc76df2451f8a5b1246883'),  # text of a widget
+        (0x403ff3a4, 16, '840d9dd2f1a325927aacb412d2b59c8f8a7eacba908014007b1710336801de47'),  # mark of a widget
+        (0x4032f010, 176, '453da140480b3ac69cf03ed800a5cd046df40257bca429fa04c404e70b0a3792'),  # sets the text number
+        (0x4032f214, 44, 'fec2023bf38545a1cd5ad43eac39cae1f1e7f328296fbb8a456844b898d44854'),  # sets the mark
+        (0x4039de18, 36, 'dce0ca0b213c8f7417b240c0f30326fba285fd049251149afa44e08710ee18da'),  # which surface
+        (0x403e3464, 44, 'df23de132c1d6509de475dd9837eba623af8a03103fb6dee8da0922236e0e0a9'),  # page on top
+        (0x403f27b8, 44, 'f348ab6034fdce143ed13186dedf135e24c714c628e6200c31ec5b6e77e5741b'),  # last entry of a stack
+        (0x404fa9f8, 148, '31a92d03f435a37578e11230d073eb6408abc9c00d2e279264929eacd39e8604'),  # which table of pages: viewfinder or rear screen
+        (0x429cae8c, 8, '9b93a45bacba78324261585d594ad2bf5a95d64d089b2083339540dafd6f7c6c'),  # the i menu's page on the rear screen
+        (0x429cb27c, 8, '129bba3ba7f3514d9b4e6e1d8cb9af1e27d791093f18359db255b10d0ebedbf5'),  # the i menu's page in the viewfinder
+    )
+    if original is not None:
+        for address, length, digest in evidence:
+            data = original[address - BASE:address - BASE + length]
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f'i menu row preimage mismatch at {address:#x}')
+    return defines
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1337,6 +1389,7 @@ def _load_module_service_routes(target, original):
         _z50ii_raw_precapture_defines(spec, original)
         _z50ii_af_models_defines(spec, original)
         _z50ii_display_scene_defines(spec, original)
+        _z50ii_imenu_row_defines(spec, original)
     return out
 
 
@@ -1561,7 +1614,7 @@ def _m6ga_body_sha256(original: bytes) -> str:
 
 
 def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False,
-               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None):
+               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None, boot_report=False):
     firmware = firmware.resolve(strict=True)
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
@@ -1580,6 +1633,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_raw_precapture_defines(spec, original))
         port_defines.extend(_z50ii_af_models_defines(spec, original))
         port_defines.extend(_z50ii_display_scene_defines(spec, original))
+        port_defines.extend(_z50ii_imenu_row_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1613,6 +1667,14 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             'Z63_MM_POOL_FREE_FN=0x40d311cc',
             'Z63_MM_POOL_LARGEST_FN=0x40d3121c',
         ])
+        if boot_report:
+            port_defines.extend([
+                'Z502_BOOT_REPORT=1',
+                'Z502_TASKS_KERNEL=UINT64_C(0xa04b40000)',
+                'Z502_TASKS_KERNEL_END=UINT64_C(0xa04b78000)',
+                'Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)',
+                'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)',
+            ])
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
@@ -1715,6 +1777,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/lut_preview.c',
         'src/platform/z63_c201/module_services/core/lut_live.c',
         'src/platform/z63_c201/module_services/core/lut_grade.c',
+        'src/platform/z63_c201/module_services/core/lut_log.c',
         'src/platform/z50ii_c103/z50ii_color_lut.c',
         'src/platform/z50ii_c103/z50ii_lut_grade.c',
         'src/platform/z63_c201/module_services/wav_shutter.c',
@@ -1729,6 +1792,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/core/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',
+        'src/platform/z50ii_c103/z50ii_imenu_row.c',
+        'src/platform/z50ii_c103/z50ii_imenu_draw.c',
+        *(('src/platform/z63_c201/module_services/boot_report.c',) if boot_report else ()),
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
     ) if target == 'z50ii-c103' else ()
@@ -1815,6 +1881,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         pie=True,
         m6ga_body_identity=m6ga_body_identity,
         port_version=port_version,
+        boot_report=bool(boot_report),
         core_sha256=core['core_sha256'],
         core_abi_sha256=core['core_abi_sha256'],
         boot_sha256=sha(payload),
