@@ -183,6 +183,14 @@ static void theme(uint64_t hz)
         number(", last photo ms before ", notes[i].photo_ms); number(", free KB ", notes[i].left >> 10);
     }
 }
+/* the files the plugins read, block by block, each twice */
+static void files(const FxZ63FileNews *f)
+{
+    number("\nfiles: opened ", f->files); number(", blocks ", f->blocks); number(", read again ", f->again); number(", given up ", f->lost);
+    if (!f->again) return;
+    put(", last wrong "); put(f->name); number(" block at ", f->block_at); number(" of ", f->block_bytes);
+    number(" bytes, from byte ", f->from); number(" on ", f->bytes); put(" bytes");
+}
 static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char *when)
 {
     static const char *const phases[] = {"none", "loading", "active", "stopping", "stopped", "FAILED", "finished"};
@@ -241,6 +249,7 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
         number(names[i], atomic_load(&row_seen[i]));
     number("\nlive view: pictures ", atomic_load(&live_pictures)); number(", grade ", atomic_load(&live_grade));
     number(", table groups asked for ", atomic_load(&live_groups)); number(", all tables by the camera ", atomic_load(&live_full));
+    files(&fs->file_news);
     theme(hz);
     const uint32_t last = atomic_load(&change_at);
     if (last) put("\nLUT changes (grade: at, after the last key, ms):");

@@ -144,6 +144,7 @@
     "CARD_READ": "0x402e2d60",
     "CARD_WRITE": "0x402e2dcc",
     "CARD_CLOSE": "0x402e2cc0",
+    "CARD_SEEK64": "0x402e2ea8",
     "CARD_UNLINK": "0x402e2fbc",
     "CARD_DIR_OPEN": "0x402e5f4c",
     "CARD_DIR_NEXT": "0x402e5ffc",
