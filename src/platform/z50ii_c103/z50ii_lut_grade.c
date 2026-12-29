@@ -25,8 +25,12 @@ enum { MATRIX = 0x12u, LIVE_MATRIX = 0x1d8u + MATRIX, SECOND_MATRIX = 0x14u + MA
 /* and the second: a block with the tables, and flags that say which of them the hardware shall load */
 typedef struct { uint32_t block, flags; } Layout;
 static const Layout live_layout = {0x794u, 0x3c6du}, second_layout = {0u, 0x34d0u}, photo_layout = {0x87cu, 0x3d5au};
-enum { CURVES = 0x9deu, CURVE_BYTES = 0x82u, CHROMA = 0x40u, CHROMA_BYTES = 0x80u, FLAGS = 17u,
-       CURVE_FLAG = 14u, CHROMA_FLAG = 1u };    /* 14, 15, 16 and 1, 3, 5, 7, 9, 11 */
+enum { CURVES = 0x9deu, CURVE_BYTES = 0x82u, CHROMA_BYTES = 0x80u, FLAGS = 17u, CURVE_FLAG = 14u };     /* 14, 15, 16 */
+/* The hue sectors are there twice: six rows of 32 numbers, after each row the same row of the other set. The flags take
+ * turns in the same way: 0, 2, .. 10 and 1, 3, .. 11. The camera makes the first set from the Picture Control and the
+ * second from the first, each only when it has a reason to. The hardware mixes what both give, how much of each depends
+ * on the picture: a grade in one of them alone comes out weaker, and never twice the same. So both get it. */
+enum { SETS = 2u, SET_BYTES = 0x40u };
 /* the inputs */
 enum { FRONT_1 = 0x30u, FRONT_2 = 0x40u,      /* where the front stage has its picture */
        LIVE_2_INFO = 8u,        /* step 2 of live view has the settings of the picture right there, and a number in place of the picture */
@@ -75,7 +79,7 @@ static void matrix(uint32_t number, uint8_t *at)
 
 /* The camera computes its tables anew only when it has a reason to. Only those that it has just written get the grade:
  * nothing is done twice, and no copy of its own values is needed. `has` is what the hardware has afterwards. */
-typedef struct { uint32_t curves, chroma; } Has;
+typedef struct { uint32_t curves, chroma[SETS]; } Has;
 static int all(const uint8_t *flags, uint32_t first, uint32_t step, uint32_t n)
 {
     uint32_t set = 0u;
@@ -85,19 +89,24 @@ static int all(const uint8_t *flags, uint32_t first, uint32_t step, uint32_t n)
 static void tables(uint32_t number, uint8_t *out, const Layout *l, Has *has)
 {
     uint8_t *const block = out + l->block, *const flags = out + l->flags;
-    const int curves = all(flags, CURVE_FLAG, 1u, 3u), chroma = all(flags, CHROMA_FLAG, 2u, 6u);
+    const int curves = all(flags, CURVE_FLAG, 1u, 3u);
     const ColorLutGrade *g = fx_lut_grade_take(number);
     if (g && curves > 0)
         for (uint32_t k = 0; k < 3u; ++k) fx_lut_grade_curve(g, k, (uint16_t *)(void *)(block + CURVES + k * CURVE_BYTES));
-    if (g && chroma > 0) {
-        int16_t *rows[6];
-        for (uint32_t k = 0; k < 6u; ++k) rows[k] = shorts(block + CHROMA + k * CHROMA_BYTES);
-        fx_lut_grade_chroma(g, rows);
-    }
     if (curves) has->curves = curves > 0 && (g || !number) ? number : UNKNOWN;
-    if (chroma) has->chroma = chroma > 0 && (g || !number) ? number : UNKNOWN;
+    for (uint32_t set = 0; set < SETS; ++set) {
+        const int chroma = all(flags, set, SETS, 6u);
+        if (g && chroma > 0) {
+            int16_t *rows[6];
+            for (uint32_t k = 0; k < 6u; ++k) rows[k] = shorts(block + set * SET_BYTES + k * CHROMA_BYTES);
+            fx_lut_grade_chroma(g, rows);
+        }
+        if (chroma) has->chroma[set] = chroma > 0 && (g || !number) ? number : UNKNOWN;
+    }
     if (g) fx_lut_grade_give(g);
 }
+
+static int has_chroma(const Has *has, uint32_t number) { return has->chroma[0] == number && has->chroma[1] == number; }
 
 /* ---- the Neutral Picture Control ---- */
 static int neutral_record(uint32_t record[BASE_BYTES / 4u])
@@ -210,7 +219,7 @@ static uint64_t live_2(uint32_t step, void *in, void *const *out, uint32_t outpu
     static uint32_t wanted, chroma_tries, curve_tries;
     const uint32_t number = live_number(word((uint64_t)(uintptr_t)in + LIVE_2_INFO));
     int chroma = 0, curves = 0;
-    for (uint32_t i = 0; i < outputs; ++i) { chroma |= has[i].chroma != number; curves |= has[i].curves != number; }
+    for (uint32_t i = 0; i < outputs; ++i) { chroma |= !has_chroma(has + i, number); curves |= has[i].curves != number; }
     if (number != wanted) { wanted = number; chroma_tries = curve_tries = 0u; }
     const uint32_t everything = ((const uint8_t *)in)[LIVE_ALL];
     if (!chroma && !curves && !number) { fx_z502_boot_report_live(0u, 0u, everything); return stock(step, in, out); }
@@ -353,9 +362,9 @@ uint64_t fx_z502_lut_grade_photo_2(void *in, void *const *out)
     const uint64_t r = stock(Z502_GRADE_PHOTO_2, in, out);
     with_curve(&w);
     if (at) {
-        Has has = {UNKNOWN, UNKNOWN};
+        Has has = {UNKNOWN, {UNKNOWN, UNKNOWN}};
         tables(number, at, &photo_layout, &has);
-        if (stage) fx_lut_grade_photo(has.curves == number && has.chroma == number ? COLOR_LUT_SKIP_NONE : COLOR_LUT_SKIP_MEMORY);
+        if (stage) fx_lut_grade_photo(has.curves == number && has_chroma(&has, number) ? COLOR_LUT_SKIP_NONE : COLOR_LUT_SKIP_MEMORY);
     }
     return r;
 }

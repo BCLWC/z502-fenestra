@@ -5,13 +5,14 @@ uint64_t fx_z502_lut_grade_live_2(void *, void *const *), fx_z502_lut_grade_live
 uint64_t fx_z502_lut_grade_photo_1(void *, void *const *), fx_z502_lut_grade_photo_2(void *, void *const *);
 
 /* what one output of the hardware has loaded */
-typedef struct { int16_t matrix[9]; uint16_t curve[3][65]; int16_t chroma[6][32]; } Colours;
+typedef struct { int16_t matrix[9]; uint16_t curve[3][65]; int16_t chroma[6][32], first[6][32]; } Colours;       /* first: the other set of hue sectors */
 static const uint32_t block_1[3] = {0x1ea, 0x26, 0x3ae}, block_2[3] = {0x794, 0, 0x87c}, flag_2[3] = {0x3c6d, 0x34d0, 0x3d5a};
 enum { MAIN, SECOND, PHOTO, STEP_1 = 0x410, STEP_2 = 0x3d80 };
 static Colours own;                             /* what the camera wants itself, for live view and photos */
 static _Atomic uint32_t steps, forced;          /* forced: groups computed without a reason of the camera */
 static _Thread_local uint32_t phase, fresh;     /* fresh: the camera has a reason of its own to write */
 static _Thread_local int idle;                  /* a step that does nothing at all */
+static _Thread_local uint32_t only;             /* 1 or 2: the camera has a reason for this set of hue sectors, not for the other */
 
 static void write_1(uint8_t *out, int which) { memcpy(out + block_1[which], own.matrix, 18); }
 /* The settings of the last picture and of this one, a part for each group. The camera's are all 0 here. */
@@ -25,7 +26,10 @@ static void write_2(uint8_t *out, int which, int everything, const uint8_t *last
     memset(f, 0, 22);
     const int chroma = last && differs(last, 3), curves = last && differs(last, 4);
     if ((!phase || phase == 4) && (everything || fresh || curves)) { for (int k = 0; k < 3; ++k) memcpy(b + 0x9de + 0x82 * k, own.curve[k], 130); memset(f + 14, 1, 8); }
-    if ((!phase || phase == 3) && (everything || fresh || chroma)) { for (int k = 0; k < 6; ++k) memcpy(b + 0x40 + 0x80 * k, own.chroma[k], 64); memset(f, 1, 12); }
+    if ((!phase || phase == 3) && (everything || fresh || chroma)) {
+        for (int k = 0; k < 6; ++k) { memcpy(b + 0x80 * k, own.first[k], 64); memcpy(b + 0x40 + 0x80 * k, own.chroma[k], 64); }
+        memset(f, 1, 12);
+    } else if (only) for (int k = 0; k < 6; ++k) { memcpy(b + 0x40 * (only - 1) + 0x80 * k, (only == 1 ? own.first : own.chroma)[k], 64); f[2 * k + only - 1] = 1; }
 }
 /* What the second step finds of the settings beside its own: the user's tone curve, and the bytes that it reads there too. */
 static _Thread_local uint64_t curve_seen;
@@ -81,7 +85,10 @@ static void hardware_1(Colours *h, const uint8_t *out, int which) { memcpy(h->ma
 static void hardware_2(Colours *h, const uint8_t *out, int which) {
     const uint8_t *b = out + block_2[which], *f = out + flag_2[which];
     for (int k = 0; k < 3; ++k) if (f[14 + k]) memcpy(h->curve[k], b + 0x9de + 0x82 * k, 130);
-    for (int k = 0; k < 6; ++k) if (f[1 + 2 * k]) memcpy(h->chroma[k], b + 0x40 + 0x80 * k, 64);
+    for (int k = 0; k < 6; ++k) {
+        if (f[2 * k]) memcpy(h->first[k], b + 0x80 * k, 64);
+        if (f[1 + 2 * k]) memcpy(h->chroma[k], b + 0x40 + 0x80 * k, 64);
+    }
 }
 
 typedef struct { uint8_t bytes[0x2900]; } Thing;
@@ -132,14 +139,14 @@ static void neutral(void) {
     memset(&own, 0, sizeof(own));
     for (uint32_t i = 0; i < 9; i += 4) own.matrix[i] = 1024;
     for (uint32_t c = 0; c < 3; ++c) for (uint32_t i = 0; i < 65; ++i) own.curve[c][i] = (uint16_t)(i == 64 ? 4095 : 64 * i);
-    for (uint32_t i = 0; i < 32; ++i) own.chroma[0][i] = own.chroma[3][i] = 256;
+    for (uint32_t i = 0; i < 32; ++i) own.chroma[0][i] = own.chroma[3][i] = own.first[0][i] = own.first[3][i] = 256;
 }
 /* which grade the hardware shows, 0: the camera's own, ~0: a mixture */
 static uint32_t showing(const Colours *h) {
     const uint32_t k = (uint32_t)-h->matrix[1];
     if (!memcmp(h, &own, sizeof(own))) return 0;
     const ColorLutGrade g = grade_of(k);
-    return !memcmp(h->matrix, g.matrix, 18) && !memcmp(h->curve, g.curve, sizeof(g.curve)) && !memcmp(h->chroma, g.chroma, sizeof(g.chroma)) ? k : ~0u;
+    return !memcmp(h->matrix, g.matrix, 18) && !memcmp(h->curve, g.curve, sizeof(g.curve)) && !memcmp(h->chroma, g.chroma, sizeof(g.chroma)) && !memcmp(h->first, g.chroma, sizeof(g.chroma)) ? k : ~0u;
 }
 static void wire_grade(const ColorLutGrade *g) { memcpy(wire, g, sizeof(*g)); wire_bytes = sizeof(*g); wire_grid = COLOR_LUT_GRID_GRADE; }
 static uint32_t grade_domain = COLOR_LUT_DOMAIN_PHOTO, base_flag;
@@ -287,6 +294,10 @@ static void grade_live_view(void) {
     for (int i = 0; i < 5; ++i) live_picture(h, 0, 0);
     fresh = 0;
     assert(forced == had && showing(h) == 5);
+    /* the camera makes one of the two sets of hue sectors anew, for a reason that the other one does not have */
+    for (only = 1; only < 3; ++only) { live_picture(h, 0, 0); assert(showing(h) == 5); }
+    only = 0;
+    assert(forced == had);
     /* another one, the second output, HEIF, movies, off and on */
     load_grade(9);
     settle(h, 0, 9);
@@ -677,12 +688,12 @@ static void grades(void) {
     grade_high_speed();
     grade_neutral();
     /* a camera with colours of its own: they are still there below the grade */
-    for (int i = 0; i < 32; ++i) { own.chroma[0][i] = 236; own.chroma[2][i] = -23; own.chroma[4][i] = 25; }
+    for (int i = 0; i < 32; ++i) { own.chroma[0][i] = 236; own.chroma[2][i] = -23; own.chroma[4][i] = 25; own.first[0][i] = 200; own.first[1][i] = 17; }
     load_grade(0);
     Photo *p = calloc(1, sizeof(*p));
     Colours h = {0};
     photo_step(p, 1, 1, 0, &h); photo_step(p, 1, 2, 0, &h);
-    assert(!memcmp(h.matrix, own.matrix, 18) && !memcmp(h.chroma, own.chroma, sizeof(own.chroma)));
+    assert(!memcmp(h.matrix, own.matrix, 18) && !memcmp(h.chroma, own.chroma, sizeof(own.chroma)) && !memcmp(h.first, own.first, sizeof(own.first)));
     free(p);
     neutral();
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
