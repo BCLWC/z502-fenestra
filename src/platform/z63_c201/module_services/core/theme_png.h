@@ -58,4 +58,50 @@ static u32 tp_make(const u32 *tab, u8 *o, const u8 *rgb, u32 pw, u32 x0, u32 y0,
     for (u32 i = 0; i < 12; ++i) *d++ = iend[i];
     return (u32)(d - o);
 }
+
+#ifdef FX_Z502_UI_THEME
+/* Expand RGB565 pixels (pw wide) into a standard 8-bit RGB stored-block PNG at o. */
+static u32 tp_make_rgb565(const u32 *tab, u8 *o, const uint16_t *rgb565, u32 pw, u32 x0, u32 y0, u32 w, u32 h)
+{
+    static const u8 head[16] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R' };
+    static const u8 iend[12] = { 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82 };
+    u8 *p = o;
+    for (u32 i = 0; i < 16; ++i) *p++ = head[i];
+    tp_be(p, w); tp_be(p + 4, h);
+    p[8] = 8; p[9] = 2; p[10] = 0; p[11] = 0; p[12] = 0;
+    tp_be(p + 13, tp_crc(tab, p - 4, 17));
+    p += 17;
+    u32 n = h * (1u + 3u * w);
+    tp_be(p, 2u + 5u + n + 4u);
+    u8 *t = p + 4;
+    t[0] = 'I'; t[1] = 'D'; t[2] = 'A'; t[3] = 'T';
+    t[4] = 0x78; t[5] = 0x01;
+    t[6] = 1;
+    t[7] = (u8)n; t[8] = (u8)(n >> 8); t[9] = (u8)~n; t[10] = (u8)(~n >> 8);
+    u8 *d = t + 11;
+    u32 a = 1, b = 0, k = 0;
+    for (u32 r = 0; r < h; ++r) {
+        const uint16_t *s = rgb565 + (y0 + r) * pw + x0;
+        *d++ = 0; b += a;
+        if (++k == 5552u) { a %= 65521u; b %= 65521u; k = 0; }
+        for (u32 x = 0; x < w; ++x) {
+            u32 v = s[x];
+            u8 c[3] = {
+                (u8)(((v >> 8) & 0xf8u) | ((v >> 13) & 0x07u)),
+                (u8)(((v >> 3) & 0xfcu) | ((v >> 9) & 0x03u)),
+                (u8)(((v << 3) & 0xf8u) | ((v >> 2) & 0x07u))
+            };
+            for (u32 i = 0; i < 3u; ++i) {
+                *d++ = c[i]; a += c[i]; b += a;
+                if (++k == 5552u) { a %= 65521u; b %= 65521u; k = 0; }
+            }
+        }
+    }
+    a %= 65521u; b %= 65521u;
+    tp_be(d, b << 16 | a); d += 4;
+    tp_be(d, tp_crc(tab, t, (u32)(d - t))); d += 4;
+    for (u32 i = 0; i < 12; ++i) *d++ = iend[i];
+    return (u32)(d - o);
+}
+#endif
 #endif

@@ -198,3 +198,55 @@ fx_z502_precapture_fill_gate:
     Z502_PC_THUNK_LEAVE
     ret
 .size fx_z502_precapture_fill_gate, .-fx_z502_precapture_fill_gate
+
+/* UI drawing is entered with the caller's normal AAPCS64 argument frame. */
+#ifdef FX_Z502_UI_THEME
+.macro Z502_THEME_GATE name, service, next, first:vararg
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    sub sp, sp, #80
+    stp x0, x1, [sp]
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    stp x8, x30, [sp, #64]
+    mov x0, sp
+    bl \service
+    ldp x0, x1, [sp]
+    ldp x2, x3, [sp, #16]
+    ldp x4, x5, [sp, #32]
+    ldp x6, x7, [sp, #48]
+    ldp x8, x30, [sp, #64]
+    add sp, sp, #80
+    \first
+    Z502_PIE_JUMP \next
+.size \name, .-\name
+.endm
+
+Z502_THEME_GATE fx_z502_theme_draw_gate, fx_z502_theme_draw, Z502_THEME_DRAW_RESUME, sub sp, sp, #0x1b0
+Z502_THEME_GATE fx_z502_theme_box_gate, fx_z502_theme_box, Z502_THEME_BOX_RESUME, sub sp, sp, #0x40
+Z502_THEME_GATE fx_z502_theme_tile_gate, fx_z502_theme_tile, Z502_THEME_COLOUR_FN, nop
+
+.p2align 2
+.global fx_z502_theme_erase_gate
+.type fx_z502_theme_erase_gate,%function
+fx_z502_theme_erase_gate:
+    stp x0, x1, [sp, #-16]!
+    mov x0, x19
+    mov x1, x20
+    ldr w2, [sp, #0x3c]
+    bl fx_z502_theme_erased
+    ldp x0, x1, [sp], #16
+    ldp x19, x30, [sp, #0x30]
+    Z502_PIE_JUMP Z502_THEME_ERASE_RESUME
+.size fx_z502_theme_erase_gate, .-fx_z502_theme_erase_gate
+
+.p2align 2
+.global fx_z502_theme_colour_gate
+.type fx_z502_theme_colour_gate,%function
+fx_z502_theme_colour_gate:
+    b fx_z502_theme_colour
+.size fx_z502_theme_colour_gate, .-fx_z502_theme_colour_gate
+#endif

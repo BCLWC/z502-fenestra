@@ -64,6 +64,7 @@ static int fdbg_subdir_id(const char *sub) {
     if (fdbg_strieq(sub, "LUTS")) return 4;
     if (fdbg_strieq(sub, "AI_MODELS")) return 5;
     if (fdbg_strieq(sub, "FONTS")) return 6;
+    if (fdbg_strieq(sub, "THEMES")) return 7;
     return -1;
 }
 static int fdbg_ext_allowed(int dir_id, const char *name) {
@@ -76,6 +77,7 @@ static int fdbg_ext_allowed(int dir_id, const char *name) {
     case 3: return fdbg_has_ext(name, ".WAV") || fdbg_has_ext(name, ".TXT");
     case 4: return fdbg_has_ext(name, ".CUBE") || fdbg_has_ext(name, ".CUB") || fdbg_has_ext(name, ".TXT");
     case 6: return fdbg_has_ext(name, ".HIF") || fdbg_has_ext(name, ".TTF");
+    case 7: return fdbg_has_ext(name, ".FTH");
     default: return 0;
     }
 }
@@ -327,6 +329,17 @@ static uint32_t fdbg_op_write_begin(const FdbgReq *r) {
         return fdbg_err(r, FX_Z502_FDBG_ERR_PATH, 0u);
     (void)r->io->unlink(r->ctx, tmp);
     int32_t fd = r->io->open(r->ctx, tmp, 0x101u, 0u);
+    if (fd < 0 && r->io->mkdir) {
+        char dir[FX_Z502_FDBG_PATH_MAX];
+        uint32_t last = 0u;
+        for (uint32_t i = 0u; tmp[i]; ++i) if (tmp[i] == '\\') last = i;
+        if (last > 2u && last < sizeof(dir)) {
+            for (uint32_t i = 0u; i < last; ++i) dir[i] = tmp[i];
+            dir[last] = '\0';
+            (void)r->io->mkdir(r->ctx, dir);
+            fd = r->io->open(r->ctx, tmp, 0x101u, 0u);
+        }
+    }
     if (fd < 0) return fdbg_err(r, FX_Z502_FDBG_ERR_IO, 0u);
     r->st->wr_active = 1u; r->st->wr_fd = fd; r->st->wr_expected = r->arg0;
     r->st->wr_written = 0u; r->st->wr_expected_crc = r->arg1; r->st->wr_crc = UINT32_MAX;

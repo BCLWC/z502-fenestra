@@ -37,6 +37,8 @@ typedef struct {
     uint32_t hot_state;
     uint32_t hot_result;
     int hot_req_calls;
+    int themes_dir_exists;
+    int mkdir_calls;
 } VCtx;
 
 static uint32_t get32(const uint8_t *p) {
@@ -68,6 +70,7 @@ static int32_t v_open(void *ctx, const char *path, uint32_t flags, uint32_t attr
     (void)attr;
     VCtx *v = ctx;
     if (v->open_fd >= 0) return -1;
+    if (strncasecmp(path, "A:\\FENESTRA\\THEMES\\", 19) == 0 && !v->themes_dir_exists) return -1;
     int idx = find_file(v, path);
     if (flags == 0u) {
         if (idx < 0) return -1;
@@ -195,11 +198,17 @@ static void v_hot_stat(void *ctx, uint32_t *hs, uint32_t *hr, uint32_t *hu, uint
     *hs = v->hot_state; *hr = v->hot_result; *hu = 0u; *hf = 0u; *hsk = 0u;
 }
 
+static uint32_t v_mkdir(void *ctx, const char *path) {
+    VCtx *v = ctx;
+    ++v->mkdir_calls;
+    if (strcasecmp(path, "A:\\FENESTRA\\THEMES") == 0) { v->themes_dir_exists = 1; return 0u; }
+    return 1u;
+}
 static Z502FdbgIO make_io(void) {
     return (Z502FdbgIO){
         v_open, v_read, v_write, v_close, v_unlink, v_rename,
         v_dir_open, v_dir_next, v_dir_close, v_drive, v_dev, v_mounted, v_limit,
-        v_hot_req, v_hot_stat, 0
+        v_hot_req, v_hot_stat, 0, v_mkdir
     };
 }
 
@@ -400,6 +409,12 @@ int main(void) {
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_ABORT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_RELOAD, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
     assert(v.hot_req_calls == 1);
+
+    /* THEMES .FTH allowlist + auto-mkdir on missing directory; reject wrong extension. */
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_BEGIN, 8, 0, "THEMES/BAD.BIN", 14, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_PATH);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_BEGIN, 8, 0, "THEMES/BLUE.FTH", 15, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(v.themes_dir_exists == 1 && v.mkdir_calls == 1);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_ABORT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
 
     /* Delete TEST.WLM succeeds. */
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_DELETE, 0, 0, target, (uint32_t)strlen(target), out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);

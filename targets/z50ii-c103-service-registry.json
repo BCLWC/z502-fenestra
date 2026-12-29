@@ -46,7 +46,8 @@
       "version": 1,
       "symbol": "fx_z63_power_status_service",
       "header": "port_power_status.h",
-      "status": "active"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/power_status.json"
     },
     {
       "slot": 6,
@@ -80,7 +81,8 @@
       "version": 1,
       "symbol": "fx_z63_ui_theme_service",
       "header": "port_ui_theme.h",
-      "status": "reserved"
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/ui_theme.json"
     },
     {
       "slot": 10,

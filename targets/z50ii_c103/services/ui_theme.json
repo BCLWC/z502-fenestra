@@ -1,0 +1,68 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "camera.ui.theme",
+  "routes": [
+    {
+      "site": "0x402f8d28",
+      "before": "0xd106c3ff",
+      "link": false,
+      "symbol": "fx_z502_theme_draw_gate"
+    },
+    {
+      "site": "0x406aae14",
+      "before": "0xd299dc08",
+      "link": false,
+      "symbol": "fx_z502_theme_colour_gate"
+    },
+    {
+      "site": "0x4032e368",
+      "before": "0xd10103ff",
+      "link": false,
+      "symbol": "fx_z502_theme_box_gate"
+    },
+    {
+      "site": "0x40333a44",
+      "before": "0xa9437bf3",
+      "link": false,
+      "symbol": "fx_z502_theme_erase_gate"
+    },
+    {
+      "site": "0x40329d40",
+      "before": "0x94003539",
+      "link": true,
+      "symbol": "fx_z502_theme_tile_gate"
+    },
+    {
+      "site": "0x40329d90",
+      "before": "0x94003525",
+      "link": true,
+      "symbol": "fx_z502_theme_tile_gate"
+    }
+  ],
+  "section": {
+    "ui_theme": {
+      "icon_var": "0xa03036de0",
+      "icon_table": "0x43188e30",
+      "colour_type": "0xa03036df0",
+      "colour_var": "0xa03036df8",
+      "colour_table": "0x438ccee0",
+      "gradient_type": "0xa03036e20",
+      "gradient_var": "0xa03036e28",
+      "gradient_table": "0x438cd78c",
+      "font_var": "0xa03036e78",
+      "font_size_var": "0xa03036e80",
+      "font_table": "0x42ce0df0",
+      "font_sizes": "0x42ce0eb0",
+      "font_cache": "0xa02f98248",
+      "icon_lock": "0xa02f98730",
+      "descriptors": "0x44a50000",
+      "descriptors_ram": "0x9bde52000",
+      "lock": "0x40d30cdc",
+      "unlock": "0x40d30c88",
+      "flush": "0x402fa288",
+      "draw_icon": "0x402f8d28",
+      "colour_fn": "0x40337224"
+    }
+  }
+}

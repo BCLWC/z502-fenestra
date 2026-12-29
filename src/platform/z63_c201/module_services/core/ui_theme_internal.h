@@ -13,6 +13,9 @@
 #define WIDTH fx_theme_camera.width
 #define HEIGHT fx_theme_camera.height
 #define PIXELS (WIDTH * HEIGHT * 3u)
+#ifdef FX_Z502_UI_THEME
+#define PIXELS565 (WIDTH * HEIGHT * 2u)
+#endif
 enum {
     SCREENS_MAX = 64u, PLACES_MAX = 120u, COPIES_BYTES = 4u << 20,
     FONTS_MAX = 32u, FONTS_KEPT = 32u,
@@ -31,6 +34,9 @@ typedef struct Look {
     uint64_t *font;
     uint32_t *colour, *gradient, *font_bytes;
     uint8_t *data;
+#ifdef FX_Z502_UI_THEME
+    uint8_t own_icon, own_colour, own_font;
+#endif
     uint64_t room[];
 } Look;
 
@@ -45,6 +51,10 @@ typedef struct {
     uint32_t kind, index, bytes, got, crc;
     uint8_t *to, *temporary;
     PortThemeLayout layout;
+#ifdef FX_Z502_UI_THEME
+    uint32_t bg_stream, bg_crc, bg_px, bg_rem_n;
+    uint8_t bg_rem[3];
+#endif
 } ThemeTx;
 
 typedef struct { uint32_t screen, crc; uint8_t *records; } ThemeCopy;
@@ -61,7 +71,9 @@ uint64_t fx_th_get64(uint64_t at);
 uint32_t fx_th_get32(uint64_t at);
 uint64_t fx_th_here(const void *p);
 uint32_t fx_th_crc_of(const uint8_t *p, uint32_t n);
+uint32_t fx_th_crc_step(uint32_t c, const uint8_t *p, uint32_t n);
 uint32_t fx_th_crc_at(uint32_t c, uint64_t at, uint32_t n);
+void fx_th_try_reclaim(void);
 int fx_th_ours(uint64_t table);
 uint32_t fx_th_trouble(void);
 void fx_th_drop(void);

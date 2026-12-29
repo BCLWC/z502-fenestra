@@ -4,8 +4,8 @@
   "service": "rec_beep",
   "routes": [
     {
-      "site": "0x40f6ea48",
-      "before": "0x97fffc5b",
+      "site": "0x4072a67c",
+      "before": "0x9415e37e",
       "link": true,
       "symbol": "fx_z502_rec_beep_start_cmd"
     },
@@ -30,9 +30,9 @@
   ],
   "section": {
     "rec_beep": {
-      "movie_cmd_fn": "0x40f6dbb4",
-      "movie_rec_state": "0xa03ce8210",
-      "movie_rec_accessor": "0x40f6eb20",
+      "movie_cmd_fn": "0x40ca3474",
+      "movie_rec_state": "0xa047746b4",
+      "movie_rec_accessor": "0x4072e1e8",
       "audio_rec_state": "0xa03a20ed8",
       "audio_rec_accessor": "0x40e35be8",
       "audio_busy_state": "0xa03a20324",
@@ -44,7 +44,14 @@
       "max_pcm_bytes": 196608,
       "dma_align": 192,
       "play_fn": "0x40e2c538",
-      "task_delay_fn": "0x40187b18"
+      "task_delay_fn": "0x40187b18",
+      "codec_state": "0xa02e56908",
+      "codec_state_accessor": "0x40c83b84",
+      "lv_audio_state": "0xa03a2047c",
+      "lv_audio_rec_state": "0xa03a20480",
+      "lv_audio_stop_impl": "0x40e31e54",
+      "lv_audio_stop_fn": "0x40e31874",
+      "lv_audio_start_fn": "0x40e31764"
     }
   }
 }
