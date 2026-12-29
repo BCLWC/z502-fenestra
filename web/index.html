@@ -66,6 +66,31 @@
 
       <div class="presets-row" id="presets-row"></div>
 
+      <div class="mem-meter" id="mem-meter">
+        <div class="mem-top">
+          <div class="mem-title-row">
+            <strong data-i18n="memTitle">机身通用池内存估算（Z50II 11 MiB 池）</strong>
+            <span class="badge" id="mem-status-badge">--</span>
+          </div>
+          <div class="mem-numbers" id="mem-numbers">--</div>
+        </div>
+        <div class="mem-bar-wrap">
+          <div class="mem-bar-track">
+            <div class="mem-bar-session" id="mem-bar-session"></div>
+            <div class="mem-bar-service" id="mem-bar-service"></div>
+            <div class="mem-tick mem-tick-rec" id="mem-tick-rec"></div>
+            <div class="mem-tick mem-tick-max" id="mem-tick-max"></div>
+          </div>
+          <div class="mem-scale-labels">
+            <span>0</span>
+            <span class="mem-label-rec" id="mem-label-rec">推荐 ≤ 2.5 MiB</span>
+            <span class="mem-label-max" id="mem-label-max">建议上限 3.8 MiB</span>
+            <span>5.0 MiB</span>
+          </div>
+        </div>
+        <div class="mem-detail" id="mem-detail"></div>
+      </div>
+
       <div class="filter-bar">
         <div class="tabs" id="category-tabs"></div>
         <div class="search-wrap">
@@ -143,6 +168,7 @@
     <div class="dock-inner">
       <div class="dock-stats">
         <span class="stat-main" id="dock-count">已选 0 个插件</span>
+        <span class="badge" id="dock-mem-badge">--</span>
         <span class="stat-sub" id="dock-size"></span>
       </div>
       <div class="dock-actions">

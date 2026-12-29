@@ -318,6 +318,56 @@
     };
   }
 
+  const MODULE_MAGIC = [0x46, 0x45, 0x4e, 0x45, 0x53, 0x54, 0x52, 0x41]; // "FENESTRA"
+  const DEFAULT_STACK_BYTES = 65536;
+
+  function pageUp(bytes) {
+    return (bytes + 4095) & ~4095;
+  }
+
+  /**
+   * Inspect a .WLM ("FENESTRA") header and compute its Z50II EL0 session RAM
+   * inside the 11 MiB General Pool (matches src/exec.c + port_module_session.c).
+   * Returns null if bytes do not start with a valid FENESTRA header.
+   */
+  function inspectModuleMemory(raw) {
+    const data = raw instanceof Uint8Array ? raw : new Uint8Array(raw || 0);
+    if (data.length < 128) return null;
+    for (let i = 0; i < MODULE_MAGIC.length; i++) {
+      if (data[i] !== MODULE_MAGIC[i]) return null;
+    }
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const version = dv.getUint32(8, true);
+    const imageBytes = dv.getUint32(92, true);
+    if (!imageBytes || imageBytes > 16 * 1024 * 1024) return null;
+
+    let nativeStack = DEFAULT_STACK_BYTES;
+    let userStack = DEFAULT_STACK_BYTES;
+    if (version >= 3) {
+      const ns = dv.getUint32(120, true);
+      const us = dv.getUint32(124, true);
+      if (ns >= 4096 && ns <= 8 * 1024 * 1024) nativeStack = ns;
+      if (us >= 4096 && us <= 8 * 1024 * 1024) userStack = us;
+    }
+
+    // Z50II FX_PORT_SESSION_POOL (11 MiB General Pool) layout:
+    // metadata (12 KiB) + 2x shrunk page tables (~10 pages each = 80 KiB)
+    // + guards/api/exchange (24 KiB) + nativeStack + userStack + PTE scratch + pageUp(image)
+    const imgPaged = pageUp(imageBytes);
+    const tables = 10;
+    let at = 12288 + tables * 4096 * 2 + 4096 + nativeStack + 4096 + 4096 + 4096 + userStack + 4096;
+    at += (imgPaged >>> 12) * 16;
+    const sessionBytes = pageUp(at) + imgPaged;
+    return {
+      version: version,
+      fileBytes: data.length,
+      imageBytes: imageBytes,
+      nativeStackBytes: nativeStack,
+      userStackBytes: userStack,
+      sessionBytes: sessionBytes
+    };
+  }
+
   const api = {
     HEADER_BYTES: HEADER_BYTES,
     ENTRY_BYTES: ENTRY_BYTES,
@@ -328,6 +378,7 @@
     fromHex: fromHex,
     portIdentity: portIdentity,
     moduleIdentity: moduleIdentity,
+    inspectModuleMemory: inspectModuleMemory,
     orderNames: orderNames,
     isValidStem: isValidStem,
     buildBootPkg: buildBootPkg,

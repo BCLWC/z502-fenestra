@@ -254,8 +254,41 @@
     }
   ];
 
+  // Z50II C 1.03 General Pool budget (FX_PORT_SESSION_POOL_BYTES = 11 MiB, PORT_MEMORY_RESERVE = 2 MiB).
+  // All values in KiB (1 MiB = 1024 KiB).
+  const MEMORY_BUDGET = {
+    poolKb: 11264,        // 11.0 MiB total camera General Pool
+    reserveKb: 2048,      // 2.0 MiB hard firmware reserve (PORT_MEMORY_RESERVE)
+    recommendedKb: 2560,  // <= 2.5 MiB: recommended comfortable zone (green)
+    cautionKb: 3891,      // 2.5 - 3.8 MiB: caution zone (amber); > 3.8 MiB: over limit (red)
+    scaleKb: 5120,        // 5.0 MiB full gauge width
+    fallbackSessionKb: 200
+  };
+
+  // Measured EL0 session RAM (preview fallback when no .WLM is loaded) and active service heap buffers (KiB).
+  const RAM_PROFILES = {
+    shuttr:   { sessionKb: 400, serviceKb: 384 }, // 2x 192 KiB ping-pong WAV PCM buffer when enabled
+    precap:   { sessionKb: 192, serviceKb: 0 },   // static ledger inside Port
+    h265rate: { sessionKb: 188, serviceKb: 0 },
+    grid:     { sessionKb: 192, serviceKb: 4 },
+    hilight:  { sessionKb: 192, serviceKb: 0 },
+    orient:   { sessionKb: 192, serviceKb: 0 },
+    battery:  { sessionKb: 192, serviceKb: 0 },
+    uitheme:  { sessionKb: 192, serviceKb: 120 }, // palette + icon overrides when active
+    gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
+    afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging
+    huddemo:  { sessionKb: 188, serviceKb: 64 },  // live-view scene command/layer state
+    language: { sessionKb: 192, serviceKb: 0 },
+    colorlut: { sessionKb: 812, serviceKb: 450 }, // 629 KiB EL0 image + 33^3 LUT / preview tables
+    recbeep:  { sessionKb: 384, serviceKb: 448 }, // 2x 32 KiB builtin + 2x 192 KiB custom WAV slots
+    memory:   { sessionKb: 192, serviceKb: 0 }
+  };
+
   const BY_ID = Object.create(null);
   for (const p of PLUGINS) {
+    const prof = RAM_PROFILES[p.id] || { sessionKb: MEMORY_BUDGET.fallbackSessionKb, serviceKb: 0 };
+    p.defaultSessionKb = prof.sessionKb;
+    p.serviceRamKb = prof.serviceKb;
     BY_ID[p.id] = p;
   }
 
@@ -263,7 +296,8 @@
     CATEGORIES: CATEGORIES,
     PLUGINS: PLUGINS,
     PRESETS: PRESETS,
-    BY_ID: BY_ID
+    BY_ID: BY_ID,
+    MEMORY_BUDGET: MEMORY_BUDGET
   };
 
   if (typeof module !== "undefined" && module.exports) {

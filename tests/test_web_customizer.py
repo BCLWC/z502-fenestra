@@ -213,17 +213,24 @@ class WebCustomizerTests(unittest.TestCase):
         const ids = Catalog.PLUGINS.map(p => p.id);
         const catIds = Catalog.CATEGORIES.map(c => c.id);
         const presetInvalid = [];
+        const presetRamKb = {};
         for (const pr of Catalog.PRESETS) {
+          let sum = 0;
           for (const pid of pr.plugins) {
             if (!Catalog.BY_ID[pid]) presetInvalid.push(pr.id + ':' + pid);
+            else sum += Catalog.BY_ID[pid].defaultSessionKb + Catalog.BY_ID[pid].serviceRamKb;
           }
+          presetRamKb[pr.id] = sum;
         }
         emit({
           count: ids.length,
           unique: new Set(ids).size,
           bad_stems: ids.filter(id => !BootPkg.isValidStem(id)),
           bad_cats: Catalog.PLUGINS.filter(p => !catIds.includes(p.category)).map(p => p.id),
-          preset_invalid: presetInvalid
+          preset_invalid: presetInvalid,
+          preset_ram_kb: presetRamKb,
+          recommended_kb: Catalog.MEMORY_BUDGET.recommendedKb,
+          caution_kb: Catalog.MEMORY_BUDGET.cautionKb
         });
         """
         out = _run_js(js, {})
@@ -232,6 +239,43 @@ class WebCustomizerTests(unittest.TestCase):
         self.assertEqual(out["bad_stems"], [])
         self.assertEqual(out["bad_cats"], [])
         self.assertEqual(out["preset_invalid"], [])
+        self.assertLess(out["recommended_kb"], out["caution_kb"])
+        for pid, kb in out["preset_ram_kb"].items():
+            self.assertLessEqual(kb, out["recommended_kb"], f"preset {pid} ({kb} KiB) should fit recommended threshold")
+
+    def test_wlm_memory_header_inspector(self) -> None:
+        # Build a synthetic FENESTRA v3 header: image_bytes=24576, native_stack=32768, user_stack=16384
+        hdr = bytearray(160)
+        hdr[0:8] = b"FENESTRA"
+        hdr[8:12] = (3).to_bytes(4, "little")
+        hdr[92:96] = (24576).to_bytes(4, "little")
+        hdr[120:124] = (32768).to_bytes(4, "little")
+        hdr[124:128] = (16384).to_bytes(4, "little")
+        js = """
+        function b64dec(s) {
+          const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          const lut = new Int16Array(128).fill(-1);
+          for (let i = 0; i < chars.length; i++) lut[chars.charCodeAt(i)] = i;
+          const out = []; let buf = 0, bits = 0;
+          for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i); if (c === 61) break;
+            const v = c < 128 ? lut[c] : -1; if (v < 0) continue;
+            buf = (buf << 6) | v; bits += 6;
+            if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); }
+          }
+          return new Uint8Array(out);
+        }
+        const info = BootPkg.inspectModuleMemory(b64dec(INPUT.hdr_b64));
+        const bad = BootPkg.inspectModuleMemory(new Uint8Array(64));
+        emit({ info: info, bad: bad });
+        """
+        out = _run_js(js, {"hdr_b64": base64.b64encode(bytes(hdr)).decode("ascii")})
+        self.assertIsNone(out["bad"])
+        self.assertEqual(out["info"]["imageBytes"], 24576)
+        self.assertEqual(out["info"]["nativeStackBytes"], 32768)
+        self.assertEqual(out["info"]["userStackBytes"], 16384)
+        # 12K meta + 80K tables + 4K + 32K nat + 4K api + 4K exch + 4K + 16K usr + 4K + 4K page-up(96B) + 24K img = 188 KiB
+        self.assertEqual(out["info"]["sessionBytes"], 188 * 1024)
 
     def test_export_web_release_script(self) -> None:
         exporter = _load_module("export_web_release", EXPORTER_PATH)

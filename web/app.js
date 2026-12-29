@@ -24,6 +24,7 @@
       pickZip: "选择卡包 .zip",
       pickDir: "选择 FENESTRA 目录",
       step2Title: "按场景一键选择，或自由勾选插件",
+      memTitle: "机身通用池内存估算（Z50II 11 MiB 池）",
       selectAll: "全选可用",
       selectNone: "清空",
       step3Title: "打包选项与可选素材（快门声 / LUT / 主题）",
@@ -70,6 +71,7 @@
       pickZip: "Choose .zip",
       pickDir: "Choose FENESTRA Folder",
       step2Title: "Pick a Preset or Toggle Plugins",
+      memTitle: "Camera General Pool RAM Estimate (Z50II 11 MiB Pool)",
       selectAll: "Select All",
       selectNone: "Clear",
       step3Title: "Build Options & Optional Assets (WAV / LUT / Theme)",
@@ -482,6 +484,14 @@
       const sizeStr = modInfo ? ` · ${fmtBytes(modInfo.data.length)}` : "";
 
       let tagsHtml = "";
+      const est = getPluginRamKb(p.id, modInfo);
+      const isHeavy = est.totalKb >= 500;
+      const ramLabel = est.serviceKb > 0
+        ? (state.lang === "zh"
+            ? `RAM ~${Math.round(est.sessionKb)} KB + ${Math.round(est.serviceKb)} KB 运行`
+            : `RAM ~${Math.round(est.sessionKb)} KB + ${Math.round(est.serviceKb)} KB active`)
+        : `RAM ~${Math.round(est.sessionKb)} KB`;
+      tagsHtml += `<span class="mini-tag ${isHeavy ? "mini-tag-heavy" : "mini-tag-ram"}">${escapeHtml(ramLabel)}</span>`;
       if (p.cfg) tagsHtml += `<span class="mini-tag">${escapeHtml(p.cfg)}</span>`;
       if (p.assetDir) tagsHtml += `<span class="mini-tag">FENESTRA/${escapeHtml(p.assetDir)}/</span>`;
 
@@ -591,8 +601,126 @@
     return { mods, pluginBytes, bootpkgBytes, total };
   }
 
+  function fmtMiB(kb) {
+    return (kb / 1024).toFixed(2) + " MiB";
+  }
+
+  function getPluginRamKb(id, modInfo) {
+    const meta = Catalog.BY_ID[id];
+    let sessionKb = meta ? meta.defaultSessionKb : Catalog.MEMORY_BUDGET.fallbackSessionKb;
+    let parsedHeader = false;
+    if (modInfo && modInfo.data) {
+      const info = BootPkg.inspectModuleMemory(modInfo.data);
+      if (info && info.sessionBytes > 0) {
+        sessionKb = info.sessionBytes / 1024;
+        parsedHeader = true;
+      }
+    }
+    const serviceKb = meta ? (meta.serviceRamKb || 0) : 0;
+    return {
+      sessionKb: sessionKb,
+      serviceKb: serviceKb,
+      totalKb: sessionKb + serviceKb,
+      parsedHeader: parsedHeader
+    };
+  }
+
+  function computeMemoryEstimate() {
+    const budget = Catalog.MEMORY_BUDGET;
+    const ids = state.source
+      ? getSelectedModules().map((m) => m.stem)
+      : Array.from(state.selected);
+    let sessionKb = 0;
+    let serviceKb = 0;
+    let parsedCount = 0;
+    const items = [];
+    for (const id of ids) {
+      const modInfo = state.source ? state.source.plugins.get(id) : null;
+      const est = getPluginRamKb(id, modInfo);
+      sessionKb += est.sessionKb;
+      serviceKb += est.serviceKb;
+      if (est.parsedHeader) parsedCount++;
+      items.push({ id: id, sessionKb: est.sessionKb, serviceKb: est.serviceKb, totalKb: est.totalKb });
+    }
+    const totalKb = sessionKb + serviceKb;
+    let level = "ok";
+    if (totalKb > budget.cautionKb) level = "danger";
+    else if (totalKb > budget.recommendedKb) level = "warn";
+    items.sort((a, b) => b.totalKb - a.totalKb);
+    return {
+      sessionKb: sessionKb,
+      serviceKb: serviceKb,
+      totalKb: totalKb,
+      level: level,
+      parsedExact: state.source !== null && parsedCount === ids.length && ids.length > 0,
+      topHeavy: items.slice(0, 2)
+    };
+  }
+
+  function renderMemoryMeter(mem) {
+    const budget = Catalog.MEMORY_BUDGET;
+    const box = $("mem-meter");
+    box.className = "mem-meter state-" + mem.level;
+
+    const recPct = (budget.recommendedKb / budget.scaleKb) * 100;
+    const maxPct = (budget.cautionKb / budget.scaleKb) * 100;
+    $("mem-tick-rec").style.left = recPct.toFixed(1) + "%";
+    $("mem-tick-max").style.left = maxPct.toFixed(1) + "%";
+    $("mem-label-rec").style.left = recPct.toFixed(1) + "%";
+    $("mem-label-max").style.left = maxPct.toFixed(1) + "%";
+    $("mem-label-rec").textContent = state.lang === "zh" ? "推荐 ≤ 2.5 MiB" : "Rec ≤ 2.5 MiB";
+    $("mem-label-max").textContent = state.lang === "zh" ? "建议上限 3.8 MiB" : "Max 3.8 MiB";
+
+    const sessPct = Math.min(100, (mem.sessionKb / budget.scaleKb) * 100);
+    const svcPct = Math.min(Math.max(0, 100 - sessPct), (mem.serviceKb / budget.scaleKb) * 100);
+    $("mem-bar-session").style.width = sessPct.toFixed(1) + "%";
+    $("mem-bar-service").style.width = svcPct.toFixed(1) + "%";
+
+    const badge = $("mem-status-badge");
+    const dockBadge = $("dock-mem-badge");
+    const badgeClass = mem.level === "ok" ? "badge-verified"
+      : mem.level === "warn" ? "badge-experimental" : "badge-danger";
+    const statusLabel = mem.level === "ok"
+      ? (state.lang === "zh" ? "充裕（推荐）" : "Comfortable")
+      : mem.level === "warn"
+        ? (state.lang === "zh" ? "偏满（注意）" : "Tight")
+        : (state.lang === "zh" ? "超出推荐上限" : "Over Limit");
+    badge.className = "badge " + badgeClass;
+    badge.textContent = statusLabel;
+    dockBadge.className = "badge " + badgeClass;
+    dockBadge.textContent = `RAM ~${fmtMiB(mem.totalKb)} · ${statusLabel}`;
+
+    const modeNote = mem.parsedExact
+      ? (state.lang === "zh" ? "（按 .WLM 头部精确计算）" : " (exact .WLM headers)")
+      : "";
+    $("mem-numbers").textContent = state.lang === "zh"
+      ? `合计 ~${fmtMiB(mem.totalKb)}（开机常驻 ${fmtMiB(mem.sessionKb)} + 功能峰值 ${fmtMiB(mem.serviceKb)}）${modeNote}`
+      : `Total ~${fmtMiB(mem.totalKb)} (Boot ${fmtMiB(mem.sessionKb)} + Active ${fmtMiB(mem.serviceKb)})${modeNote}`;
+
+    const heavyText = mem.topHeavy
+      .filter((x) => x.totalKb >= 350)
+      .map((x) => `${x.id.toUpperCase()} (~${Math.round(x.totalKb)} KB)`)
+      .join("、");
+
+    if (mem.level === "ok") {
+      $("mem-detail").textContent = state.lang === "zh"
+        ? "当前内存占用在推荐阈值（≤ 2.5 MiB）以内：Z50II 通用内存池共 11 MiB（机身固件 + 2 MiB 安全保留线 PORT_MEMORY_RESERVE 除外，留给插件和服务的舒适余量充足），冷启动流畅。"
+        : "Within recommended threshold (≤ 2.5 MiB): plenty of headroom inside Z50II's 11 MiB General Pool above the 2 MiB firmware safety reserve.";
+    } else if (mem.level === "warn") {
+      $("mem-detail").textContent = state.lang === "zh"
+        ? `已超过 2.5 MiB 推荐线，但仍在 3.8 MiB 建议上限内。${heavyText ? `当前内存大户：${heavyText}。` : ""}若不常同时开启这些功能可以继续使用，或取消不常用插件以获得更快冷启动与更高余量。`
+        : `Above the 2.5 MiB recommended target (still under 3.8 MiB cap). ${heavyText ? `Largest consumers: ${heavyText}. ` : ""}Consider unchecking unused heavy plugins for extra headroom.`;
+    } else {
+      $("mem-detail").textContent = state.lang === "zh"
+        ? `警告：已超过 3.8 MiB 建议上限！${heavyText ? `主要占用：${heavyText}。` : ""}全部加载并同时开启可能逼近 11 MiB 通用池的 2 MiB 安全保护线（PORT_MEMORY_RESERVE），导致部分功能触发 FX_BUDGET 拒绝或启动变慢，强烈建议精简插件。`
+        : `Warning: exceeds the 3.8 MiB recommended cap! ${heavyText ? `Top consumers: ${heavyText}. ` : ""}Running all selected plugins together risks hitting the 2 MiB PORT_MEMORY_RESERVE guard (FX_BUDGET) on Z50II. Trim unused plugins.`;
+    }
+  }
+
   function renderDock() {
     const { mods, bootpkgBytes, total } = computeSummaryBytes();
+    const mem = computeMemoryEstimate();
+    renderMemoryMeter(mem);
     const selCount = state.source ? mods.length : state.selected.size;
     $("dock-count").textContent = t("selectedCount")(selCount);
     if (state.source) {
@@ -667,11 +795,13 @@
     const shaTxt = Zip.encodeUtf8(sumLines.join("\n") + "\n");
 
     // Build a concise human-readable summary file
+    const mem = computeMemoryEstimate();
     const readmeLines = [
       "Z50II Fenestra Custom SD Card Package",
       `Source: ${state.source.label}`,
       `Target ID: ${state.source.identityHex}`,
       `BOOTPKG.BIN: ${bootpkg ? `included (${bootpkg.count} plugins, ${bootpkg.bytes.length} bytes)` : "not generated"}`,
+      `Estimated Camera RAM: ~${fmtMiB(mem.totalKb)} (Boot resident ${fmtMiB(mem.sessionKb)} + Active service peak ${fmtMiB(mem.serviceKb)}; Recommended <= 2.50 MiB, Cap 3.80 MiB)`,
       "",
       "Selected plugins:"
     ];

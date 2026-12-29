@@ -478,6 +478,135 @@ a:hover { text-decoration: underline; }
 
 .badge-verified { background: var(--green-dim); color: var(--green); }
 .badge-tested { background: var(--blue-dim); color: var(--blue); }
+.badge-danger { background: var(--red-dim); color: var(--red); }
+
+/* Live Memory Budget Meter */
+.mem-meter {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  margin-bottom: 14px;
+  transition: border-color 0.16s;
+}
+
+.mem-meter.state-ok { border-color: rgba(45, 212, 143, 0.35); }
+.mem-meter.state-warn { border-color: rgba(245, 158, 11, 0.48); }
+.mem-meter.state-danger { border-color: rgba(248, 113, 113, 0.6); }
+
+.mem-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.mem-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.mem-numbers {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.mem-bar-wrap { position: relative; }
+
+.mem-bar-track {
+  position: relative;
+  height: 11px;
+  border-radius: 999px;
+  background: #1b202c;
+  overflow: hidden;
+  display: flex;
+}
+
+.mem-bar-session {
+  height: 100%;
+  background: var(--green);
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.mem-bar-service {
+  height: 100%;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(45, 212, 143, 0.55),
+    rgba(45, 212, 143, 0.55) 5px,
+    rgba(45, 212, 143, 0.25) 5px,
+    rgba(45, 212, 143, 0.25) 10px
+  );
+  transition: width 0.2s ease;
+}
+
+.mem-meter.state-warn .mem-bar-session { background: var(--amber); }
+.mem-meter.state-warn .mem-bar-service {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.55),
+    rgba(245, 158, 11, 0.55) 5px,
+    rgba(245, 158, 11, 0.25) 5px,
+    rgba(245, 158, 11, 0.25) 10px
+  );
+}
+
+.mem-meter.state-danger .mem-bar-session { background: var(--red); }
+.mem-meter.state-danger .mem-bar-service {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(248, 113, 113, 0.6),
+    rgba(248, 113, 113, 0.6) 5px,
+    rgba(248, 113, 113, 0.25) 5px,
+    rgba(248, 113, 113, 0.25) 10px
+  );
+}
+
+.mem-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+}
+
+.mem-tick-rec { background: rgba(45, 212, 143, 0.9); }
+.mem-tick-max { background: rgba(248, 113, 113, 0.9); }
+
+.mem-scale-labels {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  height: 16px;
+}
+
+.mem-label-rec, .mem-label-max {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.mem-label-rec { color: var(--green); }
+.mem-label-max { color: var(--red); }
+
+.mem-detail {
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.mini-tag-ram { color: #8ab8ff; background: rgba(78, 168, 255, 0.1); }
+.mini-tag-heavy { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
 .badge-experimental { background: var(--amber-dim); color: var(--amber); }
 .badge-missing { background: rgba(255, 255, 255, 0.06); color: var(--text-dim); }
 .badge-cat { background: rgba(255, 255, 255, 0.06); color: var(--text-muted); }
