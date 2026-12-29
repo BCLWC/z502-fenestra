@@ -21,9 +21,29 @@
       </div>
       <div class="hero-actions">
         <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
+        <a class="btn btn-ghost btn-sm" id="hero-loader-link" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderReleasesLink">Loader 下载</a>
         <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
       </div>
     </header>
+
+    <!-- Step 0: Bootloader -->
+    <section class="panel loader-panel" id="loader-panel">
+      <div class="loader-copy">
+        <div class="loader-title-row">
+          <span class="step-badge step-badge-loader">0</span>
+          <h2 class="panel-title" data-i18n="loaderPanelTitle">前置引导器（z502-loader）</h2>
+          <span class="badge badge-cat" id="loader-version-badge">z502-loader</span>
+        </div>
+        <p class="loader-desc" data-i18n="loaderPanelDesc">
+          仅首次使用或升级 Loader 时需要。请使用 AnyZCam ZFlashKit 的「Install（安装插件）」刷入 .zplugin（切勿点 Flash）；日常更新插件只需在下方重新打包 SD 卡文件，无需重刷 Loader。
+        </p>
+      </div>
+      <div class="loader-actions">
+        <a class="btn btn-secondary" id="loader-download-btn" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderDownloadLatest">下载最新 Loader (.zplugin)</a>
+        <a class="btn btn-ghost btn-sm" id="loader-releases-btn" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderAllReleases">全部版本</a>
+        <a class="btn btn-ghost btn-sm hidden" id="loader-sha-btn" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer">SHA256</a>
+      </div>
+    </section>
 
     <!-- Step 1: Source -->
     <section class="panel" id="source-panel">

@@ -298,6 +298,80 @@ class WebCustomizerTests(unittest.TestCase):
             self.assertTrue((out_site / "release" / "ports" / "P_824B1C.BIN").is_file())
             self.assertTrue((out_site / "release" / "plugins" / "SHUTTR.WLM").is_file())
 
+    def test_export_web_release_with_loader_json(self) -> None:
+        exporter = _load_module("export_web_release", EXPORTER_PATH)
+        with tempfile.TemporaryDirectory(prefix="fx-export-loader-") as td:
+            td_path = Path(td)
+            card_zip = td_path / "sample-card.zip"
+            with zipfile.ZipFile(card_zip, "w") as zf:
+                zf.writestr("FENESTRA/BOOT.BIN", b"BOOT" + b"\x01" * 60)
+                zf.writestr("FENESTRA/PORTS/P_824B1C.BIN", b"FNP1" + b"\x00" * 12 + bytes(range(32)) + b"\x02" * 32)
+                zf.writestr("FENESTRA/PLUGINS/SHUTTR.WLM", b"FXM1" + b"\x03" * 80)
+            loader_json = td_path / "loader-release.json"
+            loader_json.write_text(
+                json.dumps([
+                    {
+                        "tag_name": "v0.1.7",
+                        "prerelease": True,
+                        "draft": False,
+                        "html_url": "https://github.com/BCLWC/z502-loader/releases/tag/v0.1.7",
+                        "assets": [
+                            {
+                                "name": "z502-c103-loader.zplugin",
+                                "size": 32074,
+                                "browser_download_url": "https://github.com/BCLWC/z502-loader/releases/download/v0.1.7/z502-c103-loader.zplugin",
+                            },
+                            {
+                                "name": "SHA256SUMS.txt",
+                                "size": 91,
+                                "browser_download_url": "https://github.com/BCLWC/z502-loader/releases/download/v0.1.7/SHA256SUMS.txt",
+                            },
+                        ],
+                    }
+                ]),
+                encoding="utf-8",
+            )
+            out_site = td_path / "site"
+            rc = exporter.main([
+                "--card-zip", str(card_zip),
+                "--version", "v1.0.0-test",
+                "--loader-json", str(loader_json),
+                "--out", str(out_site),
+            ])
+            self.assertEqual(rc, 0)
+            manifest = json.loads((out_site / "release" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                manifest["loader"],
+                {
+                    "tag": "v0.1.7",
+                    "prerelease": True,
+                    "html_url": "https://github.com/BCLWC/z502-loader/releases/tag/v0.1.7",
+                    "zplugin_name": "z502-c103-loader.zplugin",
+                    "zplugin_url": "https://github.com/BCLWC/z502-loader/releases/download/v0.1.7/z502-c103-loader.zplugin",
+                    "zplugin_size": 32074,
+                    "sha256_url": "https://github.com/BCLWC/z502-loader/releases/download/v0.1.7/SHA256SUMS.txt",
+                },
+            )
+
+    def test_loader_links_and_app_js_syntax(self) -> None:
+        html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/BCLWC/z502-loader/releases", html)
+        for elem_id in (
+            "hero-loader-link",
+            "loader-panel",
+            "loader-version-badge",
+            "loader-download-btn",
+            "loader-releases-btn",
+            "loader-sha-btn",
+        ):
+            self.assertIn(f'id="{elem_id}"', html)
+
+        app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1", app_js)
+        node = shutil.which("node")
+        if node:
+            subprocess.run([node, "--check", str(WEB_DIR / "app.js")], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,61 @@ def collect_from_zip(zip_path: Path) -> dict[str, bytes]:
     return out
 
 
-def write_release_bundle(files: dict[str, bytes], release_dir: Path, version: str) -> dict:
+def normalize_loader_release(raw: object) -> dict | None:
+    if isinstance(raw, list):
+        rel = next((r for r in raw if isinstance(r, dict) and not r.get("draft")), None)
+        if not rel:
+            return None
+        return normalize_loader_release(rel)
+    if not isinstance(raw, dict):
+        return None
+    if isinstance(raw.get("assets"), list):
+        tag = str(raw.get("tag_name") or "").strip()
+        if not tag or raw.get("draft"):
+            return None
+        assets = [a for a in raw["assets"] if isinstance(a, dict)]
+        z_asset = next((a for a in assets if str(a.get("name") or "").lower().endswith(".zplugin")), None)
+        sha_asset = next((a for a in assets if str(a.get("name") or "").lower() == "sha256sums.txt"), None)
+        return {
+            "tag": tag,
+            "prerelease": bool(raw.get("prerelease")),
+            "html_url": str(raw.get("html_url") or ""),
+            "zplugin_name": str(z_asset.get("name") or "") if z_asset else "",
+            "zplugin_url": str(z_asset.get("browser_download_url") or "") if z_asset else "",
+            "zplugin_size": int(z_asset.get("size") or 0) if z_asset else 0,
+            "sha256_url": str(sha_asset.get("browser_download_url") or "") if sha_asset else "",
+        }
+    tag = str(raw.get("tag") or "").strip()
+    z_url = str(raw.get("zplugin_url") or "").strip()
+    if tag and z_url:
+        return {
+            "tag": tag,
+            "prerelease": bool(raw.get("prerelease")),
+            "html_url": str(raw.get("html_url") or ""),
+            "zplugin_name": str(raw.get("zplugin_name") or ""),
+            "zplugin_url": z_url,
+            "zplugin_size": int(raw.get("zplugin_size") or 0),
+            "sha256_url": str(raw.get("sha256_url") or ""),
+        }
+    return None
+
+
+def load_loader_metadata(path: Path) -> dict | None:
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        if not text:
+            return None
+        return normalize_loader_release(json.loads(text))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def write_release_bundle(
+    files: dict[str, bytes],
+    release_dir: Path,
+    version: str,
+    loader_meta: dict | None = None,
+) -> dict:
     boot_bytes = None
     port_name = None
     port_bytes = None
@@ -108,6 +162,8 @@ def write_release_bundle(files: dict[str, bytes], release_dir: Path, version: st
         "port_sha256": sha256_bytes(port_bytes),
         "plugins": plugin_entries,
     }
+    if loader_meta:
+        manifest["loader"] = loader_meta
     (release_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
@@ -125,10 +181,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="Optional release card ZIP containing FENESTRA/")
     ap.add_argument("--version", default="custom",
                     help="Version label shown in the web UI")
+    ap.add_argument("--loader-json", type=Path, default=None,
+                    help="Optional JSON file with latest z502-loader release metadata for fallback")
     args = ap.parse_args(argv)
 
     if args.card_dir and args.card_zip:
         raise SystemExit("Pass at most one of --card-dir or --card-zip")
+
+    loader_meta = load_loader_metadata(args.loader_json.resolve()) if args.loader_json else None
 
     out_dir = args.out.resolve()
     if out_dir.exists():
@@ -137,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.card_dir or args.card_zip:
         files = collect_from_dir(args.card_dir.resolve()) if args.card_dir else collect_from_zip(args.card_zip.resolve())
-        manifest = write_release_bundle(files, out_dir / "release", args.version)
+        manifest = write_release_bundle(files, out_dir / "release", args.version, loader_meta=loader_meta)
         print(
             f"Exported web customizer with hosted release [{args.version}]: "
             f"{len(manifest['plugins'])} plugins -> {out_dir}"

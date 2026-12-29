@@ -11,12 +11,21 @@
   const Catalog = window.Z502PluginCatalog;
   const BootPkg = window.FxBootPkg;
   const Zip = window.FxZip;
+  const LOADER_RELEASES_URL = "https://github.com/BCLWC/z502-loader/releases";
+  const LOADER_API_URL = "https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1";
 
   const I18N = {
     zh: {
       title: "Z50II Fenestra 插件自选打包器",
       subtitle: "像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。",
+      loaderReleasesLink: "Loader 下载",
       releasesLink: "官方 Releases",
+      loaderPanelTitle: "前置引导器（z502-loader）",
+      loaderPanelDesc: "仅首次使用或升级 Loader 时需要。请使用 AnyZCam ZFlashKit 的「Install（安装插件）」刷入 .zplugin（切勿点 Flash）；日常更新插件只需在下方重新打包 SD 卡文件，无需重刷 Loader。",
+      loaderDownloadLatest: "下载最新 Loader (.zplugin)",
+      loaderAllReleases: "全部版本",
+      loaderPrerelease: "测试版",
+      loaderDownloadBtnWithTag: (tag) => `下载 Loader ${tag} (.zplugin)`,
       step1Title: "加载基础卡包（一次即可）",
       changeSource: "更换卡包",
       dropTitle: "拖入官方卡包 .zip，或选择本地 FENESTRA 文件夹",
@@ -67,7 +76,14 @@
     en: {
       title: "Z50II Fenestra Card Pack Customizer",
       subtitle: "Pick only the camera plugins you want. Your browser rebuilds a verified BOOTPKG.BIN and ready-to-copy SD card package completely offline.",
+      loaderReleasesLink: "Loader Releases",
       releasesLink: "Official Releases",
+      loaderPanelTitle: "NOR Bootloader (z502-loader)",
+      loaderPanelDesc: "Only needed for first-time setup or loader upgrades. Install the .zplugin via AnyZCam ZFlashKit (use Install, never Flash). Daily plugin updates only need the SD card files below.",
+      loaderDownloadLatest: "Download Latest Loader (.zplugin)",
+      loaderAllReleases: "All Releases",
+      loaderPrerelease: "Pre-release",
+      loaderDownloadBtnWithTag: (tag) => `Download Loader ${tag} (.zplugin)`,
       step1Title: "Load Base Card Package",
       changeSource: "Change Package",
       dropTitle: "Drop an official card .zip or choose a local FENESTRA folder",
@@ -122,6 +138,7 @@
     category: "all",
     search: "",
     activePreset: "recommended",
+    loader: null,
     source: null, // { label, version, bootBin, portName, portBin, identity, identityHex, plugins: Map<stem,{file,data,source}>, extraDirs: Set }
     selected: new Set(Catalog.PRESETS[0].plugins),
     assets: {
@@ -225,7 +242,105 @@
     renderSourceSummary();
     renderDock();
     renderCredits();
+    renderLoaderPanel();
     if (state.showTree) renderTreePreview();
+  }
+
+  function safeLoaderUrl(url) {
+    if (typeof url === "string" && url.startsWith("https://github.com/BCLWC/z502-loader/")) {
+      return url;
+    }
+    return "";
+  }
+
+  function normalizeLoaderRelease(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (Array.isArray(raw.assets)) {
+      const tag = typeof raw.tag_name === "string" ? raw.tag_name.trim() : "";
+      if (!tag || raw.draft) return null;
+      const zAsset = raw.assets.find((a) => a && /\.zplugin$/i.test(a.name || ""));
+      const shaAsset = raw.assets.find((a) => a && /^sha256sums\.txt$/i.test(a.name || ""));
+      return {
+        tag: tag,
+        prerelease: !!raw.prerelease,
+        htmlUrl: safeLoaderUrl(raw.html_url) || LOADER_RELEASES_URL,
+        zpluginName: zAsset ? String(zAsset.name || "") : "",
+        zpluginUrl: zAsset ? safeLoaderUrl(zAsset.browser_download_url) : "",
+        zpluginSize: zAsset && Number.isFinite(Number(zAsset.size)) ? Number(zAsset.size) : 0,
+        shaUrl: shaAsset ? safeLoaderUrl(shaAsset.browser_download_url) : ""
+      };
+    }
+    const tag = typeof raw.tag === "string" ? raw.tag.trim() : "";
+    if (!tag) return null;
+    return {
+      tag: tag,
+      prerelease: !!raw.prerelease,
+      htmlUrl: safeLoaderUrl(raw.html_url) || LOADER_RELEASES_URL,
+      zpluginName: typeof raw.zplugin_name === "string" ? raw.zplugin_name : "",
+      zpluginUrl: safeLoaderUrl(raw.zplugin_url),
+      zpluginSize: Number.isFinite(Number(raw.zplugin_size)) ? Number(raw.zplugin_size) : 0,
+      shaUrl: safeLoaderUrl(raw.sha256_url)
+    };
+  }
+
+  function applyLoaderMetadata(raw) {
+    const info = normalizeLoaderRelease(raw);
+    if (!info) return;
+    state.loader = info;
+    renderLoaderPanel();
+  }
+
+  function renderLoaderPanel() {
+    const badge = $("loader-version-badge");
+    const dlBtn = $("loader-download-btn");
+    const relBtn = $("loader-releases-btn");
+    const shaBtn = $("loader-sha-btn");
+    if (!badge || !dlBtn || !relBtn || !shaBtn) return;
+
+    relBtn.href = LOADER_RELEASES_URL;
+    const info = state.loader;
+    if (!info) {
+      badge.textContent = "z502-loader";
+      dlBtn.href = LOADER_RELEASES_URL;
+      dlBtn.textContent = t("loaderDownloadLatest");
+      dlBtn.removeAttribute("title");
+      shaBtn.classList.add("hidden");
+      return;
+    }
+
+    const parts = [info.tag];
+    if (info.prerelease) parts.push(t("loaderPrerelease"));
+    if (info.zpluginSize > 0) parts.push(fmtBytes(info.zpluginSize));
+    badge.textContent = parts.join(" · ");
+
+    dlBtn.href = info.zpluginUrl || info.htmlUrl || LOADER_RELEASES_URL;
+    dlBtn.textContent = info.zpluginUrl ? t("loaderDownloadBtnWithTag")(info.tag) : t("loaderDownloadLatest");
+    if (info.zpluginName) dlBtn.title = info.zpluginName;
+    else dlBtn.removeAttribute("title");
+
+    if (info.shaUrl) {
+      shaBtn.href = info.shaUrl;
+      shaBtn.classList.remove("hidden");
+    } else {
+      shaBtn.classList.add("hidden");
+    }
+  }
+
+  async function tryLoadLatestLoader() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch(LOADER_API_URL, {
+        cache: "no-store",
+        headers: { Accept: "application/vnd.github+json" }
+      });
+      if (!res.ok) return;
+      const list = await res.json();
+      if (!Array.isArray(list)) return;
+      const rel = list.find((r) => r && !r.draft);
+      if (rel) applyLoaderMetadata(rel);
+    } catch (_err) {
+      // Keep build-time fallback or static Releases link active
+    }
   }
 
   function updateModeBadge() {
@@ -394,6 +509,7 @@
       const res = await fetch("./release/manifest.json", { cache: "no-store" });
       if (!res.ok) return;
       const manifest = await res.json();
+      if (manifest && manifest.loader) applyLoaderMetadata(manifest.loader);
       if (!manifest || !manifest.boot || !manifest.port || !Array.isArray(manifest.plugins)) return;
 
       const map = new Map();
@@ -1117,6 +1233,7 @@
 
     applyI18n();
     tryLoadHostedRelease();
+    tryLoadLatestLoader();
   }
 
   init();

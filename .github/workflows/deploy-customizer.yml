@@ -57,15 +57,26 @@ jobs:
           echo "zip=$ZIP_FILE" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG:-latest}" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch latest z502-loader release metadata (best-effort)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/BCLWC/z502-loader/releases?per_page=1" > /tmp/loader-release.json || rm -f /tmp/loader-release.json
+
       - name: Stage static site
         run: |
+          EXTRA_ARGS=""
+          if [ -s /tmp/loader-release.json ]; then
+            EXTRA_ARGS="--loader-json /tmp/loader-release.json"
+          fi
           if [ -n "${{ steps.fetch_release.outputs.zip }}" ]; then
             python3 -B tools/export_web_release.py \
               --card-zip "${{ steps.fetch_release.outputs.zip }}" \
               --version "${{ steps.fetch_release.outputs.tag }}" \
+              $EXTRA_ARGS \
               --out build/web-site
           else
-            python3 -B tools/export_web_release.py --out build/web-site
+            python3 -B tools/export_web_release.py $EXTRA_ARGS --out build/web-site
           fi
 
       - name: Upload Pages artifact
