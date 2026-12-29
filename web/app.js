@@ -1,0 +1,930 @@
+/* Z50II Fenestra Web Customizer — client-side card package builder.
+ * Supports:
+ *   1) Auto-loading a hosted ./release/manifest.json bundle (GitHub Pages mode)
+ *   2) Drag-and-drop / file picker for any z502-fenestra-*-card.zip
+ *   3) Local FENESTRA/ folder import
+ *   4) Dynamic FXBPKG01 BOOTPKG.BIN generation + ZIP download or direct SD write
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
+(function () {
+  "use strict";
+
+  const Catalog = window.Z502PluginCatalog;
+  const BootPkg = window.FxBootPkg;
+  const Zip = window.FxZip;
+
+  const I18N = {
+    zh: {
+      title: "Z50II Fenestra 插件自选打包器",
+      subtitle: "像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。",
+      releasesLink: "官方 Releases",
+      step1Title: "加载基础卡包（一次即可）",
+      changeSource: "更换卡包",
+      dropTitle: "拖入官方卡包 .zip，或选择本地 FENESTRA 文件夹",
+      dropHint: "支持任意版本的 z502-fenestra-*-card.zip（可从官方 Releases 下载），也支持直接读取已插在电脑上的 SD 卡目录。全程本地计算，零上传。",
+      pickZip: "选择卡包 .zip",
+      pickDir: "选择 FENESTRA 目录",
+      step2Title: "按场景一键选择，或自由勾选插件",
+      selectAll: "全选可用",
+      selectNone: "清空",
+      step3Title: "打包选项与可选素材（快门声 / LUT / 主题）",
+      previewTree: "预览卡内文件结构",
+      hideTree: "收起文件结构",
+      optBootpkgTitle: "生成 BOOTPKG.BIN 单包镜像（推荐）",
+      optBootpkgDesc: "按你勾选的插件重新打包并计算 SHA-256，显著加快相机冷启动速度。",
+      optLooseTitle: "同时写入 PLUGINS/*.WLM 独立副本",
+      optLooseDesc: "仅包含已勾选插件，方便日后删掉 BOOTPKG.BIN 时回退目录加载。",
+      assetSndTitle: "自定义快门声 / 提示音（SND/）",
+      assetLutTitle: "3D LUT 文件（LUTS/）",
+      assetThemeTitle: "界面主题文件（THEMES/）",
+      addWav: "+ 添加 .WAV",
+      addCube: "+ 添加 .CUBE",
+      addFth: "+ 添加 .FTH",
+      writeSd: "直接写入 SD 卡",
+      downloadZip: "生成并下载 SD 卡包 (.zip)",
+      footerNotice: "安全说明：本工具仅处理 SD 卡上的 FENESTRA/ 文件，绝不触碰 DCIM/、NIKON/、NVM/ 或机身闪存；所有插件默认关闭、可随时在相机菜单或拔卡恢复原厂。仅适用于 Nikon Z50II 固件 C 1.03。",
+      searchPlaceholder: "搜索插件名称或关键词...",
+      badgeVerified: "真机已测",
+      badgeTested: "稳定测试",
+      badgeExperimental: "实验性",
+      badgeNotInPack: "当前卡包未包含",
+      badgeExtra: "新插件",
+      modePreview: "预览模式（待加载卡包）",
+      modeHosted: "已自动加载托管发行包",
+      modeLocal: "本地离线打包模式",
+      selectedCount: (n) => `已选 ${n} 个插件`,
+      needSourceAlert: "请先在第 1 步拖入或选择一个官方 z502-fenestra-*-card.zip（或本地 FENESTRA 目录）",
+      needPluginAlert: "请至少勾选 1 个插件（若不需要插件可清空，但需关闭 BOOTPKG.BIN）",
+      writingSdConfirm: (n) =>
+        `即将把 BOOT.BIN、PORTS/、BOOTPKG.BIN 和已选的 ${n} 个插件写入所选目录的 FENESTRA/ 中。\n\n` +
+        `• 不会修改或删除 DCIM/、NIKON/、NVM/ 或你已有的 .CFG 配置文件。\n` +
+        `• 会清理 FENESTRA/PLUGINS/ 中未勾选的旧 .WLM 文件。\n\n确认继续？`
+    },
+    en: {
+      title: "Z50II Fenestra Card Pack Customizer",
+      subtitle: "Pick only the camera plugins you want. Your browser rebuilds a verified BOOTPKG.BIN and ready-to-copy SD card package completely offline.",
+      releasesLink: "Official Releases",
+      step1Title: "Load Base Card Package",
+      changeSource: "Change Package",
+      dropTitle: "Drop an official card .zip or choose a local FENESTRA folder",
+      dropHint: "Works with any z502-fenestra-*-card.zip from GitHub Releases or an existing SD card FENESTRA/ folder. 100% local in your browser.",
+      pickZip: "Choose .zip",
+      pickDir: "Choose FENESTRA Folder",
+      step2Title: "Pick a Preset or Toggle Plugins",
+      selectAll: "Select All",
+      selectNone: "Clear",
+      step3Title: "Build Options & Optional Assets (WAV / LUT / Theme)",
+      previewTree: "Preview Card Tree",
+      hideTree: "Hide Card Tree",
+      optBootpkgTitle: "Generate BOOTPKG.BIN Single-Read Cache (Recommended)",
+      optBootpkgDesc: "Rebuilds BOOTPKG.BIN with SHA-256 verification for only your selected plugins to speed up cold boot.",
+      optLooseTitle: "Also Include Loose PLUGINS/*.WLM Copies",
+      optLooseDesc: "Contains only selected plugins so deleting BOOTPKG.BIN cleanly falls back to folder loading.",
+      assetSndTitle: "Custom Shutter / Beep Audio (SND/)",
+      assetLutTitle: "3D LUT Files (LUTS/)",
+      assetThemeTitle: "UI Theme Files (THEMES/)",
+      addWav: "+ Add .WAV",
+      addCube: "+ Add .CUBE",
+      addFth: "+ Add .FTH",
+      writeSd: "Write to SD Card",
+      downloadZip: "Build & Download Card .zip",
+      footerNotice: "Safety: This tool only produces FENESTRA/ card files and never touches DCIM/, NIKON/, NVM/, or camera flash. All plugins start disabled and are fully reversible. Nikon Z50II C 1.03 only.",
+      searchPlaceholder: "Search plugins...",
+      badgeVerified: "HW Verified",
+      badgeTested: "Tested",
+      badgeExperimental: "Experimental",
+      badgeNotInPack: "Not in bundle",
+      badgeExtra: "Bundled",
+      modePreview: "Preview Mode (Load a .zip)",
+      modeHosted: "Hosted Release Loaded",
+      modeLocal: "Local Offline Mode",
+      selectedCount: (n) => `${n} plugin(s) selected`,
+      needSourceAlert: "Please load an official z502-fenestra-*-card.zip (or FENESTRA folder) in Step 1 first.",
+      needPluginAlert: "Select at least 1 plugin (or uncheck BOOTPKG.BIN for a core-only card).",
+      writingSdConfirm: (n) =>
+        `This will write BOOT.BIN, PORTS/, BOOTPKG.BIN, and ${n} selected plugin(s) into FENESTRA/ inside the chosen folder.\n\n` +
+        `- DCIM/, NIKON/, NVM/, and your existing .CFG settings are untouched.\n` +
+        `- Unselected .WLM files in FENESTRA/PLUGINS/ will be removed.\n\nProceed?`
+    }
+  };
+
+  const state = {
+    lang: "zh",
+    category: "all",
+    search: "",
+    activePreset: "recommended",
+    source: null, // { label, version, bootBin, portName, portBin, identity, identityHex, plugins: Map<stem,{file,data,source}>, extraDirs: Set }
+    selected: new Set(Catalog.PRESETS[0].plugins),
+    assets: {
+      SND: new Map(),    // filename -> Uint8Array
+      LUTS: new Map(),
+      THEMES: new Map()
+    },
+    showTree: false
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtBytes(n) {
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+    return n + " B";
+  }
+
+  let toastTimer = null;
+  function showToast(msg, kind) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast " + (kind || "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 4500);
+  }
+
+  function t(key) {
+    return I18N[state.lang][key];
+  }
+
+  function applyI18n() {
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.getAttribute("data-i18n");
+      if (key === "previewTree") {
+        el.textContent = state.showTree ? t("hideTree") : t("previewTree");
+      } else if (I18N[state.lang][key]) {
+        el.textContent = I18N[state.lang][key];
+      }
+    });
+    $("search-input").placeholder = t("searchPlaceholder");
+    updateModeBadge();
+    renderPresets();
+    renderTabs();
+    renderGrid();
+    renderSourceSummary();
+    renderDock();
+    if (state.showTree) renderTreePreview();
+  }
+
+  function updateModeBadge() {
+    const el = $("build-mode-badge");
+    if (!state.source) el.textContent = t("modePreview");
+    else if (state.source.hosted) el.textContent = t("modeHosted");
+    else el.textContent = t("modeLocal");
+  }
+
+  // ---- Source Loading ----
+  function normalizeFenestraPath(rawPath) {
+    const norm = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const parts = norm.split("/").filter(Boolean);
+    const idx = parts.findIndex((p) => p.toUpperCase() === "FENESTRA");
+    if (idx >= 0) return parts.slice(idx + 1).join("/");
+    return parts.join("/");
+  }
+
+  function ingestFileMap(fileMap, label, hosted) {
+    let bootBin = null;
+    let portName = null;
+    let portBin = null;
+    let bootpkgRaw = null;
+    const plugins = new Map();
+    const preservedSnd = new Map();
+
+    for (const [rawPath, bytes] of fileMap.entries()) {
+      const rel = normalizeFenestraPath(rawPath);
+      const up = rel.toUpperCase();
+      if (!rel || up.endsWith("/.DS_STORE") || up === ".DS_STORE") continue;
+
+      if (up === "BOOT.BIN") {
+        bootBin = bytes;
+      } else if (/^PORTS\/P_[0-9A-F]+\.BIN$/.test(up)) {
+        portName = rel.split("/").pop().toUpperCase();
+        portBin = bytes;
+      } else if (up === "BOOTPKG.BIN") {
+        bootpkgRaw = bytes;
+      } else if (/^PLUGINS\/[^/]+\.WLM$/.test(up)) {
+        const fname = rel.split("/").pop();
+        const stem = fname.replace(/\.wlm$/i, "").toLowerCase();
+        if (BootPkg.isValidStem(stem)) {
+          plugins.set(stem, { stem: stem, file: stem.toUpperCase() + ".WLM", data: bytes, from: "PLUGINS" });
+        }
+      } else if (/^SND\/[^/]+$/.test(up) && !up.endsWith("/")) {
+        preservedSnd.set(rel.split("/").pop(), bytes);
+      }
+    }
+
+    let identity = null;
+    if (portBin) {
+      identity = BootPkg.portIdentity(portBin);
+    }
+
+    // If BOOTPKG.BIN exists, also recover any .WLM only present inside BOOTPKG.BIN
+    if (bootpkgRaw) {
+      try {
+        const parsed = BootPkg.parseBootPkg(bootpkgRaw);
+        if (!identity) identity = parsed.identity;
+        for (const e of parsed.entries) {
+          if (!plugins.has(e.stem)) {
+            plugins.set(e.stem, { stem: e.stem, file: e.file, data: e.data, from: "BOOTPKG" });
+          }
+        }
+      } catch (_err) {
+        // Ignore broken old BOOTPKG.BIN if loose files exist
+      }
+    }
+
+    if (!bootBin || !portBin) {
+      throw new Error(state.lang === "zh"
+        ? "未找到完整的 FENESTRA/BOOT.BIN 与 FENESTRA/PORTS/P_*.BIN，请确认选择的是 Z50II Fenestra 卡包。"
+        : "Missing FENESTRA/BOOT.BIN or FENESTRA/PORTS/P_*.BIN in the selected package.");
+    }
+    if (plugins.size === 0) {
+      throw new Error(state.lang === "zh"
+        ? "未在卡包中找到任何 .WLM 插件文件。"
+        : "No .WLM plugin files found in the package.");
+    }
+
+    state.source = {
+      label: label,
+      hosted: !!hosted,
+      bootBin: bootBin,
+      portName: portName,
+      portBin: portBin,
+      identity: identity,
+      identityHex: BootPkg.toHex(identity),
+      plugins: plugins
+    };
+
+    // Merge bundled SND assets if user hasn't added their own yet
+    if (state.assets.SND.size === 0 && preservedSnd.size > 0) {
+      for (const [k, v] of preservedSnd.entries()) state.assets.SND.set(k, v);
+    }
+
+    // Keep only selected plugins that exist in this package; if none remain, apply Recommended
+    const kept = new Set();
+    for (const id of state.selected) {
+      if (plugins.has(id)) kept.add(id);
+    }
+    if (kept.size === 0) {
+      applyPreset("recommended", true);
+    } else {
+      state.selected = kept;
+    }
+
+    $("clear-source-btn").classList.remove("hidden");
+    updateModeBadge();
+    renderSourceSummary();
+    renderPresets();
+    renderTabs();
+    renderGrid();
+    renderAssetLists();
+    renderDock();
+    if (state.showTree) renderTreePreview();
+  }
+
+  async function loadFromZipFile(file) {
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const entries = await Zip.parseZip(buf);
+      const map = new Map();
+      for (const [p, entry] of entries.entries()) {
+        if (!entry.isDir) map.set(p, entry.data);
+      }
+      ingestFileMap(map, file.name, false);
+      showToast(
+        state.lang === "zh"
+          ? `已加载 ${file.name}（识别到 ${state.source.plugins.size} 个插件）`
+          : `Loaded ${file.name} (${state.source.plugins.size} plugins found)`,
+        "ok"
+      );
+    } catch (err) {
+      showToast(String(err.message || err), "err");
+    }
+  }
+
+  async function loadFromFileList(fileList) {
+    try {
+      const map = new Map();
+      let rootLabel = "FENESTRA/";
+      for (const f of Array.from(fileList)) {
+        const rel = f.webkitRelativePath || f.name;
+        if (rel.includes("/")) rootLabel = rel.split("/")[0];
+        const up = rel.toUpperCase();
+        if (up.endsWith(".BIN") || up.endsWith(".WLM") || up.includes("/SND/")) {
+          map.set(rel, new Uint8Array(await f.arrayBuffer()));
+        }
+      }
+      ingestFileMap(map, rootLabel, false);
+      showToast(
+        state.lang === "zh"
+          ? `已读取本地目录（识别到 ${state.source.plugins.size} 个插件）`
+          : `Loaded local folder (${state.source.plugins.size} plugins found)`,
+        "ok"
+      );
+    } catch (err) {
+      showToast(String(err.message || err), "err");
+    }
+  }
+
+  async function tryLoadHostedRelease() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch("./release/manifest.json", { cache: "no-store" });
+      if (!res.ok) return;
+      const manifest = await res.json();
+      if (!manifest || !manifest.boot || !manifest.port || !Array.isArray(manifest.plugins)) return;
+
+      const map = new Map();
+      const jobs = [];
+      const fetchBin = async (relUrl, fenPath) => {
+        const r = await fetch("./release/" + relUrl, { cache: "no-store" });
+        if (!r.ok) throw new Error("Fetch failed: " + relUrl);
+        map.set("FENESTRA/" + fenPath, new Uint8Array(await r.arrayBuffer()));
+      };
+      jobs.push(fetchBin(manifest.boot, "BOOT.BIN"));
+      jobs.push(fetchBin(manifest.port, "PORTS/" + manifest.port.split("/").pop()));
+      for (const p of manifest.plugins) {
+        jobs.push(fetchBin(p.path, "PLUGINS/" + p.file));
+      }
+      await Promise.all(jobs);
+      ingestFileMap(map, manifest.version || "Hosted Release", true);
+    } catch (_err) {
+      // No hosted bundle present; stay in clean drag-and-drop mode
+    }
+  }
+
+  // ---- Rendering ----
+  function getAllDisplayPlugins() {
+    const list = Catalog.PLUGINS.map((p) => Object.assign({}, p));
+    if (state.source) {
+      for (const [stem, info] of state.source.plugins.entries()) {
+        if (!Catalog.BY_ID[stem]) {
+          list.push({
+            id: stem,
+            name: stem,
+            category: "system",
+            status: "tested",
+            recommended: false,
+            isExtra: true,
+            titleZh: info.file,
+            titleEn: info.file,
+            descZh: "从当前卡包自动发现的新插件模块（未在内置说明中列出，可直接勾选打包）。",
+            descEn: "Additional plugin module auto-discovered from the loaded card bundle."
+          });
+        }
+      }
+    }
+    return list;
+  }
+
+  function renderSourceSummary() {
+    const box = $("source-summary");
+    if (!state.source) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    box.className = "source-summary";
+    const s = state.source;
+    box.innerHTML = state.lang === "zh"
+      ? `<div><strong>已就绪：</strong><code>${escapeHtml(s.label)}</code> · <code>BOOT.BIN</code> (${fmtBytes(s.bootBin.length)}) · <code>${escapeHtml(s.portName)}</code> (${fmtBytes(s.portBin.length)}) · 共 <strong>${s.plugins.size}</strong> 个可用插件</div>` +
+        `<div>目标 ID: <code>${s.identityHex.slice(0, 12)}...</code></div>`
+      : `<div><strong>Ready:</strong> <code>${escapeHtml(s.label)}</code> · <code>BOOT.BIN</code> (${fmtBytes(s.bootBin.length)}) · <code>${escapeHtml(s.portName)}</code> (${fmtBytes(s.portBin.length)}) · <strong>${s.plugins.size}</strong> plugins</div>` +
+        `<div>Target ID: <code>${s.identityHex.slice(0, 12)}...</code></div>`;
+  }
+
+  function applyPreset(presetId, silent) {
+    const preset = Catalog.PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    state.activePreset = presetId;
+    state.selected = new Set(
+      preset.plugins.filter((id) => !state.source || state.source.plugins.has(id))
+    );
+    renderPresets();
+    renderGrid();
+    renderAssetBoxes();
+    renderDock();
+    if (state.showTree) renderTreePreview();
+    if (!silent) {
+      showToast(
+        state.lang === "zh"
+          ? `已应用「${preset.zh}」预设（${state.selected.size} 个插件）`
+          : `Applied "${preset.en}" preset (${state.selected.size} plugins)`,
+        "ok"
+      );
+    }
+  }
+
+  function renderPresets() {
+    const row = $("presets-row");
+    row.innerHTML = "";
+    for (const p of Catalog.PRESETS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-btn" + (state.activePreset === p.id ? " active" : "");
+      btn.innerHTML =
+        `<span class="p-name">${escapeHtml(state.lang === "zh" ? p.zh : p.en)}</span>` +
+        `<span class="p-desc">${escapeHtml(state.lang === "zh" ? p.descZh : p.descEn)}</span>`;
+      btn.addEventListener("click", () => applyPreset(p.id, false));
+      row.appendChild(btn);
+    }
+  }
+
+  function renderTabs() {
+    const wrap = $("category-tabs");
+    wrap.innerHTML = "";
+    const all = getAllDisplayPlugins();
+    for (const cat of Catalog.CATEGORIES) {
+      const count = cat.id === "all"
+        ? all.length
+        : all.filter((p) => p.category === cat.id).length;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tab-btn" + (state.category === cat.id ? " active" : "");
+      btn.textContent = `${state.lang === "zh" ? cat.zh : cat.en} (${count})`;
+      btn.addEventListener("click", () => {
+        state.category = cat.id;
+        renderTabs();
+        renderGrid();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  function renderGrid() {
+    const grid = $("plugin-grid");
+    grid.innerHTML = "";
+    const q = state.search.trim().toLowerCase();
+    const all = getAllDisplayPlugins().filter((p) => {
+      if (state.category !== "all" && p.category !== state.category) return false;
+      if (!q) return true;
+      const hay = [p.id, p.name, p.titleZh, p.titleEn, p.descZh, p.descEn, p.cfg || ""].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+
+    const catMap = Object.create(null);
+    for (const c of Catalog.CATEGORIES) catMap[c.id] = state.lang === "zh" ? c.zh : c.en;
+
+    for (const p of all) {
+      const available = !state.source || state.source.plugins.has(p.id);
+      const checked = available && state.selected.has(p.id);
+      const modInfo = state.source ? state.source.plugins.get(p.id) : null;
+
+      const card = document.createElement("div");
+      card.className = "plugin-card" + (checked ? " selected" : "") + (!available ? " unavailable" : "");
+
+      const statusClass = p.status === "verified" ? "badge-verified"
+        : p.status === "experimental" ? "badge-experimental" : "badge-tested";
+      const statusText = p.status === "verified" ? t("badgeVerified")
+        : p.status === "experimental" ? t("badgeExperimental") : t("badgeTested");
+
+      const title = state.lang === "zh" ? p.titleZh : p.titleEn;
+      const desc = state.lang === "zh" ? p.descZh : p.descEn;
+      const caution = state.lang === "zh" ? p.cautionZh : p.cautionEn;
+      const fileLabel = p.id.toUpperCase() + ".WLM";
+      const sizeStr = modInfo ? ` · ${fmtBytes(modInfo.data.length)}` : "";
+
+      let tagsHtml = "";
+      if (p.cfg) tagsHtml += `<span class="mini-tag">${escapeHtml(p.cfg)}</span>`;
+      if (p.assetDir) tagsHtml += `<span class="mini-tag">FENESTRA/${escapeHtml(p.assetDir)}/</span>`;
+
+      card.innerHTML =
+        `<div class="card-top">` +
+          `<div class="card-check-wrap">` +
+            `<input class="card-checkbox" type="checkbox" ${checked ? "checked" : ""} ${!available ? "disabled" : ""}>` +
+            `<div>` +
+              `<div class="card-title">${escapeHtml(title)}</div>` +
+              `<div class="card-meta-line"><span>${escapeHtml(fileLabel)}${escapeHtml(sizeStr)}</span></div>` +
+            `</div>` +
+          `</div>` +
+          `<div class="badges">` +
+            `<span class="badge badge-cat">${escapeHtml(catMap[p.category] || p.category)}</span>` +
+            (available
+              ? `<span class="badge ${statusClass}">${escapeHtml(p.isExtra ? t("badgeExtra") : statusText)}</span>`
+              : `<span class="badge badge-missing">${escapeHtml(t("badgeNotInPack"))}</span>`) +
+          `</div>` +
+        `</div>` +
+        `<p class="card-desc">${escapeHtml(desc)}</p>` +
+        (caution ? `<div class="card-caution">${escapeHtml(caution)}</div>` : "") +
+        (tagsHtml ? `<div class="card-footer-tags">${tagsHtml}</div>` : "");
+
+      if (available) {
+        const toggle = () => {
+          if (state.selected.has(p.id)) state.selected.delete(p.id);
+          else state.selected.add(p.id);
+          state.activePreset = null;
+          renderPresets();
+          renderGrid();
+          renderAssetBoxes();
+          renderDock();
+          if (state.showTree) renderTreePreview();
+        };
+        card.addEventListener("click", (e) => {
+          if (e.target.tagName === "INPUT") return;
+          toggle();
+        });
+        card.querySelector("input").addEventListener("change", toggle);
+      }
+
+      grid.appendChild(card);
+    }
+    renderAssetBoxes();
+  }
+
+  function renderAssetBoxes() {
+    $("asset-snd-box").classList.toggle("hidden", !state.selected.has("shuttr") && !state.selected.has("recbeep"));
+    $("asset-lut-box").classList.toggle("hidden", !state.selected.has("colorlut"));
+    $("asset-theme-box").classList.toggle("hidden", !state.selected.has("uitheme"));
+  }
+
+  function renderAssetLists() {
+    const pairs = [
+      ["SND", "snd-list"],
+      ["LUTS", "lut-list"],
+      ["THEMES", "theme-list"]
+    ];
+    for (const [bucket, listId] of pairs) {
+      const wrap = $(listId);
+      wrap.innerHTML = "";
+      for (const [name, data] of state.assets[bucket].entries()) {
+        const chip = document.createElement("span");
+        chip.className = "asset-chip";
+        chip.innerHTML = `<span>${escapeHtml(name)} (${fmtBytes(data.length)})</span>`;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = "×";
+        rm.addEventListener("click", () => {
+          state.assets[bucket].delete(name);
+          renderAssetLists();
+          renderDock();
+          if (state.showTree) renderTreePreview();
+        });
+        chip.appendChild(rm);
+        wrap.appendChild(chip);
+      }
+    }
+  }
+
+  function getSelectedModules() {
+    if (!state.source) return [];
+    const mods = [];
+    for (const id of state.selected) {
+      const info = state.source.plugins.get(id);
+      if (info) mods.push(info);
+    }
+    const orderedStems = BootPkg.orderNames(mods.map((m) => m.stem));
+    return orderedStems.map((s) => state.source.plugins.get(s));
+  }
+
+  function computeSummaryBytes() {
+    const mods = getSelectedModules();
+    let pluginBytes = 0;
+    for (const m of mods) pluginBytes += m.data.length;
+    let bootpkgBytes = 0;
+    if ($("opt-bootpkg").checked && mods.length > 0) {
+      bootpkgBytes = 128 + mods.length * 128;
+      for (const m of mods) bootpkgBytes += m.data.length + ((4 - (m.data.length & 3)) & 3);
+    }
+    let coreBytes = state.source ? (state.source.bootBin.length + state.source.portBin.length) : 0;
+    let assetBytes = 0;
+    for (const bucket of ["SND", "LUTS", "THEMES"]) {
+      for (const data of state.assets[bucket].values()) assetBytes += data.length;
+    }
+    const total = coreBytes + bootpkgBytes + ($("opt-loose-wlm").checked ? pluginBytes : 0) + assetBytes;
+    return { mods, pluginBytes, bootpkgBytes, total };
+  }
+
+  function renderDock() {
+    const { mods, bootpkgBytes, total } = computeSummaryBytes();
+    const selCount = state.source ? mods.length : state.selected.size;
+    $("dock-count").textContent = t("selectedCount")(selCount);
+    if (state.source) {
+      const parts = [];
+      if (bootpkgBytes > 0) parts.push(`BOOTPKG.BIN ${fmtBytes(bootpkgBytes)}`);
+      parts.push((state.lang === "zh" ? "卡包总计 " : "Total ") + fmtBytes(total));
+      $("dock-size").textContent = parts.join(" · ");
+    } else {
+      $("dock-size").textContent = state.lang === "zh" ? "加载卡包后即可生成" : "Load a base .zip to build";
+    }
+    $("download-zip-btn").disabled = !state.source;
+    $("write-sd-btn").disabled = !state.source;
+    if (typeof window.showDirectoryPicker === "function") {
+      $("write-sd-btn").classList.remove("hidden");
+    }
+  }
+
+  function buildCardArtifacts() {
+    if (!state.source) throw new Error(t("needSourceAlert"));
+    const mods = getSelectedModules();
+    const wantBootPkg = $("opt-bootpkg").checked;
+    const wantLoose = $("opt-loose-wlm").checked;
+    if (wantBootPkg && mods.length === 0) {
+      throw new Error(t("needPluginAlert"));
+    }
+
+    let bootpkg = null;
+    if (wantBootPkg && mods.length > 0) {
+      bootpkg = BootPkg.buildBootPkg(
+        mods.map((m) => ({ stem: m.stem, data: m.data })),
+        { identity: state.source.identity }
+      );
+    }
+
+    const files = []; // { rel: "FENESTRA/...", data: Uint8Array, isDir?: boolean }
+    files.push({ rel: "FENESTRA/BOOT.BIN", data: state.source.bootBin });
+    files.push({ rel: "FENESTRA/PORTS/" + state.source.portName, data: state.source.portBin });
+    if (bootpkg) {
+      files.push({ rel: "FENESTRA/BOOTPKG.BIN", data: bootpkg.bytes });
+    }
+    if (wantLoose) {
+      for (const m of mods) {
+        files.push({ rel: "FENESTRA/PLUGINS/" + m.file, data: m.data });
+      }
+    }
+
+    // Ensure helpful asset directories exist when corresponding plugins are selected
+    const neededDirs = new Set();
+    if (state.selected.has("shuttr") || state.selected.has("recbeep")) neededDirs.add("SND");
+    if (state.selected.has("colorlut")) neededDirs.add("LUTS");
+    if (state.selected.has("afmodel")) neededDirs.add("AI_MODELS");
+    if (state.selected.has("uitheme")) neededDirs.add("THEMES");
+
+    for (const dir of neededDirs) {
+      const bucket = state.assets[dir];
+      if (bucket && bucket.size > 0) {
+        for (const [name, data] of bucket.entries()) {
+          files.push({ rel: `FENESTRA/${dir}/${name}`, data: data });
+        }
+      } else {
+        files.push({ rel: `FENESTRA/${dir}/`, data: null, isDir: true });
+      }
+    }
+
+    // Build SHA256SUMS.txt covering every file under FENESTRA/
+    const sumLines = [];
+    for (const f of files) {
+      if (f.isDir) continue;
+      sumLines.push(`${BootPkg.toHex(BootPkg.sha256(f.data))}  ${f.rel}`);
+    }
+    sumLines.sort();
+    const shaTxt = Zip.encodeUtf8(sumLines.join("\n") + "\n");
+
+    // Build a concise human-readable summary file
+    const readmeLines = [
+      "Z50II Fenestra Custom SD Card Package",
+      `Source: ${state.source.label}`,
+      `Target ID: ${state.source.identityHex}`,
+      `BOOTPKG.BIN: ${bootpkg ? `included (${bootpkg.count} plugins, ${bootpkg.bytes.length} bytes)` : "not generated"}`,
+      "",
+      "Selected plugins:"
+    ];
+    for (const m of mods) {
+      const meta = Catalog.BY_ID[m.stem];
+      const title = meta ? `${meta.titleZh} / ${meta.titleEn}` : m.file;
+      readmeLines.push(`  - ${m.file} (${m.data.length} B)  ${title}`);
+    }
+    readmeLines.push(
+      "",
+      "Install:",
+      "  1. Copy the FENESTRA folder to the root of your SD card (overwrite BOOT.BIN, PORTS/, BOOTPKG.BIN, PLUGINS/).",
+      "  2. Safely eject the SD card before removing it from your computer.",
+      "  3. Existing .CFG plugin settings on your card are preserved."
+    );
+    const readmeBytes = Zip.encodeUtf8(readmeLines.join("\n") + "\n");
+
+    return { files, mods, bootpkg, shaTxt, readmeBytes };
+  }
+
+  function renderTreePreview() {
+    const pre = $("tree-preview");
+    if (!state.source) {
+      pre.textContent = state.lang === "zh"
+        ? "尚未加载基础卡包，加载后将显示精确的文件树与大小。"
+        : "Load a base package first to inspect the exact file tree and sizes.";
+      return;
+    }
+    try {
+      const { files } = buildCardArtifacts();
+      const lines = ["SD Card Root/"];
+      for (const f of files) {
+        lines.push(f.isDir ? `  ${f.rel} (empty dir)` : `  ${f.rel} (${fmtBytes(f.data.length)})`);
+      }
+      lines.push("  SHA256SUMS.txt");
+      lines.push("  README-CUSTOM.txt");
+      pre.textContent = lines.join("\n");
+    } catch (err) {
+      pre.textContent = String(err.message || err);
+    }
+  }
+
+  async function handleDownloadZip() {
+    try {
+      const { files, mods, shaTxt, readmeBytes } = buildCardArtifacts();
+      const zipEntries = files.map((f) => ({ path: f.rel, data: f.data, isDir: !!f.isDir }));
+      zipEntries.push({ path: "SHA256SUMS.txt", data: shaTxt });
+      zipEntries.push({ path: "README-CUSTOM.txt", data: readmeBytes });
+
+      const zipBytes = await Zip.createZip(zipEntries, { compress: true });
+      const blob = new Blob([zipBytes], { type: "application/zip" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `z502-fenestra-custom-${mods.length}plugins.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(
+        state.lang === "zh"
+          ? `已生成自定义卡包（含 ${mods.length} 个插件，${fmtBytes(zipBytes.length)}）`
+          : `Downloaded custom ZIP (${mods.length} plugins, ${fmtBytes(zipBytes.length)})`,
+        "ok"
+      );
+    } catch (err) {
+      showToast(String(err.message || err), "err");
+    }
+  }
+
+  async function ensureSubdir(rootHandle, parts) {
+    let cur = rootHandle;
+    for (const p of parts) {
+      cur = await cur.getDirectoryHandle(p, { create: true });
+    }
+    return cur;
+  }
+
+  async function writeFileToHandle(dirHandle, name, bytes) {
+    const fh = await dirHandle.getFileHandle(name, { create: true });
+    const wr = await fh.createWritable();
+    await wr.write(bytes);
+    await wr.close();
+  }
+
+  async function handleWriteSd() {
+    try {
+      const { files, mods, bootpkg } = buildCardArtifacts();
+      if (!window.confirm(t("writingSdConfirm")(mods.length))) return;
+      const picked = await window.showDirectoryPicker({ mode: "readwrite" });
+
+      // Accept either SD root or an already-selected FENESTRA folder
+      const fenDir = picked.name.toUpperCase() === "FENESTRA"
+        ? picked
+        : await picked.getDirectoryHandle("FENESTRA", { create: true });
+
+      // Clean unselected .WLM inside FENESTRA/PLUGINS/ only (never touch .CFG or other folders)
+      const selectedWlmUpper = new Set(mods.map((m) => m.file.toUpperCase()));
+      try {
+        const plugDir = await fenDir.getDirectoryHandle("PLUGINS", { create: false });
+        for await (const [name, handle] of plugDir.entries()) {
+          if (handle.kind === "file" && /\.WLM$/i.test(name) && !selectedWlmUpper.has(name.toUpperCase())) {
+            await plugDir.removeEntry(name);
+          }
+        }
+      } catch (_e) {
+        // PLUGINS doesn't exist yet
+      }
+
+      if (!bootpkg) {
+        try { await fenDir.removeEntry("BOOTPKG.BIN"); } catch (_e) {}
+      }
+
+      for (const f of files) {
+        const rel = f.rel.replace(/^FENESTRA\//i, "");
+        if (f.isDir) {
+          const parts = rel.split("/").filter(Boolean);
+          await ensureSubdir(fenDir, parts);
+        } else {
+          const parts = rel.split("/").filter(Boolean);
+          const fileName = parts.pop();
+          const dir = await ensureSubdir(fenDir, parts);
+          await writeFileToHandle(dir, fileName, f.data);
+        }
+      }
+
+      showToast(
+        state.lang === "zh"
+          ? `写入完成！共写入 ${mods.length} 个插件。请务必安全推出 SD 卡后再拔卡。`
+          : `SD card updated with ${mods.length} plugin(s). Safely eject before removing.`,
+        "ok"
+      );
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      showToast(String(err.message || err), "err");
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // ---- Wire Events ----
+  function wireAssetInput(btnId, inputId, bucket) {
+    $(btnId).addEventListener("click", () => $(inputId).click());
+    $(inputId).addEventListener("change", async (e) => {
+      for (const f of Array.from(e.target.files || [])) {
+        state.assets[bucket].set(f.name, new Uint8Array(await f.arrayBuffer()));
+      }
+      e.target.value = "";
+      renderAssetLists();
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+  }
+
+  function init() {
+    $("lang-toggle").addEventListener("click", () => {
+      state.lang = state.lang === "zh" ? "en" : "zh";
+      applyI18n();
+    });
+
+    $("pick-zip-btn").addEventListener("click", () => $("zip-input").click());
+    $("pick-dir-btn").addEventListener("click", () => $("dir-input").click());
+
+    $("zip-input").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) loadFromZipFile(f);
+      e.target.value = "";
+    });
+
+    $("dir-input").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length) loadFromFileList(e.target.files);
+      e.target.value = "";
+    });
+
+    $("clear-source-btn").addEventListener("click", () => {
+      state.source = null;
+      $("clear-source-btn").classList.add("hidden");
+      updateModeBadge();
+      renderSourceSummary();
+      renderGrid();
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+
+    const dz = $("zip-dropzone");
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && /\.zip$/i.test(f.name)) loadFromZipFile(f);
+      else showToast(state.lang === "zh" ? "请拖入 .zip 卡包文件" : "Please drop a .zip archive", "err");
+    });
+
+    $("select-all-btn").addEventListener("click", () => {
+      state.activePreset = null;
+      const all = getAllDisplayPlugins();
+      state.selected = new Set(
+        all.filter((p) => !state.source || state.source.plugins.has(p.id)).map((p) => p.id)
+      );
+      renderPresets();
+      renderGrid();
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+
+    $("select-none-btn").addEventListener("click", () => {
+      state.activePreset = null;
+      state.selected = new Set();
+      renderPresets();
+      renderGrid();
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+
+    $("search-input").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderGrid();
+    });
+
+    $("opt-bootpkg").addEventListener("change", () => {
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+    $("opt-loose-wlm").addEventListener("change", () => {
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    });
+
+    $("toggle-tree-btn").addEventListener("click", () => {
+      state.showTree = !state.showTree;
+      $("tree-preview").classList.toggle("hidden", !state.showTree);
+      $("toggle-tree-btn").textContent = state.showTree ? t("hideTree") : t("previewTree");
+      if (state.showTree) renderTreePreview();
+    });
+
+    wireAssetInput("add-snd-btn", "snd-input", "SND");
+    wireAssetInput("add-lut-btn", "lut-input", "LUTS");
+    wireAssetInput("add-theme-btn", "theme-input", "THEMES");
+
+    $("download-zip-btn").addEventListener("click", handleDownloadZip);
+    $("write-sd-btn").addEventListener("click", handleWriteSd);
+
+    applyI18n();
+    tryLoadHostedRelease();
+  }
+
+  init();
+})();

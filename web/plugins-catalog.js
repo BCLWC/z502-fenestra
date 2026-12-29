@@ -1,0 +1,274 @@
+/* Curated catalog and presets for Nikon Z50II C 1.03 Fenestra plugins.
+ * Unknown .WLM modules found in future releases are automatically accepted by app.js.
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
+(function (root) {
+  "use strict";
+
+  const CATEGORIES = [
+    { id: "all",    zh: "全部功能", en: "All" },
+    { id: "photo",  zh: "照片",     en: "Photo" },
+    { id: "video",  zh: "视频",     en: "Video" },
+    { id: "assist", zh: "拍摄辅助", en: "Assist" },
+    { id: "system", zh: "系统",     en: "System" }
+  ];
+
+  // status: "verified" (hardware tested), "tested" (host/QEMU + cfg tested), "experimental" (caution)
+  const PLUGINS = [
+    {
+      id: "shuttr",
+      name: "shutter",
+      category: "photo",
+      status: "verified",
+      recommended: true,
+      titleZh: "自定义快门声 & 静音电子快门音",
+      titleEn: "Custom Shutter Sound & Silent E-Shutter",
+      descZh: "用 SD 卡里的 WAV 音频替换电子快门声（支持 1–5 档音量），并可在静音模式下保留电子快门提示音（类 Z8 体验）。",
+      descEn: "Replace shutter sound with WAV files from FENESTRA/SND/ (volume 1–5) and optionally enable Z8-style electronic shutter sound in Silent Mode.",
+      cfg: "SHUTTR.CFG",
+      assetDir: "SND",
+      assetExt: ".wav",
+      assetHintZh: "将 16-bit PCM WAV 放到 FENESTRA/SND/（如 SHUT1.WAV 或任意英文名）",
+      assetHintEn: "Place 16-bit PCM WAV files in FENESTRA/SND/"
+    },
+    {
+      id: "precap",
+      name: "precapture",
+      category: "photo",
+      status: "tested",
+      recommended: true,
+      titleZh: "RAW 预拍摄（C15 / C30）",
+      titleEn: "RAW Pre-Release Capture (C15 / C30)",
+      descZh: "在 C15 / C30 高速预拍模式下直接录制 14-bit 高效率压缩（HE）RAW NEF，突破原厂仅限 JPEG 的限制。",
+      descEn: "Capture 14-bit High Efficiency (HE) TicoRAW NEF files in C15/C30 pre-release modes instead of JPEG-only.",
+      cfg: "PRECAP.CFG"
+    },
+    {
+      id: "h265rate",
+      name: "h265_rate",
+      category: "video",
+      status: "tested",
+      recommended: true,
+      titleZh: "H.265 录像码率调节",
+      titleEn: "H.265 Video Bitrate Scaling",
+      descZh: "双向调节 H.265 10-bit / N-Log 录像码率（支持 50%–200% 及最高 400 Mbps 上限），提升高动态画面细节或省卡。",
+      descEn: "Scale H.265 10-bit / N-Log video bitrate from 50% up to 200% (up to 400 Mbps cap).",
+      cfg: "H265RATE.CFG"
+    },
+    {
+      id: "grid",
+      name: "grid",
+      category: "assist",
+      status: "tested",
+      recommended: true,
+      titleZh: "解锁更多构图网格",
+      titleEn: "Unlock Framing Grids",
+      descZh: "解锁照片与视频模式下的额外构图参考线选项，关闭后立即恢复原厂菜单。",
+      descEn: "Unlock additional photo and video framing grid overlays; fully reversible when switched off.",
+      cfg: "GRID.CFG"
+    },
+    {
+      id: "hilight",
+      name: "highlight",
+      category: "photo",
+      status: "tested",
+      recommended: true,
+      titleZh: "高光重点测光微调",
+      titleEn: "Highlight-Weighted Metering Trim",
+      descZh: "仅在使用高光重点测光时叠加额外曝光微调（最高额外 ±2 EV），不影响其他测光模式。",
+      descEn: "Apply extra exposure trim specifically during highlight-weighted metering without altering other metering modes.",
+      cfg: "HILIGHT.CFG"
+    },
+    {
+      id: "orient",
+      name: "orientation",
+      category: "video",
+      status: "tested",
+      recommended: true,
+      titleZh: "视频竖拍方向标记",
+      titleEn: "Video Orientation Metadata",
+      descZh: "为新录制的视频写入 90°/180°/自动显示方向标记（tkhd 旋转矩阵），方便竖拍导入剪辑软件直接竖屏显示。",
+      descEn: "Write 90 CW / 90 CCW / 180 / Auto tkhd display rotation flags into newly recorded videos.",
+      cfg: "ORIENT.CFG"
+    },
+    {
+      id: "battery",
+      name: "battery",
+      category: "system",
+      status: "tested",
+      recommended: true,
+      titleZh: "电池精确电量与电源状态",
+      titleEn: "Battery Percentage & Power Info",
+      descZh: "在系统菜单实时查看精确剩余电量百分比与外接供电状态（只读查询，不改机身电源阈值）。",
+      descEn: "Read exact battery percentage and external power state in real time (read-only).",
+      cfg: "BATTERY.CFG"
+    },
+    {
+      id: "uitheme",
+      name: "ui_theme",
+      category: "system",
+      status: "tested",
+      recommended: false,
+      titleZh: "机身界面配色主题",
+      titleEn: "Camera UI Accent Theme",
+      descZh: "切换相机原生菜单强调色主题（支持 Blue Hour / Ember / Jade 及自定义 .FTH 主题文件）。",
+      descEn: "Switch camera UI accent themes (Blue Hour, Ember, Jade, or custom .FTH files in FENESTRA/THEMES/).",
+      cfg: "UITHEME.CFG",
+      assetDir: "THEMES",
+      assetExt: ".fth",
+      assetHintZh: "可选：将自定义 .FTH 主题文件放到 FENESTRA/THEMES/",
+      assetHintEn: "Optional: place custom .FTH theme files in FENESTRA/THEMES/"
+    },
+    {
+      id: "gyro",
+      name: "gyro",
+      category: "video",
+      status: "experimental",
+      recommended: false,
+      titleZh: "200Hz 陀螺仪数据嵌入（Gyroflow）",
+      titleEn: "200Hz Gyro Metadata (Gyroflow)",
+      descZh: "录制视频时向 MOV/MP4 嵌入 200Hz 机身陀螺仪轨迹，便于后期导入 Gyroflow 做无裁切/低裁切防抖。",
+      descEn: "Embed 200Hz camera gyro telemetry into MOV/MP4 recordings for Gyroflow post-stabilization.",
+      cfg: "GYRO.CFG",
+      cautionZh: "新功能（实验性）：建议先试拍短片验证 Gyroflow 同步效果。",
+      cautionEn: "Experimental: test with short clips first to confirm Gyroflow sync."
+    },
+    {
+      id: "afmodel",
+      name: "af_models",
+      category: "assist",
+      status: "tested",
+      recommended: false,
+      titleZh: "对焦模型热切换（需自备模型）",
+      titleEn: "AF Model Hot-Swap (BYO Model)",
+      descZh: "从 FENESTRA/AI_MODELS/ 热切换用户自有对焦识别模型（如鸟类模型）；本工具不含任何原厂模型权重。",
+      descEn: "Hot-swap user-supplied AF subject models from FENESTRA/AI_MODELS/. No Nikon model weights are included.",
+      assetDir: "AI_MODELS",
+      assetExt: "",
+      assetHintZh: "需用户自行准备合法模型文件并放入 FENESTRA/AI_MODELS/",
+      assetHintEn: "Requires user-supplied model files placed in FENESTRA/AI_MODELS/"
+    },
+    {
+      id: "huddemo",
+      name: "hud_demo",
+      category: "assist",
+      status: "tested",
+      recommended: false,
+      titleZh: "取景 HUD 叠加层",
+      titleEn: "Live-View HUD Overlay",
+      descZh: "在取景画面上叠加显示取景安全框与中心十字参考标记。",
+      descEn: "Draw a framing safe-box and center crosshair overlay on live view.",
+      cfg: "HUDDEMO.CFG"
+    },
+    {
+      id: "language",
+      name: "language",
+      category: "system",
+      status: "tested",
+      recommended: false,
+      titleZh: "解锁机身多国语言",
+      titleEn: "Unlock Camera Languages",
+      descZh: "临时放行机身语言选择列表，关闭后撤销放行；适合日版/锁语言机身按需切换。",
+      descEn: "Unlock all camera menu languages for the current session without modifying NVM.",
+      cfg: "LANG.CFG"
+    },
+    {
+      id: "colorlut",
+      name: "color_lut",
+      category: "photo",
+      status: "experimental",
+      recommended: false,
+      titleZh: "3D Color LUT 直出与取景预览",
+      titleEn: "3D Color LUT & Live Preview",
+      descZh: "在机内加载 .cube 3D LUT 色彩配方直出 JPEG 并支持实时取景预览与 i 菜单快捷入口。",
+      descEn: "Apply .cube 3D LUT color recipes to in-camera JPEG output with live-view preview and i-menu integration.",
+      cfg: "COLORLUT.CFG",
+      assetDir: "LUTS",
+      assetExt: ".cube",
+      assetHintZh: "将标准 3D .cube LUT 文件放到 FENESTRA/LUTS/",
+      assetHintEn: "Place standard 3D .cube LUT files in FENESTRA/LUTS/",
+      cautionZh: "实验性：部分测试版本在真机存在偶发卡死排查项，日常重要拍摄请谨慎勾选。",
+      cautionEn: "Experimental: freeze troubleshooting may still be in progress on real hardware; use with caution."
+    },
+    {
+      id: "recbeep",
+      name: "rec_beep",
+      category: "video",
+      status: "experimental",
+      recommended: false,
+      titleZh: "录像启停提示音",
+      titleEn: "Video Recording Beep",
+      descZh: "开始/停止录像时播放内置或自定义 WAV 提示音（RECSTART.WAV / RECSTOP.WAV）。",
+      descEn: "Play built-in chimes or custom WAV prompts when video recording starts or stops.",
+      cfg: "RECBEEP.CFG",
+      assetDir: "SND",
+      assetExt: ".wav",
+      cautionZh: "实验性：真机发声链路仍在持续排查中，建议尝鲜用户勾选。",
+      cautionEn: "Experimental: speaker playback on real hardware is still under investigation."
+    },
+    {
+      id: "memory",
+      name: "memory",
+      category: "system",
+      status: "tested",
+      recommended: false,
+      titleZh: "内存池监控（开发者/调试）",
+      titleEn: "Memory Pool Monitor (Debug)",
+      descZh: "查询当前可用扩展内存总量与最大连续块大小（只读调试工具，普通用户一般无需勾选）。",
+      descEn: "Inspect available extension heap and largest contiguous block (read-only developer diagnostic).",
+      cfg: "MEMORY.CFG"
+    }
+  ];
+
+  const PRESETS = [
+    {
+      id: "recommended",
+      zh: "新手推荐",
+      en: "Recommended",
+      descZh: "日常拍照+视频最稳、最常用的 7 项功能",
+      descEn: "7 stable everyday photo & video essentials",
+      plugins: ["shuttr", "precap", "h265rate", "grid", "hilight", "orient", "battery"]
+    },
+    {
+      id: "photo",
+      zh: "纯照片党",
+      en: "Photo Focus",
+      descZh: "快门声、RAW 预拍、高光微调、构图线、主题与电量",
+      descEn: "Shutter sound, RAW precapture, highlight trim, grids, theme & battery",
+      plugins: ["shuttr", "precap", "grid", "hilight", "uitheme", "battery"]
+    },
+    {
+      id: "video",
+      zh: "视频创作者",
+      en: "Video Creator",
+      descZh: "H.265 码率、竖拍方向、陀螺仪防抖、构图线与电量",
+      descEn: "H.265 bitrate, orientation, Gyroflow telemetry, grids & battery",
+      plugins: ["h265rate", "orient", "gyro", "grid", "battery"]
+    },
+    {
+      id: "minimal",
+      zh: "极简极速",
+      en: "Minimal",
+      descZh: "只装最核心 3 项，冷启动最快、菜单最干净",
+      descEn: "Only the 3 core upgrades for the fastest boot and cleanest menu",
+      plugins: ["shuttr", "precap", "h265rate"]
+    }
+  ];
+
+  const BY_ID = Object.create(null);
+  for (const p of PLUGINS) {
+    BY_ID[p.id] = p;
+  }
+
+  const api = {
+    CATEGORIES: CATEGORIES,
+    PLUGINS: PLUGINS,
+    PRESETS: PRESETS,
+    BY_ID: BY_ID
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  } else {
+    root.Z502PluginCatalog = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);

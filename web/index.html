@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Z50II Fenestra 插件自选打包器 / Card Customizer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <header class="hero">
+      <div>
+        <div class="brand-row">
+          <span class="camera-pill"><span class="dot"></span>Nikon Z50II · C 1.03</span>
+          <span class="badge badge-cat" id="build-mode-badge">纯前端本地打包</span>
+        </div>
+        <h1 data-i18n="title">Z50II Fenestra 插件自选打包器</h1>
+        <p class="hero-sub" data-i18n="subtitle">
+          像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
+      </div>
+    </header>
+
+    <!-- Step 1: Source -->
+    <section class="panel" id="source-panel">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <span class="step-badge">1</span>
+          <span data-i18n="step1Title">加载基础卡包（一次即可）</span>
+        </h2>
+        <button class="btn btn-ghost btn-sm hidden" id="clear-source-btn" type="button" data-i18n="changeSource">更换卡包</button>
+      </div>
+
+      <div class="dropzone" id="zip-dropzone">
+        <div class="dropzone-copy">
+          <strong data-i18n="dropTitle">拖入官方卡包 .zip，或选择本地 FENESTRA 文件夹</strong>
+          <p data-i18n="dropHint">支持任意版本的 z502-fenestra-*-card.zip（可从官方 Releases 下载），也支持直接读取已插在电脑上的 SD 卡目录。全程本地计算，零上传。</p>
+        </div>
+        <div class="dropzone-buttons">
+          <button class="btn btn-primary" id="pick-zip-btn" type="button" data-i18n="pickZip">选择卡包 .zip</button>
+          <button class="btn" id="pick-dir-btn" type="button" data-i18n="pickDir">选择 FENESTRA 目录</button>
+          <input class="hidden" id="zip-input" type="file" accept=".zip">
+          <input class="hidden" id="dir-input" type="file" webkitdirectory directory multiple>
+        </div>
+      </div>
+
+      <div class="source-summary hidden" id="source-summary"></div>
+    </section>
+
+    <!-- Step 2: Choose plugins -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <span class="step-badge">2</span>
+          <span data-i18n="step2Title">按场景一键选择，或自由勾选插件</span>
+        </h2>
+        <div class="search-wrap">
+          <button class="btn btn-ghost btn-sm" id="select-all-btn" type="button" data-i18n="selectAll">全选可用</button>
+          <button class="btn btn-ghost btn-sm" id="select-none-btn" type="button" data-i18n="selectNone">清空</button>
+        </div>
+      </div>
+
+      <div class="presets-row" id="presets-row"></div>
+
+      <div class="filter-bar">
+        <div class="tabs" id="category-tabs"></div>
+        <div class="search-wrap">
+          <input class="search-input" id="search-input" type="search" placeholder="搜索插件名称或关键词...">
+        </div>
+      </div>
+
+      <div class="plugin-grid" id="plugin-grid"></div>
+    </section>
+
+    <!-- Step 3: Options & Optional Assets -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">
+          <span class="step-badge">3</span>
+          <span data-i18n="step3Title">打包选项与可选素材（快门声 / LUT / 主题）</span>
+        </h2>
+        <button class="btn btn-ghost btn-sm" id="toggle-tree-btn" type="button" data-i18n="previewTree">预览卡内文件结构</button>
+      </div>
+
+      <div class="options-grid">
+        <div class="opt-box">
+          <label class="opt-check">
+            <input type="checkbox" id="opt-bootpkg" checked>
+            <div>
+              <strong data-i18n="optBootpkgTitle">生成 BOOTPKG.BIN 单包镜像（推荐）</strong>
+              <span data-i18n="optBootpkgDesc">按你勾选的插件重新打包并计算 SHA-256，显著加快相机冷启动速度。</span>
+            </div>
+          </label>
+        </div>
+        <div class="opt-box">
+          <label class="opt-check">
+            <input type="checkbox" id="opt-loose-wlm" checked>
+            <div>
+              <strong data-i18n="optLooseTitle">同时写入 PLUGINS/*.WLM 独立副本</strong>
+              <span data-i18n="optLooseDesc">仅包含已勾选插件，方便日后删掉 BOOTPKG.BIN 时回退目录加载。</span>
+            </div>
+          </label>
+        </div>
+        <div class="opt-box" id="asset-snd-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong data-i18n="assetSndTitle">自定义快门声 / 提示音（SND/）</strong>
+            <button class="btn btn-sm" id="add-snd-btn" type="button" data-i18n="addWav">+ 添加 .WAV</button>
+            <input class="hidden" id="snd-input" type="file" accept=".wav,.WAV,.txt,.TXT" multiple>
+          </div>
+          <div class="asset-list" id="snd-list"></div>
+        </div>
+        <div class="opt-box hidden" id="asset-lut-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong data-i18n="assetLutTitle">3D LUT 文件（LUTS/）</strong>
+            <button class="btn btn-sm" id="add-lut-btn" type="button" data-i18n="addCube">+ 添加 .CUBE</button>
+            <input class="hidden" id="lut-input" type="file" accept=".cube,.CUBE" multiple>
+          </div>
+          <div class="asset-list" id="lut-list"></div>
+        </div>
+        <div class="opt-box hidden" id="asset-theme-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong data-i18n="assetThemeTitle">界面主题文件（THEMES/）</strong>
+            <button class="btn btn-sm" id="add-theme-btn" type="button" data-i18n="addFth">+ 添加 .FTH</button>
+            <input class="hidden" id="theme-input" type="file" accept=".fth,.FTH" multiple>
+          </div>
+          <div class="asset-list" id="theme-list"></div>
+        </div>
+      </div>
+
+      <pre class="tree-box hidden" id="tree-preview"></pre>
+    </section>
+
+    <footer class="notice-bar" data-i18n="footerNotice">
+      安全说明：本工具仅处理 SD 卡上的 FENESTRA/ 文件，绝不触碰 DCIM/、NIKON/、NVM/ 或机身闪存；所有插件默认关闭、可随时在相机菜单或拔卡恢复原厂。仅适用于 Nikon Z50II 固件 C 1.03。
+    </footer>
+  </main>
+
+  <div class="dock">
+    <div class="dock-inner">
+      <div class="dock-stats">
+        <span class="stat-main" id="dock-count">已选 0 个插件</span>
+        <span class="stat-sub" id="dock-size"></span>
+      </div>
+      <div class="dock-actions">
+        <button class="btn btn-secondary hidden" id="write-sd-btn" type="button" data-i18n="writeSd">直接写入 SD 卡</button>
+        <button class="btn btn-primary" id="download-zip-btn" type="button" data-i18n="downloadZip">生成并下载 SD 卡包 (.zip)</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="lib/bootpkg.js"></script>
+  <script src="lib/zip.js"></script>
+  <script src="plugins-catalog.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

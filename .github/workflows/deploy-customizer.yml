@@ -1,0 +1,85 @@
+name: Deploy Web Customizer (GitHub Pages)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to bundle (leave empty for latest release)"
+        required: false
+        default: ""
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "tools/export_web_release.py"
+      - ".github/workflows/deploy-customizer.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-customizer"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch latest card ZIP from Releases (best-effort)
+        id: fetch_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p /tmp/release-zip
+          TAG="${INPUT_TAG:-$EVENT_TAG}"
+          if [ -n "$TAG" ]; then
+            gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip || true
+          else
+            TAG="$(gh release list --limit 1 --json tagName -q '.[0].tagName' || true)"
+            if [ -n "$TAG" ]; then
+              gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip || true
+            fi
+          fi
+          ZIP_FILE="$(find /tmp/release-zip -maxdepth 1 -name '*-card.zip' | head -n 1)"
+          echo "zip=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG:-latest}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage static site
+        run: |
+          if [ -n "${{ steps.fetch_release.outputs.zip }}" ]; then
+            python3 -B tools/export_web_release.py \
+              --card-zip "${{ steps.fetch_release.outputs.zip }}" \
+              --version "${{ steps.fetch_release.outputs.tag }}" \
+              --out build/web-site
+          else
+            python3 -B tools/export_web_release.py --out build/web-site
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web-site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
