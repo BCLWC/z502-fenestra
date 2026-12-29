@@ -179,6 +179,8 @@ fx_port_private_irq:
     ldr x1,[x0,#280]
     add x1,x1,#1
     str x1,[x0,#280]
+    mrs x1,cntpct_el0
+    str x1,[x0,#296] /* FxPortExecContext.interrupted_at */
     sub x0,x0,#272
     ldr x1,[x0,#232]
     mov sp,x1

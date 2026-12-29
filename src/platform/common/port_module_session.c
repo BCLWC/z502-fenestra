@@ -29,7 +29,10 @@ struct FxPortModuleSession {
     FxModuleLoadBuffer load_buffer;
     uint64_t (*private_tables)[512],(*user_tables)[512];volatile uint64_t *image_leaf;
     FxExecLayout layout;
-    uint64_t deadline;uint32_t phase,operation,busy,closed,retained,reserved;
+    /* The budget is for the time that the module itself has the processor, in ticks. While tasks of the camera have it,
+     * a module that was interrupted can wait for longer than its whole budget and has done nothing wrong. The deadline
+     * is a time of day and only for the last calls before a stop. */
+    uint64_t deadline,spent,allowed,from;uint32_t phase,operation,busy,closed,retained,reserved;
     int module_result;
 };
 _Static_assert(offsetof(FxPortModuleSession,exec)==0,"trusted architecture context prefix");
@@ -50,6 +53,8 @@ static uint64_t now(void) {
     if(!freq || freq>UINT32_MAX)return UINT64_MAX;
     return count/freq*1000u+count%freq*1000u/freq;
 }
+static uint64_t ticks(void) {uint64_t n;__asm__ volatile("isb; mrs %0,cntpct_el0":"=r"(n));return n;}
+static uint64_t ticks_of(uint32_t ms) {uint64_t f;__asm__ volatile("mrs %0,cntfrq_el0":"=r"(f));return f*ms/1000u;}
 static FxResult fail(FxPortModuleSession *s,FxResult error) {
     s->closed=1u;s->phase=FAILED;s->retained=1u;
     if(!s->exec.diagnostics.error)s->exec.diagnostics.error=(uint32_t)error;
@@ -243,12 +248,14 @@ static int operation(FxPortExecContext *context) {
         return (int)r;
     }
     uint64_t clock=now();if(clock==UINT64_MAX)return FX_CAPABILITY;
-    if(clock>=s->deadline)return FX_TIMEOUT;
+    if(clock>=s->deadline || s->spent>=s->allowed)return FX_TIMEOUT;
     r=fx_exec_live(&s->arena);if(r!=FX_OK)return (int)r;
     r=fx_heartbeat(&s->stage.loader.runtime,clock);if(r!=FX_OK)return (int)r;
+    s->from=ticks();
     s->module_result=fx_port_user_call((uintptr_t)s->image+s->stage.loader.module.entry_offset,
         s->api,s->user_root,(uintptr_t)s->user_stack+s->layout.user_stack_bytes,&s->exec);
     if(s->exec.continuation[34])return FX_INTERRUPTED;
+    s->spent+=ticks()-s->from;
     clock=now();
     r=fx_release(&s->stage.loader.runtime,s->lease,clock);
     if(r==FX_OK)r=fx_execution_idle(&s->stage.loader.runtime,clock);
@@ -301,19 +308,22 @@ static FxResult session_invoke_ex(FxPortModuleSession *s,uint32_t budget,uint64_
     if(!worker_stack(s))return fail(s,FX_CAPABILITY);
     const FxModuleServices *api=(const FxModuleServices *)s->api;
     if(api->abi!=FX_ABI || api->bytes<sizeof(*api) || api->bytes>4096u || api->context || api->log)return fail(s,FX_ARGUMENT);
-    uint64_t clock=now();if(clock==UINT64_MAX || (!has_grace && clock>UINT64_MAX-budget))return fail(s,FX_CAPABILITY);
+    uint64_t clock=now();if(clock==UINT64_MAX)return fail(s,FX_CAPABILITY);
     if(has_grace && clock>=grace_deadline)return FX_TIMEOUT;
     s->busy=1u;FxResult r=FX_OK;
     int acquired=0,op_entered=0;
     if(!s->exec.continuation[34]) {
         r=fx_execution_resume(&s->stage.loader.runtime,clock);
         if(r==FX_OK){r=fx_acquire(&s->stage.loader.runtime,s->stage.loader.runtime.generation,clock,&s->lease);acquired=(r==FX_OK);}
-        s->deadline=has_grace?grace_deadline:clock+budget;
-    } else if(has_grace) {
-        s->deadline=grace_deadline;
+        s->spent=0u;
+        s->deadline=UINT64_MAX;
+        s->allowed=has_grace?UINT64_MAX:ticks_of(budget);
     }
+    if(has_grace){s->deadline=grace_deadline;s->allowed=UINT64_MAX;}
     s->operation=1u;
     if(r==FX_OK){op_entered=1;r=fx_port_exec_call(&s->exec,s->private_root,operation);}
+    /* An interrupt leaves the call from inside. By now others may have had the processor for long. */
+    if(r==FX_INTERRUPTED)s->spent+=s->exec.interrupted_at-s->from;
     if(r==FX_OK && s->exec.diagnostics.faults)r=FX_INTEGRITY;
     if(r==FX_OK)*result=s->module_result;
     else if(has_grace && op_entered && r==FX_TIMEOUT && s->stage.loader.runtime.phase!=FX_PANIC) {

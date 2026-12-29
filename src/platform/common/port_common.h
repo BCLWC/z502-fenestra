@@ -38,7 +38,7 @@ typedef struct FxPortExecContext {
     FxPortExecDiagnostics diagnostics;
     uintptr_t trap_anchor,user_anchor;uint64_t last_spsr,last_elr;
     uint32_t user_entries,user_exits;uint64_t continuation[36];
-    uint64_t simd_enabled,simd_reserved;
+    uint64_t simd_enabled,interrupted_at; /* counter when an interrupt ended EL0 */
     _Alignas(16) FxSimdState module_simd;
     uint64_t before_control[2],after_control[2];
 } FxPortExecContext;
@@ -48,6 +48,7 @@ _Static_assert(offsetof(FxPortExecContext,last_spsr)==248 && offsetof(FxPortExec
 _Static_assert(offsetof(FxPortExecContext,user_entries)==264 && offsetof(FxPortExecContext,user_exits)==268,"EL0 invocation counters");
 _Static_assert(offsetof(FxPortExecContext,continuation)==272,"interrupt continuation");
 _Static_assert(offsetof(FxPortExecContext,simd_enabled)==FX_MODULE_SIMD_ENABLE_OFFSET,"SIMD capability offset");
+_Static_assert(offsetof(FxPortExecContext,interrupted_at)==568,"interrupt time offset");
 _Static_assert(offsetof(FxPortExecContext,module_simd)==FX_MODULE_SIMD_OFFSET,"SIMD continuation offset");
 FxResult fx_port_exec_call(FxPortExecContext *,uintptr_t owned_root,int (*operation)(FxPortExecContext *));
 void fx_port_private_fault(FxPortExecContext *,uint64_t esr,uint64_t elr,uint64_t far,uint64_t argument);

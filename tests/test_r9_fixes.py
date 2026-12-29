@@ -558,14 +558,14 @@ int main(void) {{
 #define FX_LIFE_FINISH 1u
 enum {{ FX_W_ACTIVE=2, FX_W_STOPPING=3, FX_W_FAULT=4, READY=2, FAILED=3 }};
 typedef struct {{ uint32_t armed, resumed, timed_out; }} FakeWait;
-typedef struct {{ uint64_t continuation[40]; struct {{ uint32_t faults; }} diagnostics; }} FakeExec;
+typedef struct {{ uint64_t continuation[40], interrupted_at; struct {{ uint32_t faults; }} diagnostics; }} FakeExec;
 typedef struct {{ uint32_t generation, phase; }} FakeRt;
 typedef struct {{ FakeRt runtime; }} FakeLoader;
 typedef struct {{ FakeLoader loader; }} FakeStage;
 typedef struct {{
     FakeExec exec;
     FakeStage stage;
-    uint64_t deadline;
+    uint64_t deadline, spent, allowed, from;
     uint32_t phase, busy, closed, private_root;
     int module_result;
     uint8_t *api;
@@ -588,6 +588,7 @@ static uint64_t g_now = 1000u;
 static int g_invoke_calls = 0, g_step_mode = 0, g_saw_zero_reply = 0, g_release_calls = 0, g_idle_calls = 0;
 static uint64_t clock_ms(void) {{ return g_now; }}
 static uint64_t now(void) {{ return g_now; }}
+static uint64_t ticks_of(uint32_t ms) {{ return ms; }}
 static int worker_stack(const FxSess *s) {{ (void)s; return 1; }}
 static FxResult stub_execution_resume(FxSess *s, uint64_t c) {{ (void)s;(void)c; return FX_OK; }}
 static FxResult stub_acquire(FxSess *s, uint32_t g, uint64_t c, uint32_t *l) {{ (void)s;(void)g;(void)c;*l=1u; return FX_OK; }}
