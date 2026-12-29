@@ -99,6 +99,7 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
 #endif
 #ifdef FX_Z502_ENGLISH_FALLBACK
         {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
+        {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
 #endif
     };
     for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {
@@ -274,6 +275,10 @@ static const char *z63_module_subdir(FxPortState *s) {
 
 enum { Z63_GATE_RETRY_PASSES = 500 }; /* about 5 s: the loader task sleeps 10 ticks per pass */
 
+#ifdef Z502_BOOT_REPORT
+void fx_z502_boot_report_tick(FxPortState *s);
+#endif
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
@@ -284,6 +289,9 @@ static void z63_on_loader_tick(FxPortState *s) {
 #endif
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
+#ifdef Z502_BOOT_REPORT
+    fx_z502_boot_report_tick(s);
+#endif
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
     }

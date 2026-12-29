@@ -7,6 +7,7 @@
 #include "firmware.h"
 #include "color_lut.h"
 #include "lut_grade.h"
+#include "boot_report.h"
 
 static uint64_t stock(uint32_t step, void *in, void *const *out)
 {
@@ -26,19 +27,24 @@ static const Layout live_layout = {0x794u, 0x3c6du}, second_layout = {0u, 0x34d0
 enum { CURVES = 0x9deu, CURVE_BYTES = 0x82u, CHROMA = 0x40u, CHROMA_BYTES = 0x80u, FLAGS = 17u,
        CURVE_FLAG = 14u, CHROMA_FLAG = 1u };    /* 14, 15, 16 and 1, 3, 5, 7, 9, 11 */
 /* the inputs */
-enum { LIVE_ALL = 0x38u, FRONT_1 = 0x30u, FRONT_2 = 0x40u,      /* "write everything", and where the front stage has its picture */
+enum { FRONT_1 = 0x30u, FRONT_2 = 0x40u,      /* where the front stage has its picture */
+       LIVE_2_INFO = 8u,        /* step 2 of live view has the settings of the picture right there, and a number in place of the picture */
        LIVE_INFO = 0xa58u, LIVE_KIND = 0x3c0u, BACK_INFO = 0x590u, BACK_KIND = 0x2f4u, KIND_HEIF = 1u };
 #define UNKNOWN UINT32_MAX     /* not an enum: those are signed on Windows */
-enum { TRIES = 32u, PHOTOS = 8u };
+/* Step 2 of live view has its tables in four groups, one has its turn with each picture (0: all, live view starts). A
+ * group is computed only if the settings differ from those of the last picture, a record with a part for each group.
+ * These bytes of it are compared and nothing else. */
+enum { LIVE_LAST = 0x28u, LIVE_ALL = 0x38u, LIVE_TURN = 0x3cu, TURNS = 4u, CHROMA_TURN = 3u, CURVES_TURN = 4u, LAST_BYTES = 0x218u };
+static const uint16_t chroma_reasons[] = {0x13au, 0x14cu, 0x14fu}, curve_reasons[] = {0x1d2u};
+enum { REASONS = 3u, TRIES = 8u, PHOTOS = 8u };
 
 static uint64_t word(uint64_t at)
 {
     const volatile uint8_t *p = at & 7u ? 0 : fw_view(at, 8u);
     return p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;
 }
-static int heif(uint64_t picture, uint32_t info, uint32_t kind)
+static int heif(uint64_t at, uint32_t kind)
 {
-    const uint64_t at = word(picture + info);
     const volatile uint8_t *p = !at || (at & 3u) ? 0 : fw_view(at + kind, 4u);
     return !p || *(const volatile uint32_t *)(const volatile void *)p == KIND_HEIF;     /* unknown: leave it alone */
 }
@@ -85,18 +91,22 @@ static void tables(uint32_t number, uint8_t *out, const Layout *l, Has *has)
 static void clear(uint8_t *out, const Layout *l) { for (uint32_t i = 0; i < FLAGS; ++i) out[l->flags + i] = 0u; }
 
 /* ---- live view, one task ---- */
-static uint32_t live_number(void *in)
+static uint32_t live_number(uint64_t info)
 {
     const uint32_t number = fx_lut_grade_is_live() ? fx_lut_grade_now() : 0u;
     if (!number || FW_AT(uint8_t, Z502_GRADE_MOVIE)) return 0u;
+    return heif(info, LIVE_KIND) ? 0u : number;
+}
+static uint64_t info_1(void *in)
+{
     const uint64_t picture = word((uint64_t)(uintptr_t)in);
-    return picture && !heif(picture, LIVE_INFO, LIVE_KIND) ? number : 0u;
+    return picture ? word(picture + LIVE_INFO) : 0u;
 }
 
 uint64_t fx_z502_lut_grade_live_1(void *in, void *const *out)
 {
     const uint64_t r = stock(Z502_GRADE_LIVE_1, in, out);
-    const uint32_t number = live_number(in);
+    const uint32_t number = live_number(info_1(in));
     uint8_t *const a = number ? output(out, 1u, LIVE_MATRIX + 18u) : 0;
     matrix(number, a ? a + LIVE_MATRIX : 0);
     return r;
@@ -105,24 +115,38 @@ uint64_t fx_z502_lut_grade_live_1(void *in, void *const *out)
 uint64_t fx_z502_lut_grade_live_1b(void *in, void *const *out)
 {
     const uint64_t r = stock(Z502_GRADE_LIVE_1B, in, out);
-    const uint32_t number = live_number(in);
+    const uint32_t number = live_number(info_1(in));
     uint8_t *const a = number ? output(out, 1u, LIVE_MATRIX + 18u) : 0, *const b = number ? output(out, 2u, SECOND_MATRIX + 18u) : 0;
     matrix(number, a ? a + LIVE_MATRIX : 0);
     matrix(number, b ? b + SECOND_MATRIX : 0);
     return r;
 }
 
-/* Another grade, or none again: ask the camera to write its tables, for as many pictures as it takes, it may write only
- * a part of them for each. If it does not, the next time it writes them for a reason of its own does it. */
+/* a group whose turn it is gets a reason to be computed, as if a setting had changed */
+typedef struct { uint8_t *at[2u * REASONS]; uint32_t n; } Nudge;
+static void nudge(Nudge *v, uint8_t *last, const uint16_t *reasons, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; ++i) {
+        uint8_t *const at = last + reasons[i];
+        *at = (uint8_t)~*at;
+        v->at[v->n++] = at;
+    }
+}
+
+/* Another grade, or none again: the camera computes the two groups once more, each when it has its turn, like after a
+ * change of the Picture Control. Never its "write everything": that is for the start of live view, sets back what goes
+ * on from picture to picture and loads all tables at once. If a group does not come, the next time the camera writes it
+ * for a reason of its own does it. */
 static uint64_t live_2(uint32_t step, void *in, void *const *out, uint32_t outputs)
 {
     static Has has[2];
-    static uint32_t wanted, tries;
-    const uint32_t number = live_number(in);
-    int missing = 0;
-    for (uint32_t i = 0; i < outputs; ++i) missing |= has[i].curves != number || has[i].chroma != number;
-    if (number != wanted || !missing) { wanted = number; tries = 0u; }
-    if (!missing && !number) return stock(step, in, out);
+    static uint32_t wanted, chroma_tries, curve_tries;
+    const uint32_t number = live_number(word((uint64_t)(uintptr_t)in + LIVE_2_INFO));
+    int chroma = 0, curves = 0;
+    for (uint32_t i = 0; i < outputs; ++i) { chroma |= has[i].chroma != number; curves |= has[i].curves != number; }
+    if (number != wanted) { wanted = number; chroma_tries = curve_tries = 0u; }
+    const uint32_t everything = ((const uint8_t *)in)[LIVE_ALL];
+    if (!chroma && !curves && !number) { fx_z502_boot_report_live(0u, 0u, everything); return stock(step, in, out); }
 
     const Layout *const layout[2] = {&live_layout, &second_layout};
     uint8_t *at[2] = {0, 0};
@@ -130,14 +154,21 @@ static uint64_t live_2(uint32_t step, void *in, void *const *out, uint32_t outpu
         at[i] = output(out, i, layout[i]->flags + FLAGS);
         if (at[i]) clear(at[i], layout[i]);     /* the camera does the same first: they never are those of before */
     }
-    uint8_t *const everything = missing && tries < TRIES && fw_writable((uint64_t)(uintptr_t)in + LIVE_ALL, 1u)
-                                    ? (uint8_t *)in + LIVE_ALL : 0;
-    const uint8_t own = everything ? *everything : 0u;
-    if (everything) { *everything = 1u; ++tries; }
+    Nudge v = {.n = 0u};
+    uint32_t groups = 0u;
+    const uint32_t turn = *(const uint32_t *)(const void *)((const uint8_t *)in + LIVE_TURN);
+    const int start = !turn || turn > TURNS;
+    const uint64_t last = word((uint64_t)(uintptr_t)in + LIVE_LAST);
+    if (last && fw_writable(last, LAST_BYTES)) {
+        uint8_t *const p = (uint8_t *)(uintptr_t)last;
+        if (chroma && (start || turn == CHROMA_TURN) && chroma_tries < TRIES) { ++chroma_tries; ++groups; nudge(&v, p, chroma_reasons, 3u); }
+        if (curves && (start || turn == CURVES_TURN) && curve_tries < TRIES) { ++curve_tries; ++groups; nudge(&v, p, curve_reasons, 1u); }
+    }
     const uint64_t r = stock(step, in, out);
-    if (everything) *everything = own;
+    for (uint32_t i = 0; i < v.n; ++i) *v.at[i] = (uint8_t)~*v.at[i];
     for (uint32_t i = 0; i < outputs; ++i) if (at[i]) tables(number, at[i], layout[i], has + i);
     if (number) fx_lut_grade_frame();
+    fx_z502_boot_report_live(number, groups, everything);
     return r;
 }
 uint64_t fx_z502_lut_grade_live_2(void *in, void *const *out) { return live_2(Z502_GRADE_LIVE_2, in, out, 1u); }
@@ -161,7 +192,7 @@ static uint32_t photo_number(uint64_t photo, uint32_t stage)
 {
     const uint32_t number = photo ? fx_lut_grade_now() : 0u;
     if (!number) return 0u;
-    if (stage ? !heif(photo, BACK_INFO, BACK_KIND) : !heif(photo, LIVE_INFO, LIVE_KIND)) return number;
+    if (!heif(word(photo + (stage ? BACK_INFO : LIVE_INFO)), stage ? BACK_KIND : LIVE_KIND)) return number;
     if (stage) fx_lut_grade_photo(COLOR_LUT_SKIP_FORMAT);
     return 0u;
 }

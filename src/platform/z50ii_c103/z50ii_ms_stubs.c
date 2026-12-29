@@ -21,6 +21,7 @@ enum {
     Z502_MS_AF_MODELS = 19u,
     Z502_MS_COLOR_LUT = 20u,
     Z502_MS_REC_BEEP = 21u,
+    Z502_MS_IMENU_ROW = 22u,
     Z502_MS_SLOTS = 32u,
     Z502_MS_END = Z502_MS_SLOTS + 1u
 };
@@ -57,6 +58,8 @@ extern const Z502ModuleService fx_z502_color_lut_service;
 extern void fx_lut_live_tick(void);
 extern const Z502ModuleService fx_z502_rec_beep_service;
 extern void fx_z502_rec_beep_tick(void);
+extern const Z502ModuleService fx_z502_imenu_row_service;
+extern void fx_z502_imenu_row_tick(void);
 extern int fx_z63_port_master_on(void);
 
 /* Add new Z50II services here using the slot reserved in
@@ -75,6 +78,7 @@ static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
     [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    fx_lut_live_tick },
     [Z502_MS_REC_BEEP - 1u]      = { &fx_z502_rec_beep_service,     fx_z502_rec_beep_tick },
+    [Z502_MS_IMENU_ROW - 1u]     = { &fx_z502_imenu_row_service,    fx_z502_imenu_row_tick },
 };
 
 static _Atomic uint64_t s_z502_users[Z502_MS_SLOTS];

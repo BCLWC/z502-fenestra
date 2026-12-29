@@ -35,6 +35,14 @@ static inline int fw_writable(uint64_t at, uint64_t bytes)
     }
     return 1;
 }
+/* 0: memory that no cache keeps (normal, non-cacheable); there is nothing to write back or drop */
+static inline int fw_cached(uint64_t at)
+{
+    uint64_t par, daif;
+    __asm__ volatile("mrs %1, daif; msr daifset, #3; at s1e1r, %2; isb; mrs %0, par_el1; msr daif, %1"
+                     : "=&r"(par), "=&r"(daif) : "r"(at) : "memory");
+    return (par & 1u) || par >> 56 != 0x44u;
+}
 static inline uint64_t fw_ticks(void) { uint64_t c; __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c)); return c; }
 static inline uint64_t fw_rate(void) { uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f)); return f ? f : 24000000u; }
 /* writes back and drops the cached lines: for memory that DMA or a DSP reads or writes */
@@ -54,6 +62,7 @@ static inline int fw_writable(uint64_t at, uint64_t bytes) { return fx_test_view
 static inline uint64_t fw_ticks(void) { return fx_test_ticks(); }
 static inline uint64_t fw_rate(void) { return 24000000u; }
 static inline void fw_flush(uint64_t at, uint64_t bytes) { (void)at; (void)bytes; }
+static inline int fw_cached(uint64_t at) { (void)at; return 1; }
 static inline int fw_float(void) { return 1; }
 #endif
 
