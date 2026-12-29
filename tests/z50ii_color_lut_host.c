@@ -51,6 +51,9 @@ static uint32_t show_live[2] = {0x94000001, 0x94000001};
 static const struct { uint32_t site, stock; } grade_places[] = {Z502_GRADE_PLACES};
 static uint32_t grade_live[8] = {0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001, 0x94000001};
 static uint8_t movie;
+static const struct { uint32_t site, stock; } base_places[] = {Z502_GRADE_BASE_PLACES};
+static uint32_t base_live[2] = {0x94000001, 0x94000001};
+static uint32_t stock_neutral[27] = {0x3c2, 0, 0x5455454e, 0x4c4152, 0, 0, 0};       /* number, name, twenty values: 100, 101 ... */
 static const void *unreadable;
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     for (unsigned i = 0; i < 5; ++i)
@@ -59,6 +62,13 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
         if (at == show_places[i].site) { assert(bytes == 4); return (const uint8_t *)&show_live[i]; }
     for (unsigned i = 0; i < 8; ++i)
         if (at == grade_places[i].site) { assert(bytes == 4); return (const uint8_t *)&grade_live[i]; }
+    for (unsigned i = 0; i < 2; ++i)
+        if (at == base_places[i].site) { assert(bytes == 4); return (const uint8_t *)&base_live[i]; }
+    if (at == Z502_GRADE_NEUTRAL) {
+        assert(bytes == sizeof(stock_neutral));
+        for (unsigned i = 0; i < 20; ++i) if (!stock_neutral[7 + i]) stock_neutral[7 + i] = 100 + i;
+        return (const uint8_t *)stock_neutral;
+    }
     if (at == Z502_GRADE_MOVIE) { assert(bytes == 1); return &movie; }
     return at == (uintptr_t)unreadable ? 0 : (const uint8_t *)(uintptr_t)at;
 }
@@ -83,6 +93,8 @@ static _Atomic unsigned encodes;
 static void pass(uint32_t ms);
 static _Thread_local uint32_t caller, encoder_ms;
 uint32_t fx_test_caller(void) { return caller; }
+static _Thread_local uint64_t regs[2];           /* x19 and x21 where the encoder is called */
+void fx_test_registers(uint64_t *x19, uint64_t *x21) { *x19 = regs[0]; *x21 = regs[1]; }
 uint64_t fx_test_encode(uint32_t engine, void *params) {
     ++encodes;
     if (encoder_ms) pass(encoder_ms);
@@ -297,7 +309,7 @@ static void protocol(void) {
     make(17, 1);
     for (int field = 0; field < 6; ++field) {
         ColorLutBegin b = {COLOR_LUT_KIND_3D_YCC, COLOR_LUT_DOMAIN_PHOTO, 17, wire_bytes, 0, 0};
-        const uint32_t wrong[6] = {2, 3, 34, wire_bytes - 6, 2, 1};
+        const uint32_t wrong[6] = {2, 3, 34, wire_bytes - 6, 4, 1};
         const FxResult want[6] = {FX_CAPABILITY, FX_CAPABILITY, FX_CAPABILITY, FX_ARGUMENT, FX_ARGUMENT, FX_ARGUMENT};
         ((uint32_t *)&b)[field] = wrong[field];
         assert(call(COLOR_LUT_STAGE_BEGIN, &b, sizeof(b)) == want[field]);

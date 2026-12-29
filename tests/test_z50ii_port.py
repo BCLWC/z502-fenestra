@@ -114,8 +114,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 62)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 2)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 64)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -216,6 +216,9 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(defs['Z502_GRADE_PLACES'].count('{'), 8)
         self.assertEqual(int(defs['Z502_GRADE_PHOTO_1'], 0), 0x41025920)
         self.assertEqual(int(defs['Z502_GRADE_MOVIE'], 0), int(spec['grid']['mode_addr'], 0))
+        self.assertEqual(int(defs['Z502_GRADE_BASE'], 0), 0x4102712c)
+        self.assertEqual(defs['Z502_GRADE_BASE_PLACES'], '{0x41025310,0x94000787},{0x41026ac0,0x9400019b}')
+        self.assertEqual(int(defs['Z502_GRADE_NEUTRAL'], 0), 0x43f9de10)
         # The preview inside a raw file and the smallest thumbnail stay as they are.
         self.assertFalse({0x40e7a7e8, 0x40e7b570} & {int(r['site'], 0) for r in spec['routes']})
         for i, row in enumerate(spec['routes']):
@@ -234,7 +237,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                 with self.subTest(site=row['site'], change=change), self.assertRaises(ValueError):
                     bcf._z50ii_color_lut_defines(bad)
         for key, value in (('stock_encode', '0x40e4b7bc'), ('stock_show', '0x402bf2a0'),
-                           ('grade_photo_2', '0x41025bd8'), ('movie_mode', '0xa03413bdc')):
+                           ('grade_photo_2', '0x41025bd8'), ('base', '0x41027130'), ('neutral', '0x43f9de12'), ('movie_mode', '0xa03413bdc')):
             bad = copy.deepcopy(spec)
             bad['color_lut'][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -251,10 +254,12 @@ class Z50IIPortContractTests(unittest.TestCase):
         _, data = load('z50ii-c103', fw_path)
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
         self.assertEqual(bcf._z50ii_color_lut_defines(spec, data), bcf._z50ii_color_lut_defines(spec))
-        broken = bytearray(data)
-        broken[0x40e736c4 - BASE] ^= 1
-        with self.assertRaises(ValueError):
-            bcf._z50ii_color_lut_defines(spec, broken)
+        # a route, the number and a value of the Neutral Picture Control
+        for at, value in ((0x40e736c4, 1), (0x43f9de10, 1), (0x43f9de2d, 1)):
+            broken = bytearray(data)
+            broken[at - BASE] ^= value
+            with self.subTest(at=hex(at)), self.assertRaises(ValueError):
+                bcf._z50ii_color_lut_defines(spec, broken)
 
     def test_color_lut_pictures_and_rollback(self) -> None:
         self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES)
@@ -483,7 +488,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 62)
+        self.assertEqual(len(routes), 64)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -657,7 +662,7 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['status'], 'active')
         self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 62)
+        self.assertEqual(len(assembled['routes']), 64)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:

@@ -11,6 +11,7 @@ void fx_color_lut_stop(void);
 /* For the task that is about to encode a picture. `id` is the same for the same buffer; f->flags is LUT_FRAME_420
  * or 0, the byte order of the chroma comes from the module. */
 int fx_color_lut_wanted(void);
+int fx_color_lut_neutral(void);                 /* there is a table, and it is to sit on the Neutral Picture Control */
 /* Both return what the log calls `result`. */
 uint32_t fx_color_lut_picture(const LutFrame *f, uint64_t id, uint32_t format);
 uint32_t fx_color_lut_skip(uint32_t why, uint32_t format, uint32_t size);

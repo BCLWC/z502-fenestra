@@ -62,6 +62,7 @@ uint8_t *fx_test_cached(uint64_t dma, uint64_t bytes);
 uint64_t fx_test_encode(uint32_t engine, void *params);
 uint64_t fx_test_show(uint32_t screen, void *post);
 uint32_t fx_test_caller(void);
+void fx_test_registers(uint64_t *x19, uint64_t *x21);
 #define CALLER() fx_test_caller()
 static uint8_t *cached(uint64_t dma, uint64_t bytes) { return fx_test_cached(dma, bytes); }
 static uint64_t encode(uint32_t engine, void *params) { return fx_test_encode(engine, params); }
@@ -137,16 +138,21 @@ static uint32_t picture(const void *params)
     return fx_color_lut_picture(&f, s.y, format);
 }
 
+static uint32_t path_of(uint32_t caller)
+{
+    for (uint32_t i = 0; i < sizeof(encoders) / sizeof(encoders[0]); ++i) if (encoders[i].site == caller) return i + 1u;
+    return COLOR_LUT_PATH_OTHER;
+}
+
 /* The same, with a clock. What the log says about the picture is only read. */
-static uint64_t logged(uint32_t engine, void *params, uint32_t caller)
+static uint64_t logged(uint32_t engine, void *params, uint32_t path, int has)
 {
     ColorLutLogEntry e = {.start_ms = clock_ms(), .crc32 = fx_color_lut_crc(), .engine = (uint8_t)engine};
     LutGradeCount n;
     Source s;
-    while (e.path < sizeof(encoders) / sizeof(encoders[0]) && encoders[e.path].site != caller) ++e.path;
-    e.path = e.path < sizeof(encoders) / sizeof(encoders[0]) ? (uint8_t)(e.path + 1u) : (uint8_t)COLOR_LUT_PATH_OTHER;
+    e.path = (uint8_t)path;
     if (source(params, &s)) { e.size = size_of(&s); e.format = format_of(&s); e.buffer = (uint32_t)s.y; }
-    e.mode = fx_color_lut_wanted() ? COLOR_LUT_MODE_TABLE : fx_lut_grade_now() ? COLOR_LUT_MODE_GRADE : COLOR_LUT_MODE_OFF;
+    e.mode = has ? COLOR_LUT_MODE_GRADE : fx_color_lut_wanted() ? COLOR_LUT_MODE_TABLE : fx_lut_grade_now() ? COLOR_LUT_MODE_GRADE : COLOR_LUT_MODE_OFF;
     uint32_t from = fx_color_lut_us();
     e.result = (uint8_t)(e.mode == COLOR_LUT_MODE_TABLE ? picture(params) : COLOR_LUT_RESULT_PLAIN);
     uint32_t to = fx_color_lut_us();
@@ -161,13 +167,33 @@ static uint64_t logged(uint32_t engine, void *params, uint32_t caller)
     return r;
 }
 
-/* Takes the place of the encoder at the routes of color_lut.json. The picture is encoded in any case. */
-uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params)
+/* The picture is encoded in any case. A photo that has its colours from the hardware never gets the table too. The two
+ * places for smaller pictures have the photo in another register than the rest. */
+__attribute__((used)) uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t x19, uint64_t x21);
+uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t x19, uint64_t x21)
 {
-    if (fx_lut_log_on()) return logged(engine, params, CALLER());
-    if (fx_color_lut_wanted()) (void)picture(params);
+    const uint32_t path = path_of(CALLER());
+    const uint64_t photo = path == COLOR_LUT_PATH_OTHER ? 0u : path == COLOR_LUT_PATH_MEDIUM || path == COLOR_LUT_PATH_SMALL ? x21 : x19;
+    const int log = fx_lut_log_on(), has = (log || fx_color_lut_wanted()) && fx_lut_grade_has(photo);
+    if (log) return logged(engine, params, path, has);
+    if (!has && fx_color_lut_wanted()) (void)picture(params);
     return encode(engine, params);
 }
+
+/* Takes the place of the encoder at the routes of color_lut.json. */
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+__attribute__((naked)) uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params)
+{
+    __asm__("mov x2, x19\n\tmov x3, x21\n\tb fx_z502_color_lut_encode_photo");
+}
+#else
+uint64_t fx_z502_color_lut_encode(uint32_t engine, void *params)
+{
+    uint64_t x19, x21;
+    fx_test_registers(&x19, &x21);
+    return fx_z502_color_lut_encode_photo(engine, params, x19, x21);
+}
+#endif
 
 /* ---- live view ---- */
 static uint32_t u16(const volatile uint8_t *p, uint32_t at) { return (uint32_t)p[at] | (uint32_t)p[at + 1u] << 8; }

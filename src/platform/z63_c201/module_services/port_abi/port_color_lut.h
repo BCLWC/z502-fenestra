@@ -18,8 +18,14 @@
  * one of the two: COMMIT of one ends the other.
  *
  * With the domain LIVE a grade is for live view only, whatever the photos have: a table for exact photos and a grade to
- * see about the same before. COMMIT of it changes nothing for photos, and `active_*` go on to tell about them. It stays
+ * see about the same before. COMMIT of it changes nothing for photos, except those at high speed (C15, C30 and faster),
+ * which get it instead of the table, also while live view is off: a table takes too long there. Without it they get the
+ * table. `active_*` go on to tell about photos. It stays
  * until RESTORE or until COMMIT of a grade for photos, which live view then has too.
+ *
+ * With the flag NEUTRAL a picture that gets a table or a grade is made with the Neutral Picture Control, whatever the user
+ * has set, so that a cube always finds the same colours. The setting itself does not change, and pictures without either
+ * have it.
  *
  * BEGIN, CHUNK.. in order without gaps, COMMIT. Until COMMIT succeeds the previous table stays in use. FX_BUSY means a
  * picture is being processed, or BEGIN waits for memory of live view: repeat the request. After any other error in CHUNK or COMMIT start
@@ -46,7 +52,9 @@ enum {
 };
 enum { COLOR_LUT_KIND_3D_YCC = 1u, COLOR_LUT_KIND_GRADE = 2u };     /* bits of `kinds` are 1 << kind */
 enum { COLOR_LUT_DOMAIN_PHOTO = 1u, COLOR_LUT_DOMAIN_VIDEO = 2u, COLOR_LUT_DOMAIN_LIVE = 4u };    /* `domains` has all that are possible. LIVE: only a grade */
-enum { COLOR_LUT_SWAP_CHROMA = 1u };                        /* flag: the picture holds Cr before Cb */
+/* flags. SWAP_CHROMA: the picture holds Cr before Cb, only for a table. NEUTRAL: see above. FX_CAPABILITY: this camera cannot
+ * do it, an older Port: FX_ARGUMENT */
+enum { COLOR_LUT_SWAP_CHROMA = 1u, COLOR_LUT_NEUTRAL = 2u };
 enum { COLOR_LUT_READY = 0u,
        COLOR_LUT_TAKEN,         /* a place holds neither the camera's instruction nor the Port's */
        COLOR_LUT_FAILED };

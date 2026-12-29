@@ -6,6 +6,8 @@
 #include "fenestra_platform.h"
 #include "port_color_lut.h"
 
+/* a flag of the grade beside those of port_color_lut.h: it is to sit on the Neutral Picture Control. Never from a module */
+enum { LUT_GRADE_NEUTRAL = 1 << 30 };
 int fx_lut_grade_valid(const ColorLutGrade *g);
 
 /* What the camera would use, changed to the same plus the grade. */
@@ -24,6 +26,7 @@ int fx_lut_grade_is_live(void);
 /* The tasks that prepare pictures. A grade has a number, 0: none. take: 0 when that one is gone already. */
 uint32_t fx_lut_grade_now(void);                /* for photos */
 uint32_t fx_lut_grade_shown(void);              /* for live view, if that is on */
+int fx_lut_grade_neutral(uint32_t number);
 const ColorLutGrade *fx_lut_grade_take(uint32_t number);
 void fx_lut_grade_give(const ColorLutGrade *g);
 
@@ -32,5 +35,9 @@ void fx_lut_grade_count(LutGradeCount *out);
 void fx_lut_grade_photo(uint32_t skip);         /* COLOR_LUT_SKIP_NONE: has the grade */
 void fx_lut_grade_frame(void);
 
+/* From the Port too: did the colour hardware give this photo its colours, whatever is in use by now? `photo` as the
+ * back stage of the camera has it. */
+int fx_lut_grade_has(uint64_t photo);
 uint32_t fx_lut_grade_place(void);              /* from the Port, like fx_color_lut_place */
+uint32_t fx_lut_grade_base_place(void);         /* the same for LUT_GRADE_NEUTRAL, also with a table */
 #endif

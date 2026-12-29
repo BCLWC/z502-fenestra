@@ -25,7 +25,7 @@ This specification accompanies `include/fenestra_module.h`, `host/module_header.
 | 128 | 8 | *(Optional, when `header_bytes >= 144`)* Lossless 64-bit advisory `optional_capabilities` bitmap (preserved without truncation in `FxDiscoveredModule`; unknown bits are ignored by `1.x`) |
 | 136 | 4 | *(Optional, when `header_bytes >= 144`)* `header_flags`: bits `0..15` mandatory (bit `1` = `FX_MODULE_HEADER_FLAG_INIT_ARRAY`, supported only for native resident `entry_abi == 2` and rejected for `entry_abi == 1`; unknown mandatory bits fail closed with `FX_CAPABILITY`); bits `16..31` advisory (bit `17` = `FX_MODULE_HEADER_FLAG_SCHEDULE`) |
 | 140 | 4 | *(Optional, when `header_bytes >= 144`)* Reserved zero (`header_reserved`) |
-| 144 | 8 | *(Optional, when `header_bytes >= 152` and `FX_MODULE_HEADER_FLAG_SCHEDULE`)* `period_ms` (`8..5000`, default `33`) and `budget_ms` (`10..2000`, default `100`) |
+| 144 | 8 | *(Optional, when `header_bytes >= 152` and `FX_MODULE_HEADER_FLAG_SCHEDULE`)* `period_ms` (`8..5000`, default `33`) and `budget_ms` (`10..2000`, default `100`): the longest that one call of the module may run itself, without the time that other tasks have the processor meanwhile |
 | 152 | 8 | *(Optional, when `header_bytes >= 160` and `FX_MODULE_HEADER_FLAG_INIT_ARRAY`)* `init_array_offset` and `init_array_count` (`<= 1024` constructors invoked by `fx_module_run_init_array()`; `entry_abi == 2` only) |
 | 160..`header_bytes` | — | *(Optional)* Future extension metadata bytes (covered by body SHA-256) |
 

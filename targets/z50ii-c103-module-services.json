@@ -357,6 +357,20 @@
       "path": "grade_back_2"
     },
     {
+      "site": "0x41026ac0",
+      "before": "0x9400019b",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_base_front",
+      "path": "grade_base_front"
+    },
+    {
+      "site": "0x41025310",
+      "before": "0x94000787",
+      "link": true,
+      "symbol": "fx_z502_lut_grade_base_back",
+      "path": "grade_base_back"
+    },
+    {
       "site": "0x40f6ea48",
       "before": "0x97fffc5b",
       "link": true,
@@ -786,6 +800,8 @@
     "grade_live_2b": "0x41024d6c",
     "grade_photo_1": "0x41025920",
     "grade_photo_2": "0x41025bd4",
+    "base": "0x4102712c",
+    "neutral": "0x43f9de10",
     "movie_mode": "0xa03413bd8"
   },
   "rec_beep": {
