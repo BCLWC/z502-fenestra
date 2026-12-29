@@ -1,5 +1,6 @@
 /* camera.display.scene v1 on compatible YUVA display units; core logic in core/display_scene.c. */
 #include "display_scene.h"
+#include "boot_report.h"
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "core/display_scene.h"
@@ -175,5 +176,8 @@ void fx_z63_layer_switched(const Frame *f)
 #ifdef Z502_IMENU_KEY_SITE
     fx_z502_imenu_row_layer(u);
 #endif
-    if (ds_active()) ds_layer_switch(u);
+    if (!ds_active()) return;
+    const uint64_t from = fx_z502_boot_report_now();
+    ds_layer_switch(u);
+    fx_z502_boot_report_span(SPAN_SCENE, from);
 }

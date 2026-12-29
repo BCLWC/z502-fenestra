@@ -13,6 +13,12 @@
 #include "fenestra_core_port.h"
 #endif
 #include <stdatomic.h>
+/* How long a module ran (from..called) and what it asked for took (called..to): nothing, unless a Port's diagnostic
+ * report has a function of this name. */
+extern void fx_port_worker_watch(uint32_t owner,uint64_t from,uint64_t called,uint64_t to);
+__attribute__((weak)) void fx_port_worker_watch(uint32_t owner,uint64_t from,uint64_t called,uint64_t to){(void)owner;(void)from;(void)called;(void)to;}
+static uint64_t watch_ticks(void){uint64_t n;__asm__ volatile("mrs %0,cntpct_el0":"=r"(n));return n;}
+static void watch(uint32_t owner,uint64_t from,uint64_t called){fx_port_worker_watch(owner,from,called,watch_ticks());}
 extern const uint8_t __fx_core_code_begin[],__fx_core_code_end[];
 extern void fx_port_module_file_path(char *out,uint32_t cap,const char *file);
 extern void fx_port_module_logical_path(char *out,uint32_t cap,const char *file);
@@ -187,7 +193,10 @@ static uint32_t worker_step_invoke(FxPortModuleWorker *w,FxPlatformOwner *owner,
         api->time_ms=now;api->exchange=exchange;api->event=FX_EVENT_TICK;
     }
     w->module_result=INT32_MIN;w->return_valid=0u;
+    const uint64_t from=watch_ticks();
     int result=0;FxResult r=fx_port_session_invoke(w->session,budget_ms,&result);
+    const uint64_t called=watch_ticks();
+    if(r==FX_INTERRUPTED)watch(w->service.owner,from,called);
     if(r==FX_OK) {
         w->module_result=result;w->return_valid=1u;
         if(result){fault_worker(w,FX_INTEGRITY);return FX_WORKER_CONTINUE;}
@@ -198,6 +207,7 @@ static uint32_t worker_step_invoke(FxPortModuleWorker *w,FxPlatformOwner *owner,
         w->service.time_ms=now;
         uint64_t previous=w->service.last_sequence;
         (void)fx_service_dispatch(&w->service,&request,&reply);
+        watch(w->service.owner,from,called);
         uint32_t pacing=fx_worker_pace_reply(&w->pace,previous,request.sequence,&reply);
         fx_ram_copy(&exchange->reply,&reply,sizeof(reply));
         if(reply.result==FX_OK && request.operation==FX_S_LIFECYCLE && request.arg[0]==FX_LIFE_FINISH)

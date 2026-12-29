@@ -104,6 +104,12 @@ int fx_z502_imenu_layer(uint64_t unit, DsLayer *l)
 }
 void ds_cam_cache(const DsLayer *l, const DsArea *a) { assert(l->colour && a->x + a->w <= W && a->y + a->h <= H); }
 void ds_cam_barrier(void) {}
+/* the real buffers have no cache: each access, of up to 16 bytes, costs 0.2 us */
+static _Atomic uint32_t reads, writes;
+void fx_test_screen(uint32_t read, uint32_t written) { atomic_fetch_add(&reads, (read + 15u) / 16u); atomic_fetch_add(&writes, (written + 15u) / 16u); }
+static void put_row(const DsLayer *l, const RowScene *from, const RowScene *to) { row_change(l, &from, 1u, to); }
+static void row_paint(const DsLayer *l, const RowScene *s) { put_row(l, 0, s); }
+static void row_erase(const DsLayer *l, const RowScene *s) { put_row(l, s, 0); }
 static void flip(int how)       /* 0: the next buffer as it was; 1: drawn anew; 2: a copy of the one before */
 {
     const uint32_t before = front;
@@ -223,11 +229,14 @@ static void run(void)
 
     /* the last of several quick steps, when they have ended */
     assert(key(KEY_RIGHT) == 0x101 && key(SUB_RIGHT) == 0x101 && key(DIAL_FIRST + 1u) == 0x101 && cursor == 0);
-    wait_ms(300); assert(ask_for(0, 0).flags == FX_IMENU_ROW_FOCUS);
-    wait_ms(100); r = ask_for(0, 0); assert(r.flags & FX_IMENU_ROW_CHOSEN && r.item == 3 && r.steps == before + 3);
-    assert(!strcmp((fx_z502_imenu_row_tick(), shown.name), "Item 3 ..."));
-    assert(!(ask_for(3, 1).flags & FX_IMENU_ROW_CHOSEN)); assert(!(ask_for(3, 0).flags & FX_IMENU_ROW_CHOSEN));
-    fx_z502_imenu_row_tick(); assert(!strcmp(shown.name, "Item 3"));
+    wait_ms(120); assert(ask_for(0, 0).flags == FX_IMENU_ROW_FOCUS);
+    wait_ms(40); r = ask_for(0, 0); assert(r.flags & FX_IMENU_ROW_CHOSEN && r.item == 3 && r.steps == before + 3);
+    /* dots only when it takes longer, and the name does not move */
+    fx_z502_imenu_row_tick(); assert(!strcmp(shown.name, "Item 3") && !shown.busy);
+    wait_ms(390); assert(!(ask_for(3, 1).flags & FX_IMENU_ROW_CHOSEN)); fx_z502_imenu_row_tick(); assert(!shown.busy);
+    wait_ms(20); ask_for(3, 1); fx_z502_imenu_row_tick(); assert(shown.busy && !strcmp(shown.name, "Item 3"));
+    assert(!(ask_for(3, 0).flags & FX_IMENU_ROW_CHOSEN));
+    fx_z502_imenu_row_tick(); assert(!strcmp(shown.name, "Item 3") && !shown.busy);
     /* round the ends */
     for (uint32_t i = 0; i < 4; ++i) assert(key(KEY_LEFT) == 0x101);
     assert(!strcmp(shown.name, "Item 19"));
@@ -301,7 +310,47 @@ static void run(void)
         memcpy(colour[0], clean_c, sizeof clean_c); memcpy(alpha[0], clean_a, sizeof clean_a);
         const DsLayer l = {colour[0], alpha[0], W * 2, W};
         row_paint(&l, &s); assert(!clean(0)); row_erase(&l, &s); assert(clean(0));
+        /* from one picture to another: the same as erase and paint, and back */
+        RowScene t = s;
+        t.busy = 1; t.focus = !f; memcpy(t.name, "Velvia", 7);
+        put_row(&l, 0, &s); put_row(&l, &s, &t);
+        memcpy(colour[1], clean_c, sizeof clean_c); memcpy(alpha[1], clean_a, sizeof clean_a);
+        const DsLayer m = {colour[1], alpha[1], W * 2, W};
+        row_paint(&m, &t);
+        assert(!memcmp(colour[0], colour[1], sizeof clean_c) && !memcmp(alpha[0], alpha[1], sizeof clean_a));
+        put_row(&l, &t, &s); put_row(&l, &s, 0); assert(clean(0));
     }
+}
+/* The buffer on the screen is never without the row while the menu is open: looked at from another thread, as the
+ * display does it. */
+#include <pthread.h>
+static _Atomic int watching;
+static _Atomic uint32_t blanks, looks;
+static void *watcher(void *none)
+{
+    while (atomic_load(&watching)) {
+        for (uint32_t x = 4; x < (uint32_t)at->w - 4u; x += 7) if (!((volatile uint8_t *)alpha[front])[dot(x, 5)]) atomic_fetch_add(&blanks, 1u);
+        atomic_fetch_add(&looks, 1u);
+    }
+    return none;
+}
+static void no_flicker(const RowPlace *p)
+{
+    pthread_t t;
+    screen(p); open_menu();
+    assert(dispatch(FX_RESOURCE_ATTACH, 5, 0, 0, 0, 0) == FX_OK && list(20, 1, 0, 16) == FX_OK && list(20, 1, 16, 4) == FX_OK);
+    fx_z502_imenu_row_tick(); assert(row_there());
+    key(KEY_UP);
+    atomic_store(&watching, 1); assert(!pthread_create(&t, 0, watcher, 0));
+    for (int i = 0; i < 300 || atomic_load(&looks) < 300u; ++i) {
+        fx_z502_imenu_row_layer(Z63_DS_REAR);       /* the same buffer again */
+        if (i % 3 == 0) key(i % 2 ? KEY_LEFT : KEY_RIGHT);
+        fx_z502_imenu_row_tick();
+    }
+    atomic_store(&watching, 0); pthread_join(t, 0);
+    assert(!atomic_load(&blanks));
+    close_menu(); fx_z502_imenu_row_tick(); assert(clean(0) && clean(1) && clean(2));
+    assert(dispatch(FX_RESOURCE_DETACH, 5, 0, 0, 0, 0) == FX_OK);
 }
 
 /* the camera goes over to its other screen while the row is there: the old buffers are left alone */
@@ -334,13 +383,52 @@ static void not_the_menu(void)
     assert(!row_menu_here(&other));
 }
 
+/* What a drawing costs, whatever has to be told apart. Pixel by pixel it held up live view until that stopped. */
+static void quick(const RowPlace *p)
+{
+    screen(p); front = 0;
+    const DsLayer l = {colour[0], alpha[0], W * 2, W};
+    const uint32_t row = p->w * p->h / 16u;         /* alpha; the colour is twice that */
+    RowScene s[4];
+    memset(s, 0, sizeof s);
+    for (uint32_t i = 0; i < 4; ++i) {
+        s[i] = (RowScene){.shown = 1, .focus = i & 1u, .label = "LUT"};
+        snprintf(s[i].name, sizeof s[i].name, "Filter %u", i);
+    }
+    const RowScene *const was[ROW_OLD] = {s, s + 1, s + 2};
+    reads = writes = 0u; row_change(&l, was, ROW_OLD, s + 3);
+    assert(reads == row && writes == 3u * row);                     /* just drawn by the camera */
+    reads = writes = 0u; row_change(&l, was, ROW_OLD, s + 3);
+    assert(reads == 3u * row && !writes && row_there());
+    reads = writes = 0u; put_row(&l, s + 3, s);
+    assert(reads == 3u * row && writes <= 3u * row);
+    /* the camera has copied pieces of earlier pictures: one pass takes all of them */
+    for (uint32_t i = 0; i < 3; ++i) {
+        const DsLayer m = {colour[1], alpha[1], W * 2, W};
+        restore(); row_paint(&m, s + 3);
+        row_paint(&l, s + i); row_change(&l, was, ROW_OLD, s + 3);
+        assert(!memcmp(colour[0], colour[1], sizeof colour[0]) && !memcmp(alpha[0], alpha[1], sizeof alpha[0]));
+        reads = writes = 0u; put_row(&l, s + 3, 0); assert(clean(0) && reads <= 3u * row && writes <= 3u * row);
+        reads = writes = 0u; put_row(&l, s + 3, 0); assert(reads == row && !writes);
+    }
+    /* a pixel of the camera's in the middle of ours stays, and all beside it is drawn */
+    restore(); alpha[0][dot(100, 30)] = 77u; colour[0][dot(100, 30) * 2] = 99u;
+    row_paint(&l, s + 3); row_change(&l, was, ROW_OLD, s + 1); put_row(&l, s + 3, s + 1);
+    assert(alpha[0][dot(100, 30)] == 77u && colour[0][dot(100, 30) * 2] == 99u && alpha[0][dot(98, 30)] && alpha[0][dot(102, 30)]);
+    put_row(&l, s + 1, 0);
+    assert(alpha[0][dot(100, 30)] == 77u); alpha[0][dot(100, 30)] = 0u; colour[0][dot(100, 30) * 2] = 0u; assert(clean(0));
+    restore();
+}
+
 int main(void)
 {
     camera();
     screen(&row_finder); run();
     screen(&row_screen); run();
     change(&row_finder, &row_screen); change(&row_screen, &row_finder);
+    no_flicker(&row_finder); no_flicker(&row_screen);
     not_the_menu();
+    quick(&row_finder); quick(&row_screen);
     puts("i menu row: OK");
     return 0;
 }

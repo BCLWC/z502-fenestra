@@ -1,8 +1,8 @@
 /* camera.imenu.row v1 on Nikon Z50II C1.03.
  *
  * Tasks: the firmware's application task (keys, and its drawing of the i menu), its display task (a layer buffer is
- * shown), the Port's worker (tick) and the module's (call). The first two never wait. Whoever finds the lock taken
- * leaves the picture to the next tick. Without a list, and in every other menu, all calls go straight to the firmware. */
+ * shown), the Port's worker (tick) and the module's (call). The first never waits, the second at most a
+ * few milliseconds. Whoever finds the lock taken leaves the picture to the next tick. Without a list, and in every other menu, all calls go straight to the firmware. */
 #include "fenestra_platform.h"
 #include "fenestra_services.h"
 #include "fenestra_memory.h"
@@ -13,7 +13,8 @@
 #include "boot_report.h"
 #include <stdatomic.h>
 
-enum { BUFFERS = 6u, SETTLE_MS = 350u, OLD = 2u };
+/* DOTS_MS: a choice that is done sooner is not called busy */
+enum { BUFFERS = 6u, SETTLE_MS = 150u, DOTS_MS = 400u, OLD = 2u, SPINS = 200000u, WAIT_MS = 4u /* one drawing */ };
 enum { KEY_RIGHT = 2u, KEY_LEFT, KEY_UP, KEY_DOWN, KEY_UP_RIGHT, KEY_UP_LEFT, KEY_DOWN_RIGHT, KEY_DOWN_LEFT,
        KEY_OK = 0x1cu, SUB_RIGHT = 0x36u, SUB_LEFT, SUB_UP, SUB_DOWN, DIAL_FIRST = 0x48u, DIAL_LAST = 0x4bu };
 /* what the firmware's own key functions give back: draw again; and pass the key on, for its sound */
@@ -23,7 +24,7 @@ enum { DRAW = 0x100u, DRAW_AND_KEY = 0x101u, COLUMNS = 6u, CELLS = 12u };
 static char names[FX_IMENU_ROW_MAX][FX_IMENU_ROW_NAME], label[FX_IMENU_ROW_LABEL];      /* under the lock */
 static uint32_t loading_list;                                                           /* items so far, under the lock */
 static _Atomic uint32_t lock, total, item, last_on, focus, busy, entered, wanted, steps;
-static _Atomic uint64_t stepped;                    /* ticks: the last change of the item */
+static _Atomic uint64_t stepped, busy_since;        /* ticks: the last change of the item; 0: not busy */
 
 static struct { DsLayer layer; RowScene scene; } buffers[BUFFERS];      /* where the row is, all under the lock */
 static RowScene shown, old[OLD];
@@ -31,6 +32,19 @@ static uint32_t old_at;
 static _Atomic uint32_t painted, again;
 
 static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_order_acquire); }
+/* The display task: without the row the picture that is shown next would lack it, which is seen as a flicker. */
+static int wait_lock(void)
+{
+    const uint64_t from = fw_ticks(), most = fw_rate() / 1000u * WAIT_MS;
+    for (uint32_t i = 0u; i < SPINS; ++i) {
+        if (!atomic_load_explicit(&lock, memory_order_relaxed) && try_lock()) return 1;
+        if (fw_ticks() - from > most) break;
+#if defined(__aarch64__)
+        __asm__ volatile("yield");
+#endif
+    }
+    return 0;
+}
 static void unlock(void) { atomic_store_explicit(&lock, 0u, memory_order_release); }
 
 /* The two rows of the photo i menu are on the screen, with nothing above them. *page: what is on top */
@@ -77,23 +91,23 @@ static void scene_now(RowScene *s)
     s->focus = atomic_load(&focus) ? 1u : 0u;
     copy_text(s->label, sizeof s->label, label);
     copy_text(s->name, sizeof s->name, names[i]);
-    if (!atomic_load(&busy)) return;
-    uint32_t at = 0u;
-    while (s->name[at]) ++at;
-    if (at + 4u < sizeof s->name) memcpy(s->name + at, " ...", 4u);
+    const uint64_t since = atomic_load(&busy_since);
+    s->busy = atomic_load(&busy) && since && (fw_ticks() - since) * 1000u / fw_rate() >= DOTS_MS ? 1u : 0u;
 }
-static void clear(const DsLayer *l, const RowScene *s)
+/* the camera may have copied a buffer that still had an earlier picture of the row */
+static void redraw(const DsLayer *l, const RowScene *from, const RowScene *to)
 {
-    row_erase(l, s);
-    /* the camera may have copied a buffer that still had an earlier picture of the row */
-    for (uint32_t i = 0u; i < OLD; ++i) if (memcmp(&old[i], s, sizeof *s)) row_erase(l, &old[i]);
+    const RowScene *was[ROW_OLD] = {from};
+    _Static_assert(OLD + 1u == ROW_OLD, "all of them");
+    for (uint32_t i = 0u; i < OLD; ++i) was[i + 1u] = &old[i];
+    row_change(l, was, ROW_OLD, to);
 }
 /* now: the layer in use, if it is known. Buffers of the other screen are left alone: the memory may be its by now. */
 static void clear_all(const DsLayer *now)
 {
     for (uint32_t i = 0u; i < BUFFERS; ++i) {
         if (!buffers[i].scene.shown) continue;
-        if (!now || now->alpha_stride == buffers[i].layer.alpha_stride) clear(&buffers[i].layer, &buffers[i].scene);
+        if (!now || now->alpha_stride == buffers[i].layer.alpha_stride) redraw(&buffers[i].layer, &buffers[i].scene, 0);
         buffers[i].scene.shown = 0u;
     }
     atomic_store(&painted, 0u);
@@ -123,26 +137,29 @@ static void refresh(uint64_t unit, int finished)
     }
     if (at == BUFFERS) { clear_all(&l); at = 0u; }
     if (!finished && buffers[at].scene.shown && !memcmp(&buffers[at].scene, &s, sizeof s)) return;
-    if (buffers[at].scene.shown) clear(&l, &buffers[at].scene);
+    /* what was there becomes what is wanted, pixel by pixel, also where the camera has copied an earlier picture */
+    redraw(&l, buffers[at].scene.shown ? &buffers[at].scene : 0, &s);
     buffers[at].layer = l;
     buffers[at].scene = s;
     atomic_store(&painted, 1u);
-    row_paint(&l, &s);
 }
 void fx_z502_imenu_row_layer(uint64_t unit)
 {
     if (!atomic_load(&total) && !atomic_load(&painted)) return;
-    if (!try_lock()) { atomic_store(&again, 1u); return; }
-    refresh(unit, 1);
-    unlock();
+    const uint64_t from = fx_z502_boot_report_now();
+    if (wait_lock()) { refresh(unit, 1); unlock(); }
+    else atomic_store(&again, 1u);
+    fx_z502_boot_report_span(SPAN_LAYER, from);
 }
 void fx_z502_imenu_row_tick(void)
 {
     if (!atomic_load(&total) && !atomic_load(&painted)) return;
+    const uint64_t from = fx_z502_boot_report_now();
     if (try_lock()) {
         refresh(0u, atomic_exchange(&again, 0u) != 0u);
         unlock();
     }
+    fx_z502_boot_report_span(SPAN_TICK, from);
     if (atomic_load(&focus) && (!grid_open() || !atomic_load(&painted))) atomic_store(&focus, 0u);
 }
 
@@ -210,6 +227,7 @@ uint32_t fx_z502_imenu_key(uint32_t state, uint32_t key, uint16_t *result)
 {
     if (!state && result && atomic_load(&total) && fx_z63_port_master_on() && grid_open()) {
         const uint32_t next = row_key(key);
+        if (next) fx_z502_boot_report_span(SPAN_KEY, fx_z502_boot_report_now());
         if (next) { *result = (uint16_t)next; return 1u; }
     }
     return STOCK(Z502_IMENU_KEY_FN, uint32_t (*)(uint32_t, uint32_t, uint16_t *))(state, key, result);
@@ -326,7 +344,10 @@ static FxResult ask(const FxServiceRequest *q, FxServiceReply *a)
         if (i != v.active) (void)atomic_compare_exchange_strong(&item, &i, v.active);
         if (v.active) atomic_store(&last_on, v.active);
     }
-    atomic_store(&busy, v.busy || (out.flags & FX_IMENU_ROW_CHOSEN && out.item != v.active) ? 1u : 0u);
+    const uint32_t is_busy = v.busy || (out.flags & FX_IMENU_ROW_CHOSEN && out.item != v.active) ? 1u : 0u;
+    if (!is_busy) atomic_store(&busy_since, 0u);
+    else if (!atomic_load(&busy)) atomic_store(&busy_since, fw_ticks());
+    atomic_store(&busy, is_busy);
     out.steps = atomic_load(&steps);
     memcpy(a->data, &out, sizeof out);
     a->bytes = sizeof out;
@@ -339,7 +360,7 @@ static FxResult call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest
         fw_route(Z502_IMENU_DRAW_SITE, Z502_IMENU_DRAW_STOCK) != FW_ROUTE_READY ||
         fw_route(Z63_LAYER_SWITCH_SITE, Z63_LAYER_SWITCH_STOCK) != FW_ROUTE_READY) return FX_CAPABILITY;
     if (op == FX_IMENU_ROW_LIST) return take_list(q);
-    if (op == FX_IMENU_ROW_ASK) return ask(q, a);
+    if (op == FX_IMENU_ROW_ASK) { fx_z502_boot_report_asked(); return ask(q, a); }
     if (op != FX_IMENU_ROW_HIDE || q->bytes) return FX_ARGUMENT;
     forget();
     return FX_OK;

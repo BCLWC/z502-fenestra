@@ -5,7 +5,9 @@
  * before the plugins are loaded and then a few times, always the whole file. Nothing else waits for it.
  *
  * FENESTRA\TASK_nnn.BIN, with the same number: written when a menu is open and nothing in it has changed for a while.
- * Either nobody touches the camera, or it hangs; then the file says where every task of the firmware stands. */
+ * Or when live view has stopped without a menu, as it does when the camera goes to sleep, for playback and in a hang.
+ * Either nobody touches the camera, or it hangs; then the file says where every task of the firmware stands. A plugin's
+ * task writes it too, when the loader task has stood still for some seconds. */
 #include "z63_features.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
@@ -15,11 +17,12 @@
 
 extern int fx_card_port_card_mounted(void);
 
-enum { TEXT = 12288u, FILES = 100u, SCREENS = 16u, KEEP = 1100u /* for the last lines */ };
+enum { TEXT = 24576u, FILES = 100u, SCREENS = 16u, KEEP = 1100u /* for the last lines */ };
 static char text[TEXT];
 static uint32_t used, parts, file, named, lowest = UINT32_MAX, faults, looked;
 static uint64_t loaded_at, sampled_at;
-static _Atomic uint32_t row_seen[ROW_SEEN], screen_at;
+static _Atomic uint32_t row_seen[ROW_SEEN], screen_at, asked;
+static _Atomic uint32_t live_pictures, live_grade, live_groups, live_full;
 static _Atomic uint64_t screens[SCREENS];           /* the last ones, each only when it is another than before */
 
 void fx_z502_boot_report_row(uint32_t what, uint32_t value) { if (what < ROW_SEEN) atomic_store(&row_seen[what], value); }
@@ -32,6 +35,73 @@ void fx_z502_boot_report_screen(uint32_t state, uint32_t screen, uint32_t shooti
     const uint32_t n = atomic_load(&screen_at);
     if (n && atomic_load(&screens[(n - 1u) % SCREENS]) == v) return;
     atomic_store(&screens[atomic_fetch_add(&screen_at, 1u) % SCREENS], v);
+}
+
+/* ---- the last seconds before live view stopped ----
+ * Tenths of a second in a ring: the pictures of each, and how long what of ours ran. When no picture has come for a while
+ * nothing is added any more, until the next picture. Several tasks write; a lost count now and then does no harm. */
+enum { SLOTS = 40u, OWNERS = 16u, WAITS_MS = 400u };
+typedef struct {
+    uint64_t tenth;
+    uint32_t pictures, gap, count[SPANS], sum[SPANS], most[SPANS], module[OWNERS], service[OWNERS];     /* microseconds */
+} Slot;
+static Slot slots[SLOTS];
+static _Atomic uint64_t picture_at, key_at;
+/* the last changes of the LUT in the picture: when, and the last key in the row before it */
+enum { CHANGES = 8u };
+static struct { uint64_t key, at; uint32_t grade; } changes[CHANGES];
+static _Atomic uint32_t change_at;
+
+uint64_t fx_z502_boot_report_now(void) { return fx_load_ticks_now(); }
+static uint32_t micro(uint64_t ticks) { return (uint32_t)(ticks * 1000000u / fx_load_frq_hz()); }
+static Slot *slot_now(uint64_t now, int picture)
+{
+    const uint64_t hz = fx_load_frq_hz(), last = atomic_load(&picture_at);
+    if (!hz || (!picture && (!last || (now > last && now - last > hz * WAITS_MS / 1000u)))) return 0;
+    const uint64_t tenth = now / (hz / 10u);
+    Slot *s = &slots[tenth % SLOTS];
+    if (s->tenth != tenth) { memset(s, 0, sizeof *s); s->tenth = tenth; }
+    return s;
+}
+void fx_z502_boot_report_span(uint32_t what, uint64_t from)
+{
+    const uint64_t now = fx_load_ticks_now();
+    if (what == SPAN_KEY) atomic_store(&key_at, now);
+    Slot *s = what < SPANS ? slot_now(now, 0) : 0;
+    if (!s) return;
+    const uint32_t us = micro(now - from);
+    ++s->count[what];
+    s->sum[what] += us;
+    if (us > s->most[what]) s->most[what] = us;
+}
+/* in place of the empty one in common/port_module_worker.c */
+void fx_port_worker_watch(uint32_t owner, uint64_t from, uint64_t called, uint64_t to);
+void fx_port_worker_watch(uint32_t owner, uint64_t from, uint64_t called, uint64_t to)
+{
+    Slot *s = owner && owner <= OWNERS ? slot_now(to, 0) : 0;
+    if (!s) return;
+    s->module[owner - 1u] += micro(called - from);
+    s->service[owner - 1u] += micro(to - called);
+}
+
+void fx_z502_boot_report_live(uint32_t grade, uint32_t groups, uint32_t everything)
+{
+    const uint64_t now = fx_load_ticks_now(), last = atomic_exchange(&picture_at, now);
+    Slot *s = slot_now(now, 1);
+    if (s) {
+        ++s->pictures;
+        if (last && micro(now - last) > s->gap) s->gap = micro(now - last);
+    }
+    if (atomic_exchange(&live_grade, grade) != grade) {
+        const uint32_t i = atomic_load(&change_at);
+        changes[i % CHANGES].key = atomic_load(&key_at);
+        changes[i % CHANGES].at = now;
+        changes[i % CHANGES].grade = grade;
+        atomic_store(&change_at, i + 1u);
+    }
+    if (groups) atomic_fetch_add(&live_groups, groups);
+    if (everything) atomic_fetch_add(&live_full, 1u);
+    atomic_fetch_add(&live_pictures, 1u);
 }
 
 /* ---- text ---- */
@@ -82,11 +152,12 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
     put(t->reserved ? ") from BOOTPKG" : ") from folder");
     number(", found ", t->modules_enumerated); number(", accepted ", t->modules_accepted); number(", tried ", count);
     put("\n");
+    uint32_t fine = 0u;
     for (uint32_t i = 0u; phase >= 2u && s->workers && i < count && i < s->capacity && used < TEXT - KEEP; ++i) {
         const FxPortModuleWorker *w = s->workers[i];
         const FxPlatformOwner *o = s->owners[i];
-        number("  ", i); put(" ");
         if (!w) {
+            number("  ", i); put(" ");
             put("NOT STARTED");
             if (o) { const uint32_t e = atomic_load(&o->first_error); number(", error ", e); put(" ("); put(why(e)); put(")"); }
             else put(t->modules_accepted < t->modules_enumerated ? " (refused or no memory)" : " (no memory)");
@@ -94,14 +165,17 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
             continue;
         }
         const uint32_t p = fx_port_worker_phase(w), e = fx_port_worker_error(w);
+        if (parts > 2u && p == FX_PORT_WORKER_ACTIVE && !e && (!o || !atomic_load(&o->first_error))) { ++fine; continue; }
+        number("  ", i); put(" ");
         const char *id = fx_port_worker_identity(w);
         put(id ? id : "?"); put(": "); put(p < sizeof phases / sizeof *phases ? phases[p] : "?");
         number(", error ", e); put(" ("); put(why(e)); put(")");
         if (o) { number(", owner ", atomic_load(&o->phase)); number("/", atomic_load(&o->first_error)); }
         put("\n");
     }
-    put("menu:");
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS && used < TEXT - KEEP; ++i) {
+    if (fine) { number("  active, no error: ", fine); put("\n"); }
+    if (parts <= 3u) put("menu:");
+    for (uint32_t i = 0u; parts <= 3u && i < Z63_MENU2_SLOTS && used < TEXT - KEEP; ++i) {
         const FxZ63Menu2Slot *m = &fs->menu2.slots[i];
         if (!m->in_use) continue;
         char id[FX_Z63_MENU2_ID_BYTES + 1u];
@@ -114,6 +188,14 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
     put("\ni menu row:");
     for (uint32_t i = 0u; i < ROW_SEEN; ++i)
         number(names[i], atomic_load(&row_seen[i]));
+    number("\nlive view: pictures ", atomic_load(&live_pictures)); number(", grade ", atomic_load(&live_grade));
+    number(", table groups asked for ", atomic_load(&live_groups)); number(", all tables by the camera ", atomic_load(&live_full));
+    const uint32_t last = atomic_load(&change_at);
+    if (last) put("\nLUT changes (grade: at, after the last key, ms):");
+    for (uint32_t i = last > CHANGES ? last - CHANGES : 0u; i < last; ++i) {
+        const uint64_t key = changes[i % CHANGES].key, to = changes[i % CHANGES].at;
+        number(" ", changes[i % CHANGES].grade); number(": ", to * 1000u / hz); number(" ", key && to > key ? (to - key) * 1000u / hz : 0u);
+    }
     const uint32_t n = atomic_load(&screen_at);
     put("\nscreens (state/screen/shooting/page/i menu):");
     for (uint32_t i = n > SCREENS ? n - SCREENS : 0u; i < n; ++i) {
@@ -121,6 +203,31 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
         number(" ", v >> 56 & 127u); hex("/", v >> 32 & 65535u); number("/", v >> 48 & 255u); hex("/", (uint32_t)v >> 1); number("/", v & 1u);
     }
     put("\n");
+}
+
+static void milli(const char *name, uint32_t us) { number(name, us / 1000u); number(".", us / 100u % 10u); }
+/* one line for each tenth of a second, times in milliseconds */
+static void last_seconds(uint64_t hz)
+{
+    static const char *const names[SPANS] = {" shown ", " tick ", " key ", " grid/HUD "};
+    const uint64_t last = atomic_load(&picture_at), end = last / (hz / 10u);
+    number("the last picture came at ", last * 1000u / hz);
+    put(" ms. Each tenth of a second: pictures and longest wait for one; the row: times, sum, longest;\n"
+        "plugins (number:own work+work of the camera for it), from 1 ms:\n");
+    for (uint64_t t = end > SLOTS - 6u ? end - (SLOTS - 6u) : 0u; t < end + 5u && used < TEXT - KEEP; ++t) {
+        const Slot s = slots[t % SLOTS];
+        if (s.tenth != t) continue;
+        number(" ", t); number(": ", s.pictures); milli(" ", s.gap);
+        for (uint32_t i = 0u; i < SPANS; ++i) {
+            if (!s.count[i]) continue;
+            number(names[i], s.count[i]); milli("/", s.sum[i]); milli("/", s.most[i]);
+        }
+        for (uint32_t i = 0u; i < OWNERS; ++i) {
+            if (s.module[i] + s.service[i] < 1000u) continue;
+            number(" ", i); milli(":", s.module[i]); milli("+", s.service[i]);
+        }
+        put("\n");
+    }
 }
 
 /* ---- file ---- */
@@ -158,7 +265,7 @@ static void save(void)
 #define KERNEL_END ((uint64_t)Z502_TASKS_KERNEL_END)
 #define BLOCKS ((uint64_t)Z502_TASKS_BLOCKS)
 #define BLOCK_MARK ((uint64_t)Z502_TASKS_MARK)      /* in the first one */
-enum { BLOCK = 0x78u, TASKS = 309u, PIECE = 16384u, STILL_S = 12u, DUMPS = 12u, PAGE_BYTES = 0x60u };
+enum { BLOCK = 0x78u, TASKS = 309u, PIECE = 16384u, STILL_S = 5u, DUMPS = 20u, HALT_S = 3u, HALTS = 20u, ASKED = 90u, PAGE_BYTES = 0x60u };
 typedef struct { uint64_t at; uint32_t bytes, none; } Piece;           /* what follows it, and where that was */
 typedef struct { uint8_t *data; uint32_t used, failed; int32_t fd; } Out;
 
@@ -234,6 +341,17 @@ static void save_tasks(const uint64_t *page, uint32_t pages, uint64_t seconds)
     }
     fx_port_release(o.data);
 }
+/* A plugin's task, often. The loader task takes the count back each time: if it stands still, nothing else
+ * would say where. The card may be what it waits for; then this task waits as well, and there is no file. */
+void fx_z502_boot_report_asked(void)
+{
+    static uint64_t counted;
+    uint64_t page[8], sum;
+    const uint64_t hz = fx_load_frq_hz(), now = fx_load_ticks_now();
+    if (!hz || !loaded_at || !named || now - counted < hz / 20u) return;    /* the clock goes on while the camera sleeps, the count does not */
+    counted = now;
+    if (atomic_fetch_add(&asked, 1u) == ASKED) save_tasks(page, menu_pages(page, &sum), now / hz);
+}
 /* Once a second. 1: the file was written */
 static int watch_menu(uint64_t now, uint64_t hz)
 {
@@ -249,14 +367,29 @@ static int watch_menu(uint64_t now, uint64_t hz)
     return 1;
 }
 
+static int watch_live(uint64_t now, uint64_t hz)
+{
+    static uint64_t since;
+    static uint32_t before, halts, done;
+    uint64_t page[8], sum;
+    const uint32_t n = atomic_load(&live_pictures);
+    if (n != before) { before = n; since = now; done = 0u; return 0; }
+    if (!n || done || halts >= HALTS || now - since < HALT_S * hz || menu_pages(page, &sum)) return 0;
+    done = 1u;
+    ++halts;
+    save_tasks(page, 0u, now / hz);
+    return 1;
+}
+
 /* The loader task, before it does anything else in this pass; not while the camera is being switched off. */
 void fx_z502_boot_report_tick(FxPortState *s)
 {
-    static const uint16_t at[] = {5u, 20u, 60u, 120u, 240u, 480u};        /* seconds after the plugins were loaded */
+    static const uint16_t at[] = {1u, 2u, 3u, 5u, 8u, 12u, 20u, 60u, 120u, 240u, 480u};        /* seconds after the plugins were loaded */
     static uint32_t next;
     FxZ63FeatureState *fs = fx_z63_fs(s);
     const uint64_t hz = fx_load_frq_hz(), now = fx_load_ticks_now();
-    if (!fs || !hz || !fx_card_port_card_mounted() || used >= TEXT - KEEP) return;
+    atomic_store(&asked, 0u);
+    if (!fs || !hz || !fx_card_port_card_mounted()) return;
     if (!parts) {
         put("Fenestra boot report 1, " FX_PORT_VERSION_STR "\n");
         part(s, fs, hz, atomic_load(&s->phase) ? "first look, plugins are loading already" : "before the plugins");
@@ -279,12 +412,14 @@ void fx_z502_boot_report_tick(FxPortState *s)
         failed += s->workers[i] && fx_port_worker_phase(s->workers[i]) == FX_PORT_WORKER_FAULT;
     const uint32_t row = !looked && atomic_load(&row_seen[ROW_HITS]) + atomic_load(&row_seen[ROW_MISSES]);
     const char *when = 0;
-    if (watch_menu(now, hz)) when = "a menu has not changed for 12 s: TASK_nnn.BIN";
-    else
-    if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
+    int stopped = 0;
+    if (watch_menu(now, hz)) when = "a menu has not changed for 5 s: TASK_nnn.BIN";
+    else if ((stopped = watch_live(now, hz)) != 0) when = "live view has stopped: TASK_nnn.BIN";
+    else if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
     else if (row) { looked = 1u; when = "i menu opened"; }
     else if (next < sizeof at / sizeof *at && now - loaded_at >= at[next] * hz) { ++next; when = "later"; }
-    if (!when) return;
+    if (!when || used >= TEXT - KEEP) return;           /* the text is full, the task file is still written */
     part(s, fs, hz, when);
+    if (stopped) last_seconds(hz);
     save();
 }
