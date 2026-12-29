@@ -26,6 +26,10 @@ enum {
     FX_Z502_FDBG_FS_WRITE_COMMIT = 26u,
     FX_Z502_FDBG_FS_WRITE_ABORT  = 27u,
     FX_Z502_FDBG_FS_DELETE       = 28u,
+    FX_Z502_FDBG_HOT_RELOAD      = 30u,
+    FX_Z502_FDBG_HOT_STATUS      = 31u,
+    FX_Z502_FDBG_HOT_LIST        = 32u,
+    FX_Z502_FDBG_HOT_UNLOAD      = 33u,
 };
 
 enum {
@@ -81,6 +85,11 @@ typedef struct {
     int (*dev_mode_on)(void *ctx);
     int (*card_mounted)(void *ctx);
     uint32_t (*payload_limit)(void *ctx);
+    uint32_t (*hot_request)(void *ctx, uint32_t mode, const char *target_name);
+    void (*hot_status)(void *ctx, uint32_t *state, uint32_t *result,
+                       uint32_t *updated, uint32_t *failed, uint32_t *skipped);
+    uint32_t (*hot_list)(void *ctx, uint32_t offset, uint8_t *out, uint32_t out_cap,
+                         uint32_t *out_count, uint32_t *has_more);
 } Z502FdbgIO;
 
 void z502_fdbg_init(Z502FdbgState *st);

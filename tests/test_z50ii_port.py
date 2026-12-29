@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 16)
+        self.assertEqual(len(files), 18)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -309,6 +309,21 @@ class Z50IIPortContractTests(unittest.TestCase):
             subprocess.run(cmd, check=True)
             res = subprocess.run([str(bin_path)], capture_output=True, text=True, check=True)
             self.assertIn('z50ii_fdbg_host PASS', res.stdout)
+
+    def test_hot_reload_state_machine(self) -> None:
+        cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('host C compiler required')
+        with tempfile.TemporaryDirectory(prefix='fx-z502-hot-') as td:
+            bin_path = Path(td) / 'z50ii_hot_reload_host'
+            cmd = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DFX_Z502_HOT_HOST_ONLY',
+                   '-I', str(ROOT / 'include'),
+                   str(ROOT / 'tests' / 'z50ii_hot_reload_host.c'),
+                   str(ROOT / 'src' / 'platform' / 'z50ii_c103' / 'z502_hot_reload.c'),
+                   '-o', str(bin_path)]
+            subprocess.run(cmd, check=True)
+            res = subprocess.run([str(bin_path)], capture_output=True, text=True, check=True)
+            self.assertIn('z50ii_hot_reload_host PASS', res.stdout)
 
     def test_rec_beep_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)

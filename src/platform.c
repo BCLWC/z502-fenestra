@@ -1,4 +1,6 @@
 #include "internal/platform_internal.h"
+#include "internal/native_resources_internal.h"
+#include "fenestra_platform_native.h"
 #include "fenestra_extensions.h"
 
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ && !defined(FX_FREESTANDING)
@@ -439,6 +441,40 @@ FxResult fx_platform_stop(FxPlatformOwner *s, uint32_t panic) {
     if (atomic_compare_exchange_strong(&s->phase, &phase, FX_OWNER_QUIESCED) || phase == FX_OWNER_QUIESCED)
         return FX_OK;
     return FX_STATE;
+}
+int fx_platform_reclaimable(const FxPlatformOwner *s) {
+    if (!s || !s->platform || !s->ui) return 0;
+    const FxOwnerUi *ui = s->ui;
+    const FxResState *res = (const FxResState *)s->native_resources;
+    if (res && (res->revoked || res->buffer.used || res->file.used || res->event.used || res->mapping.used))
+        return 0;
+    if (atomic_load(&s->phase) != FX_OWNER_QUIESCED || s->binding_count || s->bindings.active ||
+        atomic_load(&s->binding_lock) || atomic_load(&s->first_error) || s->nor_auto_cookie ||
+        atomic_load(&s->extensions) || atomic_load(&s->provider_contexts) ||
+        s->capacity_watches || atomic_load(&s->native_ui) || atomic_load(&s->ui_documents) ||
+        ui->ui_controls || ui->event_count || atomic_load(&ui->ui_references) ||
+        atomic_load(&ui->ui_page_references))
+        return 0;
+    return 1;
+}
+FxResult fx_platform_reopen(FxPlatformOwner *s, uint32_t generation) {
+    if (!s || !s->platform || !s->ui || !generation || generation <= s->generation) return FX_ARGUMENT;
+    if (!fx_platform_reclaimable(s) || !fxi_ui_try_lock(s)) return FX_BUSY;
+    FxOwnerUi *ui = s->ui;
+    ui->control_count = ui->ui_root_index = ui->ui_live_top_level = ui->ui_visible_count = 0u;
+    memset(ui->controls, 0, sizeof(ui->controls));
+    s->kind = FX_MODULE_EXTENSION;
+    s->generation = generation;
+    s->module_image = 0;
+    s->module_bytes = s->module_segment_count = s->module_entry_abi = 0u;
+    s->next_token = s->configured = 0u;
+    atomic_store(&s->wake_callback, 0u);
+    atomic_store(&s->tick_subscriptions, 0u);
+    atomic_store(&s->period_ms, 0u);
+    atomic_store(&s->budget_ms, 0u);
+    atomic_store_explicit(&s->phase, FX_OWNER_RUNNING, memory_order_release);
+    fxi_ui_unlock(s);
+    return FX_OK;
 }
 FxResult fx_platform_notify_locked(FxPlatformOwner *s, uint64_t token, uint32_t event, uint32_t value) {
     if (!s || s->phase != FX_OWNER_RUNNING) return FX_STATE;

@@ -34,6 +34,9 @@ typedef struct {
     int corrupt_readback;
     int fail_write_once;
     int fail_rename_to_target;
+    uint32_t hot_state;
+    uint32_t hot_result;
+    int hot_req_calls;
 } VCtx;
 
 static uint32_t get32(const uint8_t *p) {
@@ -182,10 +185,21 @@ static int v_dev(void *ctx) { return ((VCtx *)ctx)->dev_mode; }
 static int v_mounted(void *ctx) { return ((VCtx *)ctx)->mounted; }
 static uint32_t v_limit(void *ctx) { return ((VCtx *)ctx)->payload_limit; }
 
+static uint32_t v_hot_req(void *ctx, uint32_t mode, const char *target) {
+    (void)mode; (void)target;
+    ++((VCtx *)ctx)->hot_req_calls;
+    return 0u;
+}
+static void v_hot_stat(void *ctx, uint32_t *hs, uint32_t *hr, uint32_t *hu, uint32_t *hf, uint32_t *hsk) {
+    VCtx *v = ctx;
+    *hs = v->hot_state; *hr = v->hot_result; *hu = 0u; *hf = 0u; *hsk = 0u;
+}
+
 static Z502FdbgIO make_io(void) {
     return (Z502FdbgIO){
         v_open, v_read, v_write, v_close, v_unlink, v_rename,
-        v_dir_open, v_dir_next, v_dir_close, v_drive, v_dev, v_mounted, v_limit
+        v_dir_open, v_dir_next, v_dir_close, v_drive, v_dev, v_mounted, v_limit,
+        v_hot_req, v_hot_stat, 0
     };
 }
 
@@ -363,6 +377,29 @@ int main(void) {
         if (!a1) break;
     }
     assert(seen_total == 3u);
+
+    /* Bidirectional mutex: hot-reload busy blocks FDBG file ops while STATUS/HOT_STATUS stay OK. */
+    v.hot_state = 2u; v.hot_result = 1u;
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_STATUS, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_STATUS, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_READ_BEGIN, 0, 0, "PLUGINS/A.WLM", 13, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_BEGIN, 10, 0, "PLUGINS/A.WLM", 13, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_DELETE, 0, 0, "PLUGINS/A.WLM", 13, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    v.hot_state = 0u; v.hot_result = 0u;
+
+    /* Bidirectional mutex: active FDBG read/write blocks HOT_RELOAD and HOT_UNLOAD. */
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_READ_BEGIN, 0, 0, "PLUGINS/A.WLM", 13, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_RELOAD, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_UNLOAD, 0, 0, "A.WLM", 5, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(v.hot_req_calls == 0);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_READ_END, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_BEGIN, 10, 0, "PLUGINS/C.WLM", 13, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_RELOAD, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_UNLOAD, 0, 0, "A.WLM", 5, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_STATE);
+    assert(v.hot_req_calls == 0);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_WRITE_ABORT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_HOT_RELOAD, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(v.hot_req_calls == 1);
 
     /* Delete TEST.WLM succeeds. */
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_DELETE, 0, 0, target, (uint32_t)strlen(target), out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);

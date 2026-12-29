@@ -12,4 +12,6 @@ const FxPlatform *fx_platform_target(void);
 typedef struct {FxCapacityDomain card,buffers,events,mappings,ui_pages,ui_texts;} FxNativeCapacityDomains;
 struct FxNativeUiSpace;
 FxResult fx_platform_capacity_init(FxCapacityRegistry *,FxNativeCapacityDomains *,FxIndexMemory,FxAllocationObserver,struct FxNativeUiSpace *);
+int fx_platform_reclaimable(const FxPlatformOwner *);
+FxResult fx_platform_reopen(FxPlatformOwner *,uint32_t generation);
 #endif

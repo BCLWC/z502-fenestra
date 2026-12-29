@@ -141,6 +141,7 @@ FxResult fx_port_start_modules(void *context);
 FxResult fx_port_startup_health(void *context);
 FxResult fx_port_startup_stop(void *context, uint32_t ep);
 uint64_t fx_port_startup_token(void *context);
+int fx_port_loader_start_hot_worker(FxPortState *s, uint32_t slot, FxDiscoveredModule *entry);
 
 /* --- Lifecycle, attach, system dispatch (port_lifecycle.c) --- */
 void fx_port_ensure_loader_started(FxPortState *s);

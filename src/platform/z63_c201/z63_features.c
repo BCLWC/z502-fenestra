@@ -5,6 +5,19 @@
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 
+#ifdef FX_CARD_PORT_INPUTS
+extern int fx_card_port_card_mounted(void);
+#endif
+
+static int binding_name_eq(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        if (a[i] != b[i]) return 0;
+        if (!a[i]) return 1;
+    }
+    return 0;
+}
+
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 /* Nikon PrFILE2 on exFAT rejects 0x200 truncate-open (0x301) with 0x80005000
  * after leaving a 0-byte entry; unlink + 0x101 works on both FAT32 and exFAT. */
@@ -26,22 +39,7 @@ static uint32_t z63_card_write_bounced(int32_t fd, const void *src, uint32_t byt
     return fx_port_card_write_bounced(FX_PORT_FN(FX_PORT_CARD_WRITE, FxPortRawCardWriteFn),
                                       fd, src, bytes, done, reserved);
 }
-#endif
 
-#ifdef FX_CARD_PORT_INPUTS
-extern int fx_card_port_card_mounted(void);
-#endif
-
-static int binding_name_eq(const char *a, const char *b) {
-    if (!a || !b) return 0;
-    for (uint32_t i = 0u; i < 64u; ++i) {
-        if (a[i] != b[i]) return 0;
-        if (!a[i]) return 1;
-    }
-    return 0;
-}
-
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
 static void z63_wrap_card_bindings(FxNamedBinding *bindings, uint32_t n) {
     for (uint32_t i = 0u; i < n; ++i) {
         if (binding_name_eq(bindings[i].name, "camera.card.open"))
@@ -82,6 +80,8 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
         {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
 #ifdef FX_Z502_ENGLISH_FALLBACK
         {"camera.video.quality", 2u, FX_Z63_MS_H265_RATE},
+        {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
+        {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
 #else
         {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
 #endif
@@ -96,10 +96,6 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
 #endif
 #ifdef FX_Z502_MS_COLOR_LUT
         {"camera.color.lut", 1u, FX_Z502_MS_COLOR_LUT},
-#endif
-#ifdef FX_Z502_ENGLISH_FALLBACK
-        {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
-        {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
 #endif
     };
     for (uint32_t i = 0u; i < sizeof(k_ms) / sizeof(k_ms[0]); ++i) {
@@ -222,6 +218,7 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_core_svcs_init(fs);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     z502_fdbg_init(&fs->fdbg);
+    z502_hot_init(&fs->hot);
 #endif
     s->feature_state = fs;
     FxStartupService *startup = fx_port_core_startup(s);
@@ -280,6 +277,8 @@ enum { Z63_GATE_RETRY_PASSES = 500 }; /* about 5 s: the loader task sleeps 10 ti
 
 #ifdef Z502_BOOT_REPORT
 void fx_z502_boot_report_tick(FxPortState *s);
+#else
+static inline void fx_z502_boot_report_tick(FxPortState *s) { (void)s; }
 #endif
 
 static void z63_on_loader_tick(FxPortState *s) {
@@ -292,9 +291,7 @@ static void z63_on_loader_tick(FxPortState *s) {
 #endif
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
-#ifdef Z502_BOOT_REPORT
     fx_z502_boot_report_tick(s);
-#endif
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
     }
@@ -335,6 +332,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
         fx_z63_module_services_tick();
     }
+#ifdef FX_Z502_ENGLISH_FALLBACK
+    fx_z502_hot_tick(s);
+#endif
 }
 
 static void z63_on_shutdown_stop(FxPortState *s) {
@@ -348,10 +348,47 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     fx_z502_fdbg_on_revoke(s);
+    fx_z502_hot_abort(s);
 #endif
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 }
+
+#ifdef FX_Z502_ENGLISH_FALLBACK
+static int z502_extra_quiesced(FxPortState *s) {
+    return fx_z502_fdbg_quiesced(s) && fx_z502_hot_quiesced(s);
+}
+Z502FdbgState *fx_z502_fdbg_state(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs ? &fs->fdbg : 0;
+}
+Z502HotReloadState *fx_z502_hot_state(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs ? &fs->hot : 0;
+}
+int fx_z502_dev_mode_on(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
+           atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire);
+}
+int fx_z502_master_on(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return fs && atomic_load_explicit(&fs->gate.master_on, memory_order_acquire);
+}
+int fx_z502_submenu_active(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return 0;
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    return cur && (cur == &fs->own_menu.page || cur == &fs->list_menus[0].page ||
+                   cur == &fs->list_menus[1].page);
+}
+void fx_z502_menu_mark_dirty(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+}
+#endif
 
 const FxPortFeatureHooks fx_z63_feature_hooks = {
     .on_state_init = z63_on_state_init,
@@ -370,6 +407,6 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .on_ptp_tick = fx_z502_fdbg_on_tick,
     .on_ptp_disconnect = fx_z502_fdbg_on_revoke,
     .on_ptp_revoke = fx_z502_fdbg_on_revoke,
-    .extra_quiesced = fx_z502_fdbg_quiesced,
+    .extra_quiesced = z502_extra_quiesced,
 #endif
 };

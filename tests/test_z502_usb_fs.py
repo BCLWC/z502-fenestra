@@ -25,6 +25,10 @@ class FakePtpClient:
         self.io_err_next_read = False
         self.fail_read_end_state = False
         self.last_timeout = None
+        self.hot_plugins = [{'slot': 0, 'file': 'SHUTTR.WLM', 'phase': 2, 'gen': 1, 'flags': 1}]
+        self.hot_state = (0, 0, 0, 0, 0)
+        self.hot_polls = 0
+        self.last_hot_req = None
 
     def query(self, op, frame, *, timeout=None):
         self.last_timeout = timeout
@@ -101,6 +105,27 @@ class FakePtpClient:
                 return reply(8)
             del self.files[key]
             return reply(0)
+        if fop == ufs.OP_HOT_LIST:
+            page = self.hot_plugins[arg0:arg0 + 1]
+            more = 1 if arg0 + len(page) < len(self.hot_plugins) else 0
+            body = b''.join(ufs.HOT_PLUGIN_RECORD.pack(p['file'].encode('ascii'), p['phase'], p['gen'], p['flags'], p['slot']) for p in page)
+            return reply(0, len(page), more, body)
+        if fop == ufs.OP_HOT_RELOAD:
+            self.last_hot_req = ('reload', payload.decode('ascii'))
+            self.hot_polls = 1
+            self.hot_state = (1, 1, 0, 0, 0)
+            return reply(0)
+        if fop == ufs.OP_HOT_UNLOAD:
+            self.last_hot_req = ('unload', payload.decode('ascii'))
+            self.hot_polls = 0
+            self.hot_state = (0, 2, 1, 0, 0)
+            return reply(0)
+        if fop == ufs.OP_HOT_STATUS:
+            if self.hot_polls > 0:
+                self.hot_polls -= 1
+                if self.hot_polls == 0:
+                    self.hot_state = (0, 2, 1, 0, 0)
+            return reply(0, data=ufs.HOT_STATUS_FMT.pack(*self.hot_state))
         return reply(9)
 
 
@@ -141,6 +166,24 @@ class Z502UsbFsTests(unittest.TestCase):
 
         cli.delete_file('PLUGINS/A.WLM')
         self.assertNotIn('PLUGINS/A.WLM', fake.files)
+
+    def test_hot_reload_list_reload_unload(self) -> None:
+        fake = FakePtpClient()
+        fake.hot_plugins.append({'slot': 1, 'file': 'GRID.WLM', 'phase': 2, 'gen': 2, 'flags': 1})
+        cli = ufs.FdbgClient(fake)
+        lst = cli.hot_list()
+        self.assertEqual([p['file'] for p in lst], ['SHUTTR.WLM', 'GRID.WLM'])
+        self.assertEqual(lst[1]['phase'], 'ACTIVE')
+        self.assertTrue(lst[1]['responded'])
+
+        st = cli.hot_reload('GRID.WLM', timeout=5.0)
+        self.assertEqual(fake.last_hot_req, ('reload', 'GRID.WLM'))
+        self.assertEqual(st['result'], 'UPDATED')
+        self.assertEqual(st['updated'], 1)
+
+        st2 = cli.hot_unload('GRID.WLM', timeout=5.0)
+        self.assertEqual(fake.last_hot_req, ('unload', 'GRID.WLM'))
+        self.assertEqual(st2['result'], 'UPDATED')
 
     def test_collect_sync_items(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -242,6 +285,50 @@ class Z502UsbFsTests(unittest.TestCase):
                         self.assertEqual(read_calls[0][0], 0x81)
                         t.close()
                         self.assertEqual(seen_ops[-1], 0x1003)
+
+    def test_cli_hot_exit_codes_and_extension_check(self) -> None:
+        class DummyTransport:
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+
+        class DummyPtp:
+            payload_limit = 16384
+            def __init__(self, transport, timeout=5.0): pass
+            def hello(self): return {'payload_limit': 16384, 'capabilities': 835}
+
+        def make_fake_fdbg(result_name):
+            class DummyFdbg:
+                def __init__(self, ptp, timeout=15.0): pass
+                def write_file(self, remote, data):
+                    return {'bytes': len(data), 'crc32': '00000000', 'sha256': '00'}
+                def hot_reload(self, target, timeout=20.0):
+                    return {'state': 'IDLE', 'result': result_name, 'updated': 1 if result_name == 'UPDATED' else 0}
+                def hot_unload(self, target, timeout=20.0):
+                    return {'state': 'IDLE', 'result': result_name, 'updated': 1 if result_name == 'UPDATED' else 0}
+            return DummyFdbg
+
+        with tempfile.TemporaryDirectory() as td:
+            wlm = Path(td) / 'TEST.WLM'
+            wlm.write_bytes(b'abc')
+            bad = Path(td) / 'BAD.EXE'
+            bad.write_bytes(b'abc')
+            with patch.object(ufs, 'open_native_transport', return_value=DummyTransport()), \
+                 patch.object(ufs, 'Client', DummyPtp):
+                with patch.object(ufs, 'FdbgClient', make_fake_fdbg('UPDATED')):
+                    ufs.run_cli(['reload', 'TEST.WLM'])
+                    ufs.run_cli(['unload', 'TEST.WLM'])
+                    ufs.run_cli(['hot-put', str(wlm)])
+                with patch.object(ufs, 'FdbgClient', make_fake_fdbg('NO_CHANGE')):
+                    ufs.run_cli(['reload', ''])
+                for bad_res in ('FAILED', 'NEED_REBOOT'):
+                    with patch.object(ufs, 'FdbgClient', make_fake_fdbg(bad_res)):
+                        for args in (['reload', 'TEST.WLM'], ['unload', 'TEST.WLM'], ['hot-put', str(wlm)]):
+                            with self.assertRaises(SystemExit) as ctx:
+                                ufs.run_cli(args)
+                            self.assertEqual(ctx.exception.code, 2)
+                with patch.object(ufs, 'FdbgClient', make_fake_fdbg('UPDATED')):
+                    with self.assertRaises(SystemExit):
+                        ufs.run_cli(['hot-put', str(bad)])
 
 
 if __name__ == '__main__':

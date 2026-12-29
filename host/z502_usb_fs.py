@@ -35,6 +35,22 @@ OP_FS_WRITE_CHUNK = 25
 OP_FS_WRITE_COMMIT = 26
 OP_FS_WRITE_ABORT = 27
 OP_FS_DELETE = 28
+OP_HOT_RELOAD = 30
+OP_HOT_STATUS = 31
+OP_HOT_LIST = 32
+OP_HOT_UNLOAD = 33
+
+HOT_PLUGIN_RECORD = struct.Struct('<48sIIII')
+HOT_STATUS_FMT = struct.Struct('<5I')
+HOT_STATE_NAMES = {0: 'IDLE', 1: 'SCAN', 2: 'STOPPING', 3: 'WAIT_READY'}
+HOT_RESULT_NAMES = {
+    0: 'NONE', 1: 'RUNNING', 2: 'UPDATED', 3: 'NO_CHANGE',
+    4: 'BUSY_STATE', 5: 'BUSY_MENU', 6: 'FAILED', 7: 'NEED_REBOOT', 8: 'NOT_FOUND',
+}
+WORKER_PHASE_NAMES = {
+    0: 'EMPTY', 1: 'LOADING', 2: 'ACTIVE', 3: 'STOPPING',
+    4: 'QUIESCED', 5: 'FAULT', 6: 'FINISHED',
+}
 
 ERR_NAMES = {
     0: 'OK',
@@ -183,6 +199,56 @@ class FdbgClient:
         self.call(OP_FS_DELETE, 0, 0, remote.encode('ascii'))
         return {'deleted': remote}
 
+    def hot_list(self):
+        plugins = []
+        offset = 0
+        while True:
+            count, has_more, data = self.call(OP_HOT_LIST, offset, 0)
+            if len(data) != count * HOT_PLUGIN_RECORD.size:
+                raise ValueError('unexpected HOT_LIST payload size')
+            for i in range(count):
+                raw_name, phase, gen, flags, slot = HOT_PLUGIN_RECORD.unpack_from(data, i * HOT_PLUGIN_RECORD.size)
+                name = raw_name.split(b'\0', 1)[0].decode('ascii', errors='replace')
+                plugins.append({
+                    'slot': slot, 'file': name,
+                    'phase': WORKER_PHASE_NAMES.get(phase, f'PHASE_{phase}'),
+                    'phase_code': phase, 'generation': gen,
+                    'responded': bool(flags & 1), 'resident': bool(flags & 2),
+                })
+            if not has_more or count == 0:
+                break
+            offset += count
+        return plugins
+
+    def hot_status(self):
+        _, _, data = self.call(OP_HOT_STATUS)
+        if len(data) != HOT_STATUS_FMT.size:
+            raise ValueError('unexpected HOT_STATUS payload size')
+        st, res, upd, fail, skip = HOT_STATUS_FMT.unpack(data)
+        return {
+            'state': HOT_STATE_NAMES.get(st, f'STATE_{st}'), 'state_code': st,
+            'result': HOT_RESULT_NAMES.get(res, f'RESULT_{res}'), 'result_code': res,
+            'updated': upd, 'failed': fail, 'skipped': skip,
+        }
+
+    def wait_hot_idle(self, timeout=20.0):
+        deadline = time.monotonic() + timeout
+        while True:
+            st = self.hot_status()
+            if st['state_code'] == 0 and st['result_code'] != 1:
+                return st
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'hot-reload did not finish within {timeout}s (last={st})')
+            time.sleep(0.08)
+
+    def hot_reload(self, target='', *, wait=True, timeout=20.0):
+        self.call(OP_HOT_RELOAD, 0, 0, target.encode('ascii'))
+        return self.wait_hot_idle(timeout=timeout) if wait else {'queued': True, 'target': target}
+
+    def hot_unload(self, target, *, wait=True, timeout=20.0):
+        self.call(OP_HOT_UNLOAD, 0, 0, target.encode('ascii'))
+        return self.wait_hot_idle(timeout=timeout) if wait else {'queued': True, 'target': target}
+
 
 def bytes_read_val(v):
     return int(v)
@@ -237,6 +303,14 @@ def run_cli(argv=None):
     p_rm.add_argument('remote')
     p_sync = sub.add_parser('sync-card')
     p_sync.add_argument('fenestra_dir', type=Path)
+    sub.add_parser('plugins')
+    p_rel = sub.add_parser('reload')
+    p_rel.add_argument('target', nargs='?', default='')
+    p_unl = sub.add_parser('unload')
+    p_unl.add_argument('target')
+    p_hput = sub.add_parser('hot-put')
+    p_hput.add_argument('host_path', type=Path)
+    p_hput.add_argument('name', nargs='?', default='')
     args = ap.parse_args(argv)
 
     if args.macos_reclaim:
@@ -285,6 +359,37 @@ def run_cli(argv=None):
                 res.update({'remote': remote_path, 'kbps': round(len(data) / 1024.0 / dt, 1)})
                 results.append(res)
             print(json.dumps({'synced': len(results), 'files': results}, indent=2))
+        elif args.cmd == 'plugins':
+            print(json.dumps(fdbg.hot_list(), indent=2))
+        elif args.cmd == 'reload':
+            hr = fdbg.hot_reload(args.target, timeout=max(20.0, args.timeout_ms / 1000.0))
+            print(json.dumps(hr, indent=2))
+            if hr['result'] not in ('UPDATED', 'NO_CHANGE'):
+                sys.exit(2)
+        elif args.cmd == 'unload':
+            hr = fdbg.hot_unload(args.target, timeout=max(20.0, args.timeout_ms / 1000.0))
+            print(json.dumps(hr, indent=2))
+            if hr['result'] not in ('UPDATED', 'NO_CHANGE'):
+                sys.exit(2)
+        elif args.cmd == 'hot-put':
+            name = args.name or args.host_path.name
+            remote = name if '/' in name or '\\' in name else f'PLUGINS/{name}'
+            base_name = remote.replace('\\', '/').rsplit('/', 1)[-1]
+            if not base_name.upper().endswith('.WLM'):
+                raise SystemExit('error: hot-put target must end with .wlm')
+            data = args.host_path.read_bytes()
+            t0 = time.monotonic()
+            wr = fdbg.write_file(remote, data)
+            dt = max(1e-6, time.monotonic() - t0)
+            wr.update({'host_path': str(args.host_path), 'remote': remote,
+                       'kbps': round(len(data) / 1024.0 / dt, 1)})
+            hr = fdbg.hot_reload(base_name, timeout=max(20.0, args.timeout_ms / 1000.0))
+            out = {'upload': wr, 'reload': hr}
+            if hr['result'] == 'UPDATED':
+                out['note'] = 'if BOOTPKG.BIN is on card, update or remove it for persistence across cold reboot'
+            print(json.dumps(out, indent=2))
+            if hr['result'] not in ('UPDATED', 'NO_CHANGE'):
+                sys.exit(2)
 
 
 if __name__ == '__main__':
