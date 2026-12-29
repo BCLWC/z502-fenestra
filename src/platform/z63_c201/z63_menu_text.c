@@ -222,8 +222,14 @@ static void format_about_port(FxPortState *s, FxZ63FeatureState *fs) {
 #endif
 }
 
+#ifdef Z502_IMENU_KEY_SITE
+extern const uint32_t fx_z502_imenu_title;
+const uint32_t fx_z502_imenu_title = Z63_TEXT_IMENU_ROW;
+#endif
+
 static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                              const uint16_t **text, uint32_t *bytes) {
+    if (off == Z63_TEXT_IMENU_ROW - Z63_TEXT_BASE) return (int)set_out(u"LUT", text, bytes);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     if (li == 2u) {
         if (off == 0u) {
@@ -333,7 +339,9 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                 : (sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
             (void)append_u16(sl->text_buf, 64u, pos, state);
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
-                    sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
+                    sl->control == FX_Z63_MENU2_CONTROL_STATUS ||
+                    sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
+                    sl->control == FX_Z63_MENU2_CONTROL_LIST) &&
                    sl->option_count > 0u && sl->value < sl->option_count) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);

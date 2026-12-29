@@ -14,6 +14,8 @@ const FxZ63ModuleService fx_z502_raw_precapture_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
 void fx_lut_live_tick(void) {}
 void fx_z502_rec_beep_tick(void) {}
+const FxZ63ModuleService fx_z502_imenu_row_service = {0};
+void fx_z502_imenu_row_tick(void) {}
 void fx_z502_h265_tick(void) {}
 void fx_z502_raw_precapture_tick(void) {}
 const FxZ63ModuleService fx_z502_af_models_service = {0};

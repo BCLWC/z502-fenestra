@@ -69,7 +69,7 @@ static void poll(const FxServiceModule *api, uint64_t binding) {
 **控件类型。** 开关（值 0/1，行文字自动加「: 开启/关闭」）、单选（值 = 选项下标，行文字加
 「: 选项文字」，点击轮换）、动作（每次点击一条事件）、只读状态（`option_count` 必须为 1，
 行显示「: 选项文字」，用 `UPDATE` 刷新；不派发事件，录制中仍可看）、
-进入子页（行放在分类页，点击打开你的 `OWN_PAGE` 行）。
+进入子页（行放在分类页，点击打开你的 `OWN_PAGE` 行；页标题用这一行的标题，返回时回到原来的分类页）。
 
 **确定行为。** 标题 ≤ 16 个 UTF-16 单元、说明 ≤ 30、选项 ≤ 12，超出 `FX_ARGUMENT` 不截断；
 缺字形照样注册，DIAG.TXT 的 `menu2_rej` 记一条 `glyph_XXXX`（字符码）；id 与别的 v2 行或 Port 目录重名 `FX_STATE`；槽满 `FX_BUDGET`；
@@ -138,6 +138,8 @@ typedef struct {
 
 `FX_Z63_MENU2_UPDATE` 用 `FxZ63Menu2Update`（148 字节）改 `value/visible/enabled`
 和在用的选项文字；`id`、位置、控件类型、标题和说明注册后不可改，要改就注销再注册。
+菜单开着时，`UPDATE` 和内容有变化的 `LIST_SET` 会让当前页重画（Z50II：约 0.1 秒内，由菜单任务自己完成），
+用户不用按键或重新进入。内容没变时不重画。
 
 ## 4. 操作与事件
 

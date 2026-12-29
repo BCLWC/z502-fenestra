@@ -529,7 +529,8 @@ static void test_busy_slots_keep_rows(void) {
     g_cur_page = 0;
 }
 
-/* List page double buffer: a reused buffer is refreshed in place, never memset. */
+/* List page double buffer: a reused buffer is refreshed in place, never memset.
+ * Each buffer has its own page ID, and Previous/Next lead to the other one. */
 static void test_list_page(void) {
     reset_slots();
     reset_list();
@@ -541,7 +542,7 @@ static void test_list_page(void) {
     g_cur_page = 0;
     int handled = 0;
     FxNativePage *l1 = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
-    assert(handled == 1 && l1 == &g_fs.list_menus[1].page);
+    assert(handled == 1 && l1 == &g_fs.list_menus[0].page);
     assert(l1->identity == ((Z63_PAGE_LIST << 16) | 2u));
     const FxNativeDescriptor *d1 = (const FxNativeDescriptor *)l1->descriptor;
     assert(d1->count == 11u);
@@ -550,7 +551,7 @@ static void test_list_page(void) {
     assert(r1[9].word[6] == Z63_ROW_LIST_BASE + 9u);
     assert(r1[10].word[6] == Z63_ROW_LIST_NEXT);
     uint32_t title = 0u;
-    memcpy(&title, g_fs.list_menus[1].header + 68u, 4u);
+    memcpy(&title, g_fs.list_menus[0].header + 68u, 4u);
     assert(title == Z63_TEXT_M2_BASE);
     set_engine_state(l1);
     l1->selected = 2u; /* row 2 of 11 was focused before paging away */
@@ -562,8 +563,9 @@ static void test_list_page(void) {
     g_fs.menu2.list_page = 1u;
     atomic_store_explicit(&g_fs.list_built, 0u, memory_order_release);
     handled = 0;
-    FxNativePage *l2 = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST, &handled);
-    assert(handled == 1 && l2 == &g_fs.list_menus[0].page && l2 != l1);
+    FxNativePage *l2 = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_LIST_ALT, &handled);
+    assert(handled == 1 && l2 == &g_fs.list_menus[1].page && l2 != l1);
+    assert(l2->identity == ((Z63_PAGE_LIST_ALT << 16) | 2u));
     const FxNativeDescriptor *d2 = (const FxNativeDescriptor *)l2->descriptor;
     assert(d2->count == 3u);
     const FxNativeRow *r2 = (const FxNativeRow *)d2->rows;
@@ -573,10 +575,10 @@ static void test_list_page(void) {
     set_engine_state(l2);
     FxNativePage l2saved;
     snap_page(l2, &l2saved);
-    assert(atomic_load_explicit(&g_fs.list_active, memory_order_acquire) == 0u);
+    assert(atomic_load_explicit(&g_fs.list_active, memory_order_acquire) == 1u);
 
-    /* Back to page 0: engine cleared buffer 1's widget container before reuse;
-     * buffer 1 keeps its engine bytes and opens at the top row. */
+    /* Back to page 0: engine cleared buffer 0's widget container before reuse;
+     * buffer 0 keeps its engine bytes and opens at the top row. */
     l1->unknown[2] = 0u;
     l1saved.unknown[2] = 0u;
     g_cur_page = l2;
@@ -594,7 +596,8 @@ static void test_list_page(void) {
     r1 = (const FxNativeRow *)d1->rows;
     assert(r1[0].word[6] == Z63_ROW_LIST_BASE + 0u);
     assert(r1[10].word[6] == Z63_ROW_LIST_NEXT);
-    assert(atomic_load_explicit(&g_fs.list_active, memory_order_acquire) == 1u);
+    assert(atomic_load_explicit(&g_fs.list_active, memory_order_acquire) == 0u);
+    assert(l1->identity == ((Z63_PAGE_LIST << 16) | 2u));
     /* l2 was not touched by refreshing l1. */
     assert(memcmp(l2, &l2saved, sizeof(l2saved)) == 0);
     /* If BOTH list buffers still have live widget containers (unknown[2]!=0),

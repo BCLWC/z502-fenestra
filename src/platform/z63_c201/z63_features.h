@@ -14,6 +14,7 @@
 #define Z63_PAGE_ABOUT      0x7016u
 #define Z63_PAGE_CAT_ASSIST 0x7017u
 #define Z63_PAGE_CAT_DEBUG  0x7018u
+#define Z63_PAGE_LIST_ALT   0x7019u   /* list_menus[1]; Z63_PAGE_LIST is list_menus[0] */
 
 /* Row IDs for Z6III main menu and About page. */
 #define Z63_ROW_MASTER      0x7e01u
@@ -59,6 +60,7 @@
 #define Z63_TEXT_LIST_NEXT    (Z63_TEXT_BASE + 28u)
 #define Z63_TEXT_CAT_ASSIST   (Z63_TEXT_BASE + 29u)
 #define Z63_TEXT_CAT_DEBUG    (Z63_TEXT_BASE + 30u)
+#define Z63_TEXT_IMENU_ROW    (Z63_TEXT_BASE + 31u) /* title of camera.imenu.row */
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
 #define Z63_TEXT_M2_STRIDE    12u
@@ -144,7 +146,11 @@ typedef struct {
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
+    uint32_t own_title, own_parent; /* text of the SUBPAGE row that opened the own page, and the page it is on */
     _Atomic uint32_t dirty;
+    /* A module changed something that may be on the screen. Only the menu task draws, see fx_z63_menu_repaint(). */
+    _Atomic uint32_t redraw;
+    _Atomic uintptr_t menu_task;
 } FxZ63Menu2State;
 
 typedef struct FxZ63FeatureState {
@@ -267,7 +273,8 @@ enum {
     FX_Z63_MS_PRORES_GRADE,
     FX_Z63_MS_MODULE_MEMORY,
     FX_Z63_MS_DISPLAY_SCENE,
-    FX_Z502_MS_REC_BEEP = 21u
+    FX_Z502_MS_REC_BEEP = 21u,
+    FX_Z502_MS_IMENU_ROW = 22u
 };
 #define FX_Z502_MS_RAW_PRECAPTURE 18u
 #define FX_Z502_MS_AF_MODELS 19u

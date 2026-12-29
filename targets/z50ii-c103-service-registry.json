@@ -186,6 +186,15 @@
       "header": "port_rec_beep.h",
       "status": "active",
       "spec": "targets/z50ii_c103/services/rec_beep.json"
+    },
+    {
+      "slot": 22,
+      "binding": "camera.imenu.row",
+      "version": 1,
+      "symbol": "fx_z502_imenu_row_service",
+      "header": "port_imenu_row.h",
+      "status": "in_progress",
+      "spec": "targets/z50ii_c103/services/imenu_row.json"
     }
   ]
 }
