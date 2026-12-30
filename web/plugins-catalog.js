@@ -127,6 +127,18 @@
       cfg: "PHOTOFX.CFG"
     },
     {
+      id: "isoauto",
+      name: "iso_double",
+      category: "photo",
+      status: "tested",
+      recommended: true,
+      titleZh: "双击 ISO 切换自动 ISO",
+      titleEn: "Double-Press ISO for Auto ISO",
+      descZh: "在拍摄取景界面快速双击机身 ISO 按键，一键开关自动 ISO（支持照片 P/S/A/M 与视频 M 档；长按或配合拨盘保持原厂逻辑）。",
+      descEn: "Quickly double-press the body ISO button on the shooting screen to toggle Auto ISO on/off (Photo P/S/A/M and Movie M; holding ISO + dial stays stock).",
+      cfg: "ISOAUTO.CFG"
+    },
+    {
       id: "uitheme",
       name: "ui_theme",
       category: "system",
