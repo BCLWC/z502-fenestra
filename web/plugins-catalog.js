@@ -34,7 +34,7 @@
       id: "precap",
       name: "precapture",
       category: "photo",
-      status: "tested",
+      status: "verified",
       recommended: true,
       titleZh: "RAW 预拍摄 & 预拍时长扩展（C15 / C30）",
       titleEn: "RAW Pre-Release & Extended Pre-Burst (C15 / C30)",
