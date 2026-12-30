@@ -71,6 +71,17 @@ static uint32_t hot_reload_action(void *p) {
 }
 #endif
 
+#ifdef Z502_LUT_PAIR
+static uint32_t lut_pair_action(void *p) {
+    (void)p; FxPortState *s = fx_port_state(); FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return 1u;
+    atomic_store_explicit(&fs->menu2.menu_task, current_task(), memory_order_release);
+    fx_z502_lut_pair_next();
+    if (fs->cat_built[5]) fx_port_refresh_page(s, &fs->cat_menus[5].page);
+    return 1u;
+}
+#endif
+
 static uint32_t gated_usb_toggle(void *p) {
     FxPortState *s = fx_port_state(); FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire)) return 1u;
@@ -287,6 +298,10 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
 #endif
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 12u, 0x7ff5u, 0u, 1u, (uintptr_t)cat_enable_action, profile.stay};
         entries[n++] = (FxNativeEntry){Z63_TEXT_DEV_MODE, Z63_ROW_DEV_MODE, 0u, 0u, (uintptr_t)dev_mode_toggle_action, profile.stay};
+#ifdef Z502_LUT_PAIR
+        entries[n++] = (FxNativeEntry){Z63_TEXT_LUT_PAIR, Z63_ROW_LUT_PAIR, 0u, 0u, (uintptr_t)lut_pair_action, profile.stay};
+        entries[n++] = (FxNativeEntry){Z63_TEXT_LUT_POWER, Z63_ROW_LUT_POWER, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
+#endif
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 20u, 0x7ff7u, 0u, 1u, (uintptr_t)gated_usb_toggle, profile.stay};
 #ifdef FX_CARD_PORT_INPUTS
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 2u, 0x7ffau, 0u, 1u, (uintptr_t)fx_port_noop, profile.stay};
@@ -485,6 +500,10 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
     if (row_id == Z63_ROW_DEV_MODE) { *enabled = master_on; *handled = 1; return 0u; }
 #ifdef FX_Z502_ENGLISH_FALLBACK
     if (row_id == Z63_ROW_HOT_RELOAD) { *enabled = master_on; *handled = 1; return 0u; }
+#endif
+#ifdef Z502_LUT_PAIR
+    if (row_id == Z63_ROW_LUT_PAIR) { *enabled = master_on; *handled = 1; return 0u; }
+    if (row_id == Z63_ROW_LUT_POWER) { *enabled = 0; *handled = 1; return 0u; }
 #endif
     if (row_id == 0x7ff7u) {
         *enabled = master_on && dev_on && fx_port_menu_ptp_active();

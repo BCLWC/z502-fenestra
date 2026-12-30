@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 21)
+        self.assertEqual(len(files), 25)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -270,6 +270,70 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_color_lut_concurrent_pictures_and_requests(self) -> None:
         self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES,
                           flags=['-DLUT_THREADS', '-pthread'])
+
+    TASKS_DEFINES = ('Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)', 'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)')
+
+    def test_color_lut_with_probe(self) -> None:
+        """The same pictures while the probe measures them: the results have to be the same."""
+        self._run_service('color_lut', bcf._z50ii_color_lut_defines, [*self.COLOR_LUT_SOURCES, 'lut_probe.c'],
+                          flags=['-DZ502_LUT_PROBE=1', *['-D' + item for item in self.TASKS_DEFINES]])
+
+    def test_lut_probe(self) -> None:
+        cc = toolchain.resolve_host_cc()
+        if not cc:
+            self.skipTest("C compiler required")
+        ms = ROOT / 'src/platform/z63_c201/module_services'
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'lut_probe-test'
+            subprocess.run([
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DZ502_LUT_PROBE=1',
+                *['-D' + item for item in self.TASKS_DEFINES], '-Iinclude', '-Isrc', '-I', ms,
+                'tests/z50ii_lut_probe_host.c', ms / 'lut_probe.c', 'src/memory.c', '-o', exe,
+            ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=60)
+
+    def test_color_lut_photos_come_sooner_with_two_cores(self) -> None:
+        self._run_service('color_lut', bcf._z50ii_color_lut_defines, self.COLOR_LUT_SOURCES,
+                          flags=['-DLUT_PAIR_STUB', '-DZ502_LUT_PAIR=1'])
+
+    PAIR_SOURCES = ('core/lut_pair.c', '../../z50ii_c103/z50ii_lut_pair.c', '../../z50ii_c103/z50ii_power_log.c')
+    PAIR_DEFINES = (*TASKS_DEFINES, 'Z502_BATT_MV_ADDR=UINT64_C(0xa03caf3ec)')
+
+    def _run_lut_pair(self, *flags) -> None:
+        cc = toolchain.resolve_host_cc()
+        if not cc:
+            self.skipTest("C compiler required")
+        ms = ROOT / 'src/platform/z63_c201/module_services'
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'lut_pair-test'
+            subprocess.run([
+                cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DZ502_LUT_PAIR=1', *flags,
+                *['-D' + item for item in self.PAIR_DEFINES], '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
+                'tests/z50ii_lut_pair_host.c', ms / 'core/lut_table.c', 'src/platform/z50ii_c103/z50ii_lut_pair.c',
+                'src/platform/z50ii_c103/z50ii_power_log.c',
+                'src/memory.c', '-o', exe,
+            ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=60)
+
+    def test_lut_pair(self) -> None:
+        """A second core for one picture: every byte as with one core."""
+        self._run_lut_pair()
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX threads required')
+    def test_lut_pair_helper_late_stuck_or_wrong(self) -> None:
+        self._run_lut_pair('-DLUT_THREADS', '-pthread')
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX threads required')
+    def test_color_lut_concurrent_with_second_core(self) -> None:
+        """The recipe changes while the second core has a piece of a picture, or hangs with it."""
+        self._run_service('color_lut', bcf._z50ii_color_lut_defines, [*self.COLOR_LUT_SOURCES, *self.PAIR_SOURCES],
+                          flags=['-DLUT_THREADS', '-pthread', '-DZ502_LUT_PAIR=1', '-DLUT_PAIR_PIXELS=1u',
+                                 *['-D' + item for item in self.PAIR_DEFINES]])
+
+    def test_lut_pair_rows_use_only_latin_letters(self) -> None:
+        """The camera's font has no sign for "core" and others: a box is shown instead."""
+        for name in ('z50ii_lut_pair.c', 'z50ii_power_log.c'):
+            (ROOT / 'src/platform/z50ii_c103' / name).read_text(encoding='ascii')
 
     def test_wav_shutter_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)

@@ -355,6 +355,9 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     /* Flush dirty GATE.CFG before slow module stop can consume the shutdown I/O window. */
     if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))
         (void)fx_z63_gate_save_to_card(s);
+#ifdef Z502_LUT_PAIR
+    fx_z502_lut_pair_flush();
+#endif
 #endif
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
 #ifdef FX_Z502_ENGLISH_FALLBACK

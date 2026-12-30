@@ -35,6 +35,8 @@
 #define Z63_ROW_CAT_DEBUG   0x7e0bu
 #define Z63_ROW_HOT_RELOAD  0x7e0cu
 #define Z63_ROW_CATALOG_ENTRY 0x7e0du
+#define Z63_ROW_LUT_PAIR    0x7e0eu
+#define Z63_ROW_LUT_POWER   0x7e0fu
 #define Z63_ROW_ABOUT_BASE  0x7e10u
 #define Z63_ABOUT_ROWS      6u
 #define Z63_ROW_M2_BASE     0x7e40u
@@ -73,6 +75,8 @@
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_HOT_RELOAD   (Z63_TEXT_BASE + 42u)
 #define Z63_TEXT_CATALOG_ENTRY (Z63_TEXT_BASE + 43u)
+#define Z63_TEXT_LUT_PAIR     (Z63_TEXT_BASE + 44u)
+#define Z63_TEXT_LUT_POWER    (Z63_TEXT_BASE + 45u)
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 64 * 6 = 384 IDs inside 64..447 */
 #define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
@@ -368,6 +372,12 @@ uint32_t fx_z502_fdbg_ptp_backend(FxPortState *s, uint16_t op, const uint8_t *in
 void fx_z502_fdbg_on_tick(FxPortState *s, uint64_t session, uint32_t generation, int enabled);
 void fx_z502_fdbg_on_revoke(FxPortState *s);
 int fx_z502_fdbg_quiesced(FxPortState *s);
+void fx_z502_lut_pair_next(void);               /* z50ii_lut_pair.h, z50ii_power_log.h */
+void fx_z502_lut_pair_off(void);
+void fx_z502_lut_pair_flush(void);
+void fx_z502_lut_pair_save(char *path);
+const uint16_t *fx_z502_lut_pair_label(void);
+const uint16_t *fx_z502_power_label(void);
 void fx_z502_hot_init(FxPortState *s);
 void fx_z502_hot_abort(FxPortState *s);
 int fx_z502_hot_quiesced(FxPortState *s);

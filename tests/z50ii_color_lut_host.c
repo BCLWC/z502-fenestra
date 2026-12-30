@@ -71,8 +71,19 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
         return (const uint8_t *)stock_neutral;
     }
     if (at == Z502_GRADE_MOVIE) { assert(bytes == 1); return &movie; }
+#ifdef Z502_LUT_PROBE                               /* no kernel here: the probe measures only times */
+    if (at - 0xa04b40000u < 0x38000u) return 0;
+#endif
     return at == (uintptr_t)unreadable ? 0 : (const uint8_t *)(uintptr_t)at;
 }
+#ifdef Z502_LUT_PROBE
+uint64_t fx_test_own_block(void);
+uint64_t fx_test_own_block(void) { return 0; }
+uint64_t fx_test_own_core(void);
+uint64_t fx_test_own_core(void) { return 0; }
+uint64_t fx_test_probe_ticks(void);              /* the clock of the tests goes on each time it is read */
+uint64_t fx_test_probe_ticks(void) { return 0; }
+#endif
 
 static _Thread_local uint8_t plane_y[STRIDE * H + 64], plane_uv[STRIDE * H + 64];
 static _Thread_local int uncached;
@@ -557,6 +568,24 @@ static void prepared(void) {
             if (!v || v == 255) assert(!memcmp(a, b, 2) && !memcmp(ac, bc, 2));        /* black and white */
         }
     }
+    /* a table of one colour gives that colour everywhere, also in the last cells: all weights are 8 together, and no lane
+     * and no node outside of the table gets in */
+    static const int16_t one[][3] = {{0, 0, 0}, {16320, 16320, 16320}, {16320, 0, 16320}, {0, 16320, 0}, {8192, 6400, 9600}};
+    for (uint32_t n = 0; n < sizeof(one) / sizeof(*one); ++n) {
+        t.grid = 2;
+        for (uint32_t i = 0; i < 8; ++i) for (int k = 0; k < 3; ++k) t.node[i].v[k] = one[n][k];
+        memset(&fine, 0xff, sizeof(fine));
+        lut_fine_build(&fine, &t);
+        for (uint32_t c = 0; c < 65536; ++c) {
+            static const uint8_t ys[] = {0, 7, 100, 127, 128, 247, 254, 255};
+            uint8_t l[8], ch[8];
+            memcpy(l, ys, 8);
+            for (int i = 0; i < 8; i += 2) { ch[i] = (uint8_t)c; ch[i + 1] = (uint8_t)(c >> 8); }
+            const LutFrame g = {.y = l, .uv = ch, .y_stride = 8, .uv_stride = 8, .width = 8, .height = 1};
+            assert(lut_fine_rows(&fine, &g, 0, 1) == LUT_OK);
+            for (int i = 0; i < 8; ++i) assert(l[i] == one[n][0] / 64 && ch[i] == one[n][1 + (i & 1)] / 64);
+        }
+    }
     uint8_t y[8] = {0}, uv[8] = {0};
     LutFrame f = {.y = y, .uv = uv, .y_stride = 4, .uv_stride = 4, .width = 4, .height = 2, .flags = LUT_FRAME_420};
     assert(lut_fine_rows(&fine, &f, 0, 2) == LUT_E_ARG);
@@ -912,6 +941,17 @@ static void rollback(void) {
     }
 }
 
+#ifdef LUT_PAIR_STUB
+#include "lut_pair.h"
+static int pair_steady;
+int fx_lut_pair_steady(void) { return pair_steady; }
+int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f) { (void)fine; (void)f; return 0; }
+void fx_lut_pair_end(uint32_t all_us) { (void)all_us; }
+int fx_lut_pair_quiet(void) { return 1; }
+int fx_lut_pair_leave(void) { return 1; }
+void fx_z502_lut_pair_tick(void);
+void fx_z502_lut_pair_tick(void) {}
+#endif
 #include "z50ii_lut_grade_host.h"
 
 static uint32_t log_at;
@@ -1065,12 +1105,12 @@ int main(void) {
     assert(!fx_z502_photo_ms());
     pictures();
     prepared();
-    burst();
-    live_view();
-    rollback();
     const uint32_t ago = fx_z502_photo_ms();
     pass(5000);
     assert(ago && fx_z502_photo_ms() >= ago + 5000u && fx_z502_photo_ms() < ago + 5100u);
+    burst();
+    live_view();
+    rollback();
     grades();
     logging();
     return 0;
@@ -1198,15 +1238,93 @@ static FxResult watch_too(void) { return view(1); }
 static FxResult again(FxResult (*f)(void)) { FxResult r; while ((r = f()) == FX_BUSY) sched_yield(); return r; }
 static FxResult begin0(void) { return begin(0); }
 static FxResult restore(void) { return call(COLOR_LUT_RESTORE, 0, 0); }
+#ifdef Z502_LUT_PAIR
+#include "power_status.h"
+void power_status_read(PowerReading *out) { *out = (PowerReading){PORT_POWER_BATTERY, 80, 0}; }
+#include "lut_pair.h"
+/* the second core: often late, and it hangs while `hang` is set */
+static LutPairRoom room;
+static _Atomic uint32_t rung, hang, hangs;
+static _Thread_local int is_helper;
+uint32_t fx_lut_pair_core(void) { return (uint32_t)is_helper; }
+void fx_lut_pair_pause(void) { sched_yield(); }
+void fx_lut_pair_wake(void) { ++rung; }
+uint32_t fx_test_pair_start(uint32_t priority);
+uint32_t fx_test_pair_start(uint32_t priority) { return priority; }
+uint64_t fx_lut_pair_shared(const void *memory, uint64_t bytes) {
+    static _Thread_local uint32_t n;
+    assert(memory && bytes);
+    if (is_helper) {
+        if (++n % 13 == 0) for (uint32_t i = n % 7; i; --i) (void)fx_color_lut_wait();
+        while (hang) { hangs = 1; (void)fx_color_lut_wait(); }
+        hangs = 0;
+    }
+    return (uintptr_t)memory;
+}
+static void *second_core(void *arg) {
+    is_helper = 1;
+    for (uint32_t heard = 0;; ) {
+        while (rung == heard) sched_yield();
+        heard = rung;
+        fx_lut_pair_help();
+    }
+    return arg;
+}
 static uint32_t at;
+static FxResult next(void);
+static void recipe(uint32_t grid) {
+    make(grid, 1);
+    assert(begin(0) == FX_OK);
+    for (at = 0; at < wire_bytes; at += 636) assert(next() == FX_OK);
+    assert(commit() == FX_OK);
+}
+/* It hangs with the first table in its hands. Every photo is made, recipes change and end, and the table that it may be
+ * reading is given back only when it is out. */
+static void second_core_hangs(void) {
+    static const uint32_t changes[] = {17, 9, 33};
+    const int had = blocks;
+    recipe(9);
+    hang = 1;
+    while (!hangs) { shoot(); keep(); encode(&good); check_negative(); }
+    for (uint32_t i = 0; i < 3; ++i) {
+        recipe(changes[i]);
+        shoot(); keep(); encode(&good); check_negative();
+    }
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !fx_lut_pair_quiet() && blocks == had + 1);
+    shoot(); keep(); encode(&good);
+    assert(same());
+    fx_color_lut_stop();                        /* switching off does not wait for ever either */
+    assert(!fx_lut_pair_quiet() && blocks == had + 1);
+    hang = 0;
+    while (!fx_lut_pair_leave()) {}
+    assert(query() == FX_OK && blocks == had);
+    recipe(9);
+    shoot(); keep(); encode(&good); check_negative();
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && blocks == had);
+}
+#else
+static uint32_t at;
+#endif
 static FxResult next(void) { return chunk(at, wire_bytes - at < 636 ? wire_bytes - at : 636); }
 int main(void) {
     pthread_t t[6];
+#ifdef Z502_LUT_PAIR
+    assert(!pthread_create(&t[0], 0, second_core, 0));
+    fx_lut_pair_ready(&room);
+    fx_lut_pair_mode_set(LUT_PAIR_ON);
+#endif
     neutral();
     make(9, 1);
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK && read_log(1, 0) == FX_OK);
-    assert(whole_entries(300000) < 599000);
-    for (int i = 0; i < 1000; ++i) assert(!whole_entries(COLOR_LUT_LOG_KEPT / 2));     /* room for all: none is lost */
+#ifdef Z502_LUT_PAIR
+    second_core_hangs();
+    make(9, 1);
+    const int with_log = getenv("LOG") != 0;    /* it has nothing to do with the second core */
+#else
+    const int with_log = 1;
+#endif
+    assert(!with_log || whole_entries(300000) < 599000);
+    for (int i = 0; with_log && i < 1000; ++i) assert(!whole_entries(COLOR_LUT_LOG_KEPT / 2));     /* room for all: none is lost */
     assert(read_log(1, 0) == FX_OK);
     log_from = page.next;
     const uint32_t log_first = log_from;
@@ -1259,6 +1377,12 @@ int main(void) {
     assert(log_seen > 40 && log_modes == 7 && log_from == log_first + log_seen + log_lost);
     assert(graded_photos > 100 && graded_views > 20);
     assert(seen_live > 20 && query() == FX_OK && st.applied > 0 && !st.skipped);
+#ifdef Z502_LUT_PAIR
+    LutPairCount n;
+    printf("pictures %u, with two cores ", fx_lut_pair_entries(&n));
+    printf("%u, pieces %u, by the helper %u, taken back %u, wrong %u, late %u\n", n.both, n.pieces, n.helped, n.back, n.wrong, n.late);
+    assert(!n.wrong && n.helped);
+#endif
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
     pass(300);
     fx_lut_live_tick();

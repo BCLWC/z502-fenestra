@@ -2,6 +2,8 @@
 #include "lut_grade.h"
 #include "lut_live.h"
 #include "lut_log.h"
+#include "lut_pair.h"
+#include "../lut_probe.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -12,6 +14,7 @@ enum { CACHE_BITS = 5u, SEEN = 16u, WAITS = 2000u, SAMPLES = 8u, CACHE_NODES = 1
 static _Atomic uint32_t lock, drop, active, neutral;
 static LutTable *table, *stage;
 static LutFine *fine;                           /* `table` for pictures, or none */
+static LutFine *held;                           /* an old one that the second core may still be reading */
 static uint32_t stage_room;                     /* the nodes that fit in `stage` */
 static uint32_t *words;
 static LutCache cache;
@@ -32,13 +35,25 @@ static void count(_Atomic uint32_t *at) { atomic_fetch_add_explicit(at, 1u, memo
 
 static void give(void *memory) { if (memory) fx_color_lut_give(memory); }
 
+/* While one is held no picture gets the second core, so there is never another one that it could be reading. */
+static void give_fine(void)
+{
+    if (fine && !held && !fx_lut_pair_leave()) held = fine;
+    else give(fine);
+    fine = 0;
+}
+static int nothing_held(void)
+{
+    if (held && fx_lut_pair_quiet()) { give(held); held = 0; }
+    return !held;
+}
+
 static void give_table(void)
 {
     give(table);
-    give(fine);
+    give_fine();
     give(words);
     table = 0;
-    fine = 0;
     words = 0;
 }
 
@@ -65,6 +80,7 @@ static int take_lock(void)
 {
     uint32_t open = 0u;
     if (!atomic_compare_exchange_strong(&lock, &open, 1u)) return 0;
+    (void)nothing_held();
     if (atomic_exchange(&drop, 0u)) { stock(); drop_stage(); }
     return 1;
 }
@@ -82,7 +98,11 @@ void fx_color_lut_stop(void)
     fx_lut_live_stop();
     atomic_store(&drop, 1u);
     if (take_lock()) open_lock();
+    (void)fx_lut_pair_leave();
 }
+
+static _Atomic uint32_t spent_us;
+uint32_t fx_color_lut_spent_us(void) { return get(&spent_us); }
 
 /* ---- requests ---- */
 static uint32_t crc32(uint32_t crc, const uint8_t *data, uint32_t bytes)
@@ -124,6 +144,7 @@ static void take_stage(uint32_t grid)
 /* Most pictures go through it. It stays where it is for the next table. */
 static void take_fine(void)
 {
+    if (!fx_lut_pair_quiet()) give_fine();      /* never build where the second core may be reading */
     if (!fine) fine = fx_color_lut_take((uint32_t)sizeof(*fine));
     if (fine && (uintptr_t)fine % sizeof(uint64_t)) { give(fine); fine = 0; }
     if (fine) lut_fine_build(fine, table);
@@ -405,7 +426,16 @@ static void sync(const LutFrame *f)
 /* The cache is the fastest way for a picture of few colours and the slowest for one of many. */
 static LutResult process(const LutFrame *f)
 {
-    if (fine && !(words && lut_frame_is_plain(f)) && lut_fine_rows(fine, f, 0, f->height) == LUT_OK) return LUT_OK;
+    if (fine && !(words && lut_frame_is_plain(f))) {
+        if (nothing_held() && fx_lut_pair_picture(fine, f)) return LUT_OK;
+        const uint32_t step = PROBE_ROWS ? PROBE_ROWS : f->height;
+        LutResult r = LUT_OK;
+        for (uint32_t at = 0; r == LUT_OK && at < f->height; at += step) {
+            fx_lut_probe_band();
+            r = lut_fine_rows(fine, f, at, step < f->height - at ? at + step : f->height);
+        }
+        if (r == LUT_OK) return LUT_OK;
+    }
     return lut_apply_rows(table, words ? &cache : 0, f, 0, f->height);
 }
 
@@ -418,7 +448,9 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
         if (++tries > WAITS || !fx_color_lut_wait()) return fx_color_lut_skip(COLOR_LUT_SKIP_LOCKED, format, size);
     }
     if (!atomic_load(&active) || !table) { open_lock(); return COLOR_LUT_RESULT_PLAIN; }
+    fx_lut_probe_begin(f.y, f.uv, size);
     const uint32_t start = fx_color_lut_us(), before = look(&f, 1);
+    fx_lut_probe_step(PROBE_LOOK);
     uint32_t result = COLOR_LUT_SKIP_NONE;
     int synced = 0, done = 0;
     set(&last_format, format);
@@ -442,8 +474,10 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
         set(&last_skip, COLOR_LUT_SKIP_NONE);
     } else {
         if (!synced) sync(&f);
+        fx_lut_probe_step(PROBE_CLEAN_BEFORE);
         if (flags & COLOR_LUT_SWAP_CHROMA) f.flags |= LUT_FRAME_CRCB;
         if (process(&f) == LUT_OK) {
+            fx_lut_probe_step(PROBE_TABLE);
             Seen *s = place_for(id);
             s->id = id;
             s->used = ++seen_time;
@@ -453,10 +487,15 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
              * and still need the table, so remember all of this one. */
             s->whole = s->hash == before;
             s->sum = s->whole ? sum(&f) : 0u;
+            fx_lut_probe_step(PROBE_CHECK);
             sync(&f);
+            fx_lut_probe_step(PROBE_CLEAN_AFTER);
+            fx_lut_probe_end();
             count(&applied);
             set(&last_skip, COLOR_LUT_SKIP_NONE);
             set(&last_us, fx_color_lut_us() - start);
+            atomic_fetch_add_explicit(&spent_us, get(&last_us), memory_order_relaxed);
+            fx_lut_pair_end(get(&last_us));
         } else result = fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
     }
     open_lock();

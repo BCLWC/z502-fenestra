@@ -7,6 +7,7 @@
 #include "firmware.h"
 #include "color_lut.h"
 #include "lut_grade.h"
+#include "lut_pair.h"
 #include "boot_report.h"
 #include "fenestra_memory.h"
 
@@ -275,8 +276,9 @@ static int high_speed(uint64_t photo)
 }
 /* A photo that comes soon after another one, or while one is in the encoder. The slower bursts have no mark of their own,
  * and several photos in a row would wait for each other's table: the first gets the table, the others what live view has.
+ * Two cores need about half a second for a photo. While they do, "soon" is less; one in the encoder counts in any case.
  * The camera asks more than once for a photo, and has it at the same place each time: the answer stays for a while. */
-enum { SOON_MS = 1500u, SAME_MS = 400u, ASKED = 16u };
+enum { SOON_MS = 1500u, SOON_PAIR_MS = 500u, SAME_MS = 400u, ASKED = 16u };
 typedef struct { _Atomic uint64_t photo, at; _Atomic uint32_t soon; } Asked;
 static Asked asked[ASKED];
 static _Atomic uint32_t asked_next;
@@ -290,7 +292,9 @@ static int soon(uint64_t photo)
     if (i < ASKED && at - atomic_load(&asked[i].at) < SAME_MS * rate) return atomic_load(&asked[i].soon) != 0u;
     if (i == ASKED) i = atomic_fetch_add(&asked_next, 1u) % ASKED;
     const uint64_t last = atomic_exchange(&asked_last, at);
-    const uint32_t is = (last && at - last < SOON_MS * rate) || fx_z502_photo_ms() == 1u;
+    /* it may have waited for the encoder longer than the short limit: what it has by now, it keeps */
+    if (atomic_load(&asked[i].photo) == photo && atomic_load(&asked[i].soon) && at - atomic_load(&asked[i].at) < SOON_MS * rate) return 1;
+    const uint32_t is = (last && at - last < (fx_lut_pair_steady() ? SOON_PAIR_MS : SOON_MS) * rate) || fx_z502_photo_ms() == 1u;
     atomic_store(&asked[i].photo, 0u);
     atomic_store(&asked[i].at, at);
     atomic_store(&asked[i].soon, is);

@@ -68,6 +68,12 @@ extern const Z502ModuleService fx_z502_af_models_service;
 extern void fx_z502_af_models_tick(void);
 extern const Z502ModuleService fx_z502_color_lut_service;
 extern void fx_lut_live_tick(void);
+#ifdef Z502_LUT_PAIR
+extern void fx_z502_lut_pair_tick(void);
+static void color_lut_tick(void) { fx_lut_live_tick(); fx_z502_lut_pair_tick(); }
+#else
+#define color_lut_tick fx_lut_live_tick
+#endif
 extern const Z502ModuleService fx_z502_rec_beep_service;
 extern void fx_z502_rec_beep_tick(void);
 extern const Z502ModuleService fx_z502_imenu_row_service;
@@ -98,7 +104,7 @@ static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
 #endif
     [Z502_MS_H265_RATE - 1u]     = { &fx_z63_h265_rate_service,     fx_z502_h265_tick },
     [Z502_MS_MODULE_MEMORY - 1u] = { &fx_z63_module_memory_service, 0 },
-    [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    fx_lut_live_tick },
+    [Z502_MS_COLOR_LUT - 1u]     = { &fx_z502_color_lut_service,    color_lut_tick },
     [Z502_MS_REC_BEEP - 1u]      = { &fx_z502_rec_beep_service,     fx_z502_rec_beep_tick },
     [Z502_MS_IMENU_ROW - 1u]     = { &fx_z502_imenu_row_service,    fx_z502_imenu_row_tick },
     [Z502_MS_GYRO - 1u]          = { &fx_z502_gyro_service,         fx_z502_gyro_tick },

@@ -30,10 +30,13 @@ typedef struct {
 LutResult lut_apply_rows(const LutTable *t, const LutCache *cache, const LutFrame *f, uint32_t first, uint32_t end);
 
 /* The same table, prepared for pictures: indexed with Y, Cb and Cr themselves, so that a pair of pixels needs neither the
- * way to RGB nor its clamps, and shares the weights of its chroma. Not the same result to the bit: at most a few steps
+ * way to RGB nor its clamps, and four nodes do for a pixel. Not the same result to the bit: at most a few steps
  * of 255 beside lut_apply_rows. The time does not depend on the picture, that with the cache does very much. */
-enum { LUT_FINE_GRID = 33, LUT_FINE_STEP = 8 };
-typedef struct { uint64_t node[LUT_FINE_GRID * LUT_FINE_GRID * LUT_FINE_GRID]; } LutFine;    /* Y fastest, then Cb */
+enum { LUT_FINE_GRID = 33, LUT_FINE_STEP = 8, LUT_FINE_NODES = LUT_FINE_GRID * LUT_FINE_GRID * LUT_FINE_GRID, LUT_FINE_EDGES = 512 };
+typedef struct {
+    uint64_t node[LUT_FINE_NODES + 1];  /* Y fastest, then Cb. White with Cb and Cr from 248 reads the one more, with weight 0 */
+    uint64_t edge[LUT_FINE_EDGES];      /* how to go through a cell, the same for every table */
+} LutFine;
 void lut_fine_build(LutFine *fine, const LutTable *t);
 /* 4:2:2 only */
 LutResult lut_fine_rows(const LutFine *fine, const LutFrame *f, uint32_t first, uint32_t end);
