@@ -18,6 +18,9 @@ void fx_theme_stop(void);
 
 /* ---- for the Port's places in the drawing code, all on the drawing tasks ---- */
 void fx_theme_before_icon(void);             /* an icon is about to be drawn: empties the cache of decoded icons after a change */
+#ifdef FX_Z502_UI_THEME
+void fx_theme_changed(void);                   /* another look is in use: what is on the screen is out of date */
+#endif
 /* The picture. TAB_COLUMN: the menu is about to draw its tab column, which it does on every full redraw and which no
  * other screen has. MENU_ENDS: a box over the whole screen begins another one. */
 int fx_theme_picture_wanted(void);           /* 0: the two need not be called */

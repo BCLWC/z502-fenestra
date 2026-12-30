@@ -65,7 +65,7 @@ class ThemeTests(unittest.TestCase):
         extra = ['-D' + flag for flag in defines]
         if adapter:
             extra.extend('-D' + flag for flag in bcf._z50ii_ui_theme_defines(self.spec))
-            extra.extend((Z50 / 'theme/ui_theme_z50ii.c', Z50 / 'z50ii_ms_stubs.c'))
+            extra.extend((Z50 / 'theme/ui_theme_z50ii.c', Z50 / 'theme/ui_theme_repaint.c', Z50 / 'z50ii_ms_stubs.c'))
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / (name + ('.exe' if os.name == 'nt' else ''))
             cmd = [cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-UNDEBUG',

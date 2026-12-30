@@ -93,6 +93,8 @@ u32 fx_theme_screen_of(u32 p, u32 *n) { *n = 1; return p == PLACE ? SCREEN : 0; 
 int fx_theme_screen_known(u32 s, u32 n) { return s == SCREEN && n == 1; }
 uint64_t fx_theme_place_now(u32 p) { assert(p == PLACE); return place; }
 void fx_theme_place_use(u32 p, uint64_t a) { assert(p == PLACE); place = a; }
+static u32 changes_told;
+void fx_theme_changed(void) { ++changes_told; }
 u32 fx_theme_fonts_cached(void) { return cached; }
 int fx_theme_font_cached(u32 slot, uint64_t f) { (void)slot; (void)f; return 0; }
 u32 fx_theme_photo_ms(void) { return 0; }
@@ -311,11 +313,11 @@ static void test_z502_reclaim(void) {
     (void)tp_make_rgb565;
     assert(blocks == 0 && live_bytes == 0);
     /* 1. Wallpaper-only REVERT frees immediately without waiting for icon flushes. */
-    u32 f0 = flushed;
+    u32 f0 = flushed, told = changes_told;
     PortThemeEnd end = {begin(sizeof pixel)};
     upload_background(end.transaction, 0);
-    assert(SEND(COMMIT, end) == FX_OK && blocks == 1);
-    assert(request(PORT_THEME_REVERT, NULL, 0) == FX_OK);
+    assert(SEND(COMMIT, end) == FX_OK && blocks == 1 && changes_told == told + 1u);
+    assert(request(PORT_THEME_REVERT, NULL, 0) == FX_OK && changes_told == told + 2u);
     assert(blocks == 0 && live_bytes == 0 && flushed == f0);
     wipe = 1; area = plots = 0;
     fx_theme_tab_column();

@@ -318,6 +318,7 @@ static FxResult commit(FxServiceReply *a)
     fx_th_tx.look = 0; fx_th_tx.number = 0u;
 #ifdef FX_Z502_UI_THEME
     collect();
+    fx_theme_changed();
 #endif
     return FX_OK;
 }
@@ -333,6 +334,9 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
         if (q->bytes) return FX_ARGUMENT;
         if (op == PORT_THEME_QUERY) return fx_th_query(a);
         fx_th_drop(); clean(); revert(); collect();
+#ifdef FX_Z502_UI_THEME
+        fx_theme_changed();
+#endif
         return FX_OK;
     }
     if (op == PORT_THEME_BEGIN) {

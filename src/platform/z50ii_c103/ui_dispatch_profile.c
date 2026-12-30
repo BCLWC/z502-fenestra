@@ -5,18 +5,21 @@
 enum { STOCK_POLL = 0x403deb98, STOCK_WAIT = 0x403decc8, LOOK_MS = 100 };
 int fx_z63_menu_open(void);
 void fx_z63_menu_repaint(void);
+int fx_z502_theme_repaint_due(void);
+void fx_z502_theme_repaint(void);
 
 static uint32_t poll(void *flags)
 {
     const uint32_t r = ((uint32_t (*)(void *))(uintptr_t)STOCK_POLL)(flags);
     fx_z63_menu_repaint();
+    fx_z502_theme_repaint();
     return r;
 }
 
 static uint32_t next_wait(void)
 {
     const uint32_t ms = ((uint32_t (*)(void))(uintptr_t)STOCK_WAIT)();
-    return ms > LOOK_MS && fx_z63_menu_open() ? LOOK_MS : ms;
+    return ms > LOOK_MS && (fx_z63_menu_open() || fx_z502_theme_repaint_due()) ? LOOK_MS : ms;
 }
 
 const FxNativeUiDispatchProfile fx_native_ui_dispatch_profile = {
