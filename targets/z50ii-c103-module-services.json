@@ -507,6 +507,12 @@
       "before": "0x94000123",
       "link": true,
       "symbol": "fx_z502_gyro_movie_stop"
+    },
+    {
+      "site": "0x40d33d30",
+      "before": "0x9400753e",
+      "link": true,
+      "symbol": "fx_z502_iso_double_dequeue"
     }
   ],
   "grid": {
@@ -1011,5 +1017,33 @@
     "card_seek64": "0x402e2ea8",
     "card_unlink": "0x402e2fbc",
     "tkhd_writer": "0x40cf14ec"
+  },
+  "shutter_count": {
+    "group_table_entry": "0x43ece2c8",
+    "mech_item_entry": "0x43ec85e0",
+    "total_item_entry": "0x43ec85f8",
+    "mech_ram_addr": "0xa03e79484",
+    "total_ram_addr": "0xa03e79488",
+    "get_info_site": "0x40e9190c",
+    "get_info_sig": "fe0f1ff8ff030129e0030032e1330091",
+    "capture_inc_site": "0x40f52a8c",
+    "capture_inc_sig": "b820895260f724b9e003182a9dfbfc97f703002a802089529afbfc97f7060011"
+  },
+  "iso_double": {
+    "dequeue_site": "0x40d33d30",
+    "dequeue_before": "0x9400753e",
+    "dequeue_sig": "3e7500941f080071e0590054e14b40b9",
+    "stock_dequeue": "0x40d51228",
+    "stock_dequeue_sig": "fe0f1ff8085d93d24850a0f24801c0f2",
+    "stock_get": "0x40d54a3c",
+    "stock_get_sig": "01fc94d2e152a8f20100c0f20100e0f2",
+    "stock_write": "0x40d549e4",
+    "stock_write_sig": "f1590d14c75a0d14",
+    "stock_iso_allowed": "0x40d4f7a0",
+    "stock_iso_allowed_sig": "08dc9ed2a866a0f24801c0f20800e0f2",
+    "options_fn": "0x40d507fc",
+    "options_fn_sig": "600000b4e8031f32080000b980248ad2",
+    "options_table": "0xa02825124",
+    "shooting_screen": "0xa03400044"
   }
 }

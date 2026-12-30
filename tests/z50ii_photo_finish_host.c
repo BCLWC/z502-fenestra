@@ -13,7 +13,7 @@
 SVC(z63_language); SVC(z63_grid); SVC(z63_power_status); SVC(z63_orientation);
 SVC(z63_highlight); SVC(z63_module_memory); SVC(z502_wav_shutter);
 SVC(z502_color_lut); SVC(z63_h265_rate); SVC(z502_raw_precapture);
-SVC(z502_af_models); SVC(z502_rec_beep); SVC(z63_display_scene); SVC(z502_imenu_row); SVC(z502_gyro);
+SVC(z502_af_models); SVC(z502_rec_beep); SVC(z63_display_scene); SVC(z502_imenu_row); SVC(z502_gyro); SVC(z502_shutter_count); SVC(z502_iso_double);
 void fx_z63_grid_tick(void) {}
 void fx_z502_wav_shutter_tick(void) {}
 void fx_lut_live_tick(void) {}
@@ -275,11 +275,21 @@ static void metadata_checks(void)
     assert(!reads && POLL(FILM) == FX_EMPTY);
     done = 1; capture(); done = 0;
     assert(!waits && !maps && !syncs && POLL(FILM) == FX_EMPTY);
-    drive = 1; refused(FX_PHOTO_BURST, 0);
-    drive = UINT32_MAX; refused(FX_PHOTO_BURST, 0);
-    drive = 0; mode = 1; refused(FX_PHOTO_BURST, 0); mode = 0;
+    /* Single (drive 0, even with stale C15 mode), Self-timer (drive 2), and CL (drive 1, mode <= 1) pass. */
+    drive = 0; mode = 6; run(OBSERVE);
+    drive = 2; mode = 6; run(OBSERVE);
+    drive = 1; mode = 0; run(OBSERVE);
+    drive = 1; mode = 1; run(OBSERVE);
+    /* High-speed burst modes (CH=2, C30=3, C15=6), unknown drive (>2), and unreadable state refuse as BURST. */
+    drive = 1; mode = 2; refused(FX_PHOTO_BURST, 0);
+    drive = 1; mode = 3; refused(FX_PHOTO_BURST, 0);
+    drive = 1; mode = 6; refused(FX_PHOTO_BURST, 0);
+    drive = 3; mode = 0; refused(FX_PHOTO_BURST, 0);
+    drive = UINT32_MAX; mode = 0; refused(FX_PHOTO_BURST, 0);
+    drive = 0; mode = 0;
     blocked = Z502_PHOTO_DRIVE; refused(FX_PHOTO_BURST, 0);
-    blocked = Z502_PHOTO_MODE; refused(FX_PHOTO_BURST, 0);
+    drive = 1; blocked = Z502_PHOTO_MODE; refused(FX_PHOTO_BURST, 0);
+    drive = 0; blocked = 0;
     blocked = MAIN + 0x30; refused(FX_PHOTO_MEMORY, 0); blocked = 0;
     stat_ptr = 0; refused(FX_PHOTO_MEMORY, 0); stat_ptr = STATUS;
     main_ptr = UINT64_MAX; refused(FX_PHOTO_MEMORY, 0); main_ptr = MAIN;

@@ -145,7 +145,7 @@
     "CARD_WRITE": "0x402e2dcc",
     "CARD_CLOSE": "0x402e2cc0",
     "CARD_SEEK64": "0x402e2ea8",
-    "CARD_UNLINK": "0x402e2fbc",
+    "CARD_UNLINK": "0x402e5d2c",
     "CARD_DIR_OPEN": "0x402e5f4c",
     "CARD_DIR_NEXT": "0x402e5ffc",
     "CARD_DIR_CLOSE": "0x402e604c",
@@ -392,6 +392,12 @@
     "rmdir_before": "f40f1ef8f37b01a914b19ad2145fa0f2",
     "setattr": "0x402e5e6c",
     "setattr_before": "f553bea9f37b01a915b19ad2155fa0f2",
+    "unlink": "0x402e5d2c",
+    "unlink_before": "f40f1ef8f37b01a914b19ad2145fa0f2",
+    "sync": "0x402e58c0",
+    "sync_before": "f40f1ef8f37b01a914b19ad2145fa0f2",
+    "unmount": "0x402e5788",
+    "unmount_before": "f40f1ef8f37b01a914b19ad2145fa0f2",
     "media_dirs": [
       "DCIM",
       "MISC"

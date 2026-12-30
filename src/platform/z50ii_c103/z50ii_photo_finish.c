@@ -151,9 +151,11 @@ static void primary(uint64_t ctx, uint64_t tail)
     FxPhotoFound f = {.picture = {.step = 0u, .posture = FX_PHOTO_POSTURE_UNKNOWN},
                       .pass = FX_PHOTO_ONCE};
     uint32_t drive, mode;
-    /* Unknown or changing release state is not an invitation to stall a series. */
-    if (!read_at(Z502_PHOTO_DRIVE, 0, &drive, 4) || drive != 0u ||
-        !read_at(Z502_PHOTO_MODE, 0, &mode, 4) || mode != 0u) {
+    /* Allow Single (drive 0), Self-timer (drive 2), and CL single taps (drive 1, mode <= 1).
+     * Skip high-speed continuous modes (CH / CH+ / C15 / C30: drive 1, mode >= 2) and unknown
+     * or unreadable release state; sustained CL streaks are still capped by core STREAK_MS. */
+    if (!read_at(Z502_PHOTO_DRIVE, 0, &drive, 4) || drive > 2u ||
+        (drive == 1u && (!read_at(Z502_PHOTO_MODE, 0, &mode, 4) || mode >= 2u))) {
         f.burst = 1u;
     } else {
         uint64_t main, status, desc;
