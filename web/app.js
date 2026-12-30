@@ -21,6 +21,8 @@
       subtitle: "像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。",
       loaderReleasesLink: "Loader 下载",
       releasesLink: "官方 Releases",
+      usbLink: "USB 直连相机",
+      usbSyncDock: "USB 同步到相机",
       guideLink: "完整安装教程",
       guideTitle: "完整安装与素材放置教程",
       guideDocsLink: "GitHub 文档",
@@ -86,6 +88,8 @@
       subtitle: "Pick only the camera plugins you want. Your browser rebuilds a verified BOOTPKG.BIN and ready-to-copy SD card package completely offline.",
       loaderReleasesLink: "Loader Releases",
       releasesLink: "Official Releases",
+      usbLink: "WebUSB Camera",
+      usbSyncDock: "Sync via USB",
       guideLink: "Install Guide",
       guideTitle: "Full Install & Asset Placement Guide",
       guideDocsLink: "GitHub Docs",
@@ -263,6 +267,9 @@
     renderGuide();
     renderLoaderPanel();
     updateSortButton();
+    if (window.Z502CameraUsb && window.Z502CameraUsb.setLang) {
+      window.Z502CameraUsb.setLang(state.lang);
+    }
     if (state.showTree) renderTreePreview();
   }
 
@@ -1429,6 +1436,17 @@
     wireAssetInput("add-lut-btn", "lut-input", "LUTS");
     wireAssetInput("add-theme-btn", "theme-input", "THEMES");
 
+    const usbLink = $("hero-usb-link");
+    if (usbLink) {
+      usbLink.addEventListener("click", (e) => {
+        const panel = $("usb-panel");
+        if (panel && panel.scrollIntoView) {
+          e.preventDefault();
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
     const guideLink = $("hero-guide-link");
     if (guideLink) {
       guideLink.addEventListener("click", (e) => {
@@ -1442,6 +1460,13 @@
 
     $("download-zip-btn").addEventListener("click", handleDownloadZip);
     $("write-sd-btn").addEventListener("click", handleWriteSd);
+
+    window.Z502Customizer = {
+      buildCardArtifacts,
+      showToast,
+      fmtBytes,
+      getLang: () => state.lang
+    };
 
     applyI18n();
     tryLoadHostedRelease();

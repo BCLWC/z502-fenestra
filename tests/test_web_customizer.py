@@ -52,6 +52,7 @@ def _run_js(script_body: str, payload: dict) -> dict:
                 f"const fs = require('fs');\n"
                 f"const BootPkg = require({json.dumps(str(WEB_DIR / 'lib' / 'bootpkg.js'))});\n"
                 f"const Zip = require({json.dumps(str(WEB_DIR / 'lib' / 'zip.js'))});\n"
+                f"const WebUsb = require({json.dumps(str(WEB_DIR / 'lib' / 'webusb-fdbg.js'))});\n"
                 f"const Catalog = require({json.dumps(str(WEB_DIR / 'plugins-catalog.js'))});\n"
                 f"const INPUT = JSON.parse(fs.readFileSync({json.dumps(str(in_json))}, 'utf8'));\n"
                 f"const emit = (obj) => process.stdout.write(JSON.stringify(obj));\n"
@@ -60,9 +61,11 @@ def _run_js(script_body: str, payload: dict) -> dict:
             preamble = (
                 f"load({json.dumps(str(WEB_DIR / 'lib' / 'bootpkg.js'))});\n"
                 f"load({json.dumps(str(WEB_DIR / 'lib' / 'zip.js'))});\n"
+                f"load({json.dumps(str(WEB_DIR / 'lib' / 'webusb-fdbg.js'))});\n"
                 f"load({json.dumps(str(WEB_DIR / 'plugins-catalog.js'))});\n"
                 f"const BootPkg = globalThis.FxBootPkg;\n"
                 f"const Zip = globalThis.FxZip;\n"
+                f"const WebUsb = globalThis.FxWebUsb;\n"
                 f"const Catalog = globalThis.Z502PluginCatalog;\n"
                 f"const INPUT = JSON.parse(readFile({json.dumps(str(in_json))}));\n"
                 f"const emit = (obj) => print(JSON.stringify(obj));\n"
@@ -589,25 +592,344 @@ class WebCustomizerTests(unittest.TestCase):
             "loader-releases-btn",
             "loader-sha-btn",
             "sort-toggle-btn",
+            "hero-usb-link",
+            "usb-panel",
+            "usb-connect-btn",
+            "usb-sync-dock-btn",
         ):
             self.assertIn(f'id="{elem_id}"', html)
+        self.assertIn("lib/webusb-fdbg.js", html)
+        self.assertIn("camera-usb.js", html)
 
         app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1", app_js)
         self.assertIn("updated_at", app_js)
+        js_files = (
+            WEB_DIR / "app.js",
+            WEB_DIR / "lib" / "zip.js",
+            WEB_DIR / "lib" / "webusb-fdbg.js",
+            WEB_DIR / "camera-usb.js",
+            WEB_DIR / "guide.js",
+        )
         node = shutil.which("node")
         if node:
-            subprocess.run([node, "--check", str(WEB_DIR / "app.js")], check=True)
-            subprocess.run([node, "--check", str(WEB_DIR / "lib" / "zip.js")], check=True)
-            subprocess.run([node, "--check", str(WEB_DIR / "guide.js")], check=True)
+            for js_file in js_files:
+                subprocess.run([node, "--check", str(js_file)], check=True)
         else:
             jsc = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc")
             if jsc.is_file():
-                for js_file in (WEB_DIR / "app.js", WEB_DIR / "lib" / "zip.js", WEB_DIR / "guide.js"):
+                for js_file in js_files:
                     subprocess.run(
                         [str(jsc), "-e", f"new Function(readFile({json.dumps(str(js_file))}));"],
                         check=True,
                     )
+
+    def test_webusb_protocol_parity_with_python(self) -> None:
+        import struct
+        import zlib
+        sys.path.insert(0, str(ROOT / "host"))
+        import ptp_client
+        import ptp_usb
+        import z502_usb_fs
+
+        session = 0x1122334455667788
+        sample = bytes((i * 41 + 17) & 0xFF for i in range(137))
+        py_crc = zlib.crc32(sample) & 0xFFFFFFFF
+        py_fxp2_req = ptp_client.request_frame(session, 7, 10, sample, max_payload=4096)
+        py_fxp2_resp_hdr = ptp_client.HEADER.pack(b"FXP2", 2, 10, session, 7, len(sample), 0x80000000, 0)
+        py_fxp2_resp_raw = py_fxp2_resp_hdr + sample
+        py_fxp2_resp = (
+            py_fxp2_resp_raw[:28]
+            + struct.pack("<I", zlib.crc32(py_fxp2_resp_raw) & 0xFFFFFFFF)
+            + py_fxp2_resp_raw[32:]
+        )
+        py_fdbg_req = z502_usb_fs.encode_request(z502_usb_fs.OP_FS_WRITE_BEGIN, 9, len(sample), py_crc, b"PLUGINS/GRID.WLM")
+        py_fdbg_reply = z502_usb_fs.FDBG_HEADER.pack(b"FDBR", 2, z502_usb_fs.OP_FS_WRITE_BEGIN, 9, 0, 4096, 0, len(sample)) + sample
+
+        def ptp_str(s: str) -> bytes:
+            enc = (s + "\x00").encode("utf-16-le")
+            return bytes([len(s) + 1]) + enc
+
+        dev_info_bytes = (
+            struct.pack("<HIH", 100, 0, 100)
+            + ptp_str("")
+            + struct.pack("<H", 0)
+            + struct.pack("<IHH", 2, 0x1001, 0x95E0)
+            + struct.pack("<I", 0) * 4
+            + ptp_str("Nikon Corporation")
+            + ptp_str("Z50_2")
+            + ptp_str("V1.03")
+            + ptp_str("REDACTED_SERIAL")
+        )
+        py_dev_info = ptp_usb.device_info(dev_info_bytes)
+
+        payload = {
+            "sample_b64": base64.b64encode(sample).decode("ascii"),
+            "session": str(session),
+            "fxp2_resp_b64": base64.b64encode(py_fxp2_resp).decode("ascii"),
+            "fdbg_reply_b64": base64.b64encode(py_fdbg_reply).decode("ascii"),
+            "dev_info_b64": base64.b64encode(dev_info_bytes).decode("ascii"),
+        }
+        js = """
+        function b64dec(s) {
+          const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          const lut = new Int16Array(128).fill(-1);
+          for (let i = 0; i < chars.length; i++) lut[chars.charCodeAt(i)] = i;
+          const out = []; let buf = 0, bits = 0;
+          for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i); if (c === 61) break;
+            const v = c < 128 ? lut[c] : -1; if (v < 0) continue;
+            buf = (buf << 6) | v; bits += 6;
+            if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); }
+          }
+          return new Uint8Array(out);
+        }
+        function b64enc(u8) {
+          const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          let out = '';
+          for (let i = 0; i < u8.length; i += 3) {
+            const b0 = u8[i], b1 = i + 1 < u8.length ? u8[i + 1] : 0, b2 = i + 2 < u8.length ? u8[i + 2] : 0;
+            out += chars[b0 >> 2] + chars[((b0 & 3) << 4) | (b1 >> 4)] +
+                   (i + 1 < u8.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=') +
+                   (i + 2 < u8.length ? chars[b2 & 63] : '=');
+          }
+          return out;
+        }
+        const sample = b64dec(INPUT.sample_b64);
+        const crc = WebUsb.crc32(sample, 0);
+        const req = WebUsb.encodeFxp2Request(BigInt(INPUT.session), 7, 10, sample, 4096);
+        const respBody = WebUsb.parseFxp2Response(b64dec(INPUT.fxp2_resp_b64), BigInt(INPUT.session), 7, 10, 4096);
+        const pathBytes = new Uint8Array('PLUGINS/GRID.WLM'.split('').map(ch => ch.charCodeAt(0)));
+        const fdbgReq = WebUsb.encodeFdbgRequest(WebUsb.OP.FS_WRITE_BEGIN, 9, sample.length, crc, pathBytes);
+        const fdbgReply = WebUsb.decodeFdbgReply(b64dec(INPUT.fdbg_reply_b64), WebUsb.OP.FS_WRITE_BEGIN, 9);
+        const devInfo = WebUsb.parseDeviceInfo(b64dec(INPUT.dev_info_b64));
+        emit({
+          crc: crc,
+          fxp2_req_b64: b64enc(req),
+          fxp2_resp_body_b64: b64enc(respBody),
+          fdbg_req_b64: b64enc(fdbgReq),
+          fdbg_reply_arg0: fdbgReply.arg0,
+          fdbg_reply_body_b64: b64enc(fdbgReply.data),
+          dev_info: devInfo,
+          has_serial: Object.prototype.hasOwnProperty.call(devInfo, 'serial')
+        });
+        """
+        out = _run_js(js, payload)
+        self.assertEqual(out["crc"], py_crc)
+        self.assertEqual(base64.b64decode(out["fxp2_req_b64"]), py_fxp2_req)
+        self.assertEqual(base64.b64decode(out["fxp2_resp_body_b64"]), sample)
+        self.assertEqual(base64.b64decode(out["fdbg_req_b64"]), py_fdbg_req)
+        self.assertEqual(out["fdbg_reply_arg0"], 4096)
+        self.assertEqual(base64.b64decode(out["fdbg_reply_body_b64"]), sample)
+        self.assertEqual(out["dev_info"]["manufacturer"], py_dev_info["manufacturer"])
+        self.assertEqual(out["dev_info"]["model"], py_dev_info["model"])
+        self.assertEqual(out["dev_info"]["version"], py_dev_info["version"])
+        self.assertEqual(out["dev_info"]["operations"], list(py_dev_info["operations"]))
+        self.assertFalse(out["has_serial"], "WebUSB DeviceInfo parser must not expose camera serial number")
+
+    def test_webusb_fdbg_client_mock_session(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node required for async WebUSB mock session test")
+        script = f"""
+        const assert = require('assert');
+        const WebUsb = require({json.dumps(str(WEB_DIR / 'lib' / 'webusb-fdbg.js'))});
+
+        class MockTransport {{
+          constructor() {{
+            this.session = 0x0102030405060708n;
+            this.limit = 4096;
+            this.files = new Map();
+            this.writeBuf = null;
+            this.writeMeta = null;
+            this.readMeta = null;
+            this.lastReply = null;
+            this.busyOnce = true;
+            this.abortCount = 0;
+            this.failChunkAt = -1;
+            this.hotPoll = 0;
+          }}
+          _packFxp2(id, op, status, body) {{
+            const raw = new Uint8Array(32 + body.length);
+            const dv = new DataView(raw.buffer);
+            raw[0]=0x46; raw[1]=0x58; raw[2]=0x50; raw[3]=0x32;
+            dv.setUint16(4, 2, true);
+            dv.setUint16(6, op, true);
+            dv.setUint32(8, Number(this.session & 0xffffffffn), true);
+            dv.setUint32(12, Number((this.session >> 32n) & 0xffffffffn), true);
+            dv.setUint32(16, id, true);
+            dv.setUint32(20, body.length, true);
+            dv.setUint32(24, (0x80000000 | status) >>> 0, true);
+            raw.set(body, 32);
+            dv.setUint32(28, WebUsb.crc32(raw, 0), true);
+            return raw;
+          }}
+          _packFdbr(op, reqId, status, arg0, arg1, payload) {{
+            const data = payload || new Uint8Array(0);
+            const raw = new Uint8Array(32 + data.length);
+            const dv = new DataView(raw.buffer);
+            raw[0]=0x46; raw[1]=0x44; raw[2]=0x42; raw[3]=0x52;
+            dv.setUint32(4, 2, true);
+            dv.setUint32(8, op, true);
+            dv.setUint32(12, reqId, true);
+            dv.setUint32(16, status, true);
+            dv.setUint32(20, arg0 >>> 0, true);
+            dv.setUint32(24, arg1 >>> 0, true);
+            dv.setUint32(28, data.length, true);
+            raw.set(data, 32);
+            return raw;
+          }}
+          _ascii(u8) {{ return String.fromCharCode(...u8); }}
+          async write(opcode, params, payload) {{
+            assert.strictEqual(opcode, WebUsb.FXP2_SUBMIT);
+            const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+            const id = dv.getUint32(16, true);
+            const op = dv.getUint16(6, true);
+            const req = payload.subarray(32);
+            const rdv = new DataView(req.buffer, req.byteOffset, req.byteLength);
+            const fop = rdv.getUint32(8, true);
+            const rid = rdv.getUint32(12, true);
+            const arg0 = rdv.getUint32(16, true);
+            const arg1 = rdv.getUint32(20, true);
+            const plen = rdv.getUint32(24, true);
+            const body = req.subarray(32, 32 + plen);
+            let fdbr;
+            if (fop === WebUsb.OP.STATUS) {{
+              const b = new Uint8Array(32); const bdv = new DataView(b.buffer);
+              bdv.setUint32(0, 2, true); bdv.setUint32(4, 3, true); bdv.setUint32(8, 256, true); bdv.setUint32(12, 65, true);
+              fdbr = this._packFdbr(fop, rid, 0, 0, 0, b);
+            }} else if (fop === WebUsb.OP.POOL_STAT) {{
+              const b = new Uint8Array(32); const bdv = new DataView(b.buffer);
+              bdv.setUint32(0, 2048*1024, true); bdv.setUint32(4, 1024*1024, true);
+              bdv.setUint32(8, 3072*1024, true); bdv.setUint32(12, 2048*1024, true);
+              bdv.setUint32(16, 384*1024, true); bdv.setUint32(20, 256*1024, true);
+              bdv.setUint32(24, 11264*1024, true); bdv.setUint32(28, 4096*1024, true);
+              fdbr = this._packFdbr(fop, rid, 0, 0, 0, b);
+            }} else if (fop === WebUsb.OP.FS_WRITE_BEGIN) {{
+              this.writeMeta = {{ path: this._ascii(body), total: arg0, crc: arg1 }};
+              this.writeBuf = new Uint8Array(arg0);
+              fdbr = this._packFdbr(fop, rid, 0, 256, 0);
+            }} else if (fop === WebUsb.OP.FS_WRITE_CHUNK) {{
+              if (this.failChunkAt === arg0) {{
+                fdbr = this._packFdbr(fop, rid, 5, 0, 0);
+              }} else {{
+                this.writeBuf.set(body, arg0);
+                fdbr = this._packFdbr(fop, rid, 0, body.length, 0);
+              }}
+            }} else if (fop === WebUsb.OP.FS_WRITE_COMMIT) {{
+              const crc = WebUsb.crc32(this.writeBuf, 0);
+              this.files.set(this.writeMeta.path, this.writeBuf.slice());
+              fdbr = this._packFdbr(fop, rid, 0, this.writeBuf.length, crc);
+            }} else if (fop === WebUsb.OP.FS_WRITE_ABORT) {{
+              this.abortCount++;
+              fdbr = this._packFdbr(fop, rid, 0, 0, 0);
+            }} else if (fop === WebUsb.OP.FS_LIST) {{
+              const recs = new Uint8Array(64); const r = new DataView(recs.buffer);
+              'GRID.WLM'.split('').forEach((c, i) => recs[i] = c.charCodeAt(0));
+              r.setUint32(48, 1234, true);
+              fdbr = this._packFdbr(fop, rid, 0, 1, 0, recs);
+            }} else if (fop === WebUsb.OP.FS_READ_BEGIN) {{
+              const f = this.files.get(this._ascii(body));
+              this.readMeta = {{ data: f, crc: 0 }};
+              fdbr = this._packFdbr(fop, rid, 0, 256, 0);
+            }} else if (fop === WebUsb.OP.FS_READ_CHUNK) {{
+              const end = Math.min(this.readMeta.data.length, arg0 + arg1);
+              const piece = this.readMeta.data.subarray(arg0, end);
+              this.readMeta.crc = WebUsb.crc32(piece, this.readMeta.crc);
+              const eof = end >= this.readMeta.data.length ? 1 : 0;
+              fdbr = this._packFdbr(fop, rid, 0, eof, this.readMeta.crc, piece);
+            }} else if (fop === WebUsb.OP.FS_READ_END) {{
+              fdbr = this._packFdbr(fop, rid, 0, this.readMeta.data.length, this.readMeta.crc);
+            }} else if (fop === WebUsb.OP.HOT_LIST) {{
+              const recs = new Uint8Array(64); const r = new DataView(recs.buffer);
+              'GRID.WLM'.split('').forEach((c, i) => recs[i] = c.charCodeAt(0));
+              r.setUint32(48, 2, true); r.setUint32(52, 3, true); r.setUint32(56, 3, true); r.setUint32(60, 1, true);
+              fdbr = this._packFdbr(fop, rid, 0, 1, 0, recs);
+            }} else if (fop === WebUsb.OP.HOT_RELOAD) {{
+              this.hotPoll = 0;
+              fdbr = this._packFdbr(fop, rid, 0, 0, 0);
+            }} else if (fop === WebUsb.OP.HOT_STATUS) {{
+              this.hotPoll++;
+              const b = new Uint8Array(20); const bdv = new DataView(b.buffer);
+              if (this.hotPoll < 2) {{ bdv.setUint32(0, 1, true); bdv.setUint32(4, 1, true); }}
+              else {{ bdv.setUint32(0, 0, true); bdv.setUint32(4, 2, true); bdv.setUint32(8, 1, true); }}
+              fdbr = this._packFdbr(fop, rid, 0, 0, 0, b);
+            }}
+            this.lastReply = this._packFxp2(id, op, 0, fdbr);
+          }}
+          async read(opcode) {{
+            if (opcode === WebUsb.FXP2_HELLO) {{
+              const b = new Uint8Array(64); const dv = new DataView(b.buffer);
+              b[0]=0x46; b[1]=0x58; b[2]=0x50; b[3]=0x32;
+              dv.setUint32(4, 2, true);
+              dv.setUint32(8, Number(this.session & 0xffffffffn), true);
+              dv.setUint32(12, Number((this.session >> 32n) & 0xffffffffn), true);
+              dv.setUint32(16, this.limit, true);
+              dv.setUint32(20, (1 << (WebUsb.PTP_OP_FDBG - 1)), true);
+              dv.setUint32(24, 103, true);
+              dv.setUint32(28, 1, true);
+              dv.setUint32(36, 4, true);
+              return b;
+            }}
+            if (this.busyOnce) {{
+              this.busyOnce = false;
+              throw new WebUsb.PtpError(WebUsb.PTP_DEVICE_BUSY);
+            }}
+            return this.lastReply;
+          }}
+        }}
+
+        (async () => {{
+          const tr = new MockTransport();
+          const fxp2 = new WebUsb.Fxp2Client(tr, {{ timeoutMs: 2000 }});
+          const hello = await fxp2.hello();
+          assert.strictEqual(hello.firmware, 'C 1.03');
+          const fdbg = new WebUsb.FdbgClient(fxp2, {{ timeoutMs: 2000 }});
+          const st = await fdbg.status();
+          assert.strictEqual(st.devMode, true);
+          assert.strictEqual(st.cardMounted, true);
+          assert.strictEqual(st.maxChunk, 256);
+
+          const pools = await fdbg.poolStat();
+          assert.strictEqual(pools.heapBorrow.usedBytes, 128 * 1024);
+
+          const blob = new Uint8Array(700);
+          for (let i = 0; i < blob.length; i++) blob[i] = (i * 37 + 3) & 0xff;
+          const wr = await fdbg.writeFile('PLUGINS/TEST.WLM', blob);
+          assert.strictEqual(wr.bytes, 700);
+          const rd = await fdbg.readFile('PLUGINS/TEST.WLM');
+          assert.strictEqual(rd.crc32, wr.crc32);
+          assert.deepStrictEqual(rd.data, blob);
+
+          const entries = await fdbg.listDir('PLUGINS');
+          assert.strictEqual(entries[0].name, 'GRID.WLM');
+
+          const hot = await fdbg.hotList();
+          assert.strictEqual(hot[0].phase, 'ACTIVE');
+          const hr = await fdbg.hotReload('GRID.WLM', 2000);
+          assert.strictEqual(hr.result, 'UPDATED');
+          assert.strictEqual(hr.updated, 1);
+
+          await assert.rejects(() => fdbg.writeFile('BOOT.BIN', new Uint8Array(4)), /protected/i);
+          await assert.rejects(() => fdbg.deleteFile('PORTS/P_824B1C.BIN'), /protected/i);
+
+          tr.failChunkAt = 256;
+          await assert.rejects(() => fdbg.writeFile('PLUGINS/BAD.WLM', blob));
+          assert.strictEqual(tr.abortCount, 1);
+          console.log('MOCK_OK');
+        }})().catch((e) => {{ console.error(e); process.exit(1); }});
+        """
+        proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+        self.assertIn("MOCK_OK", proc.stdout)
+
+    def test_exporter_stages_webusb_assets(self) -> None:
+        exp = _load_module("export_web_release", EXPORTER_PATH)
+        with tempfile.TemporaryDirectory(prefix="fx-export-usb-") as td:
+            out_site = Path(td) / "site"
+            rc = exp.main(["--out", str(out_site)])
+            self.assertEqual(rc, 0)
+            self.assertTrue((out_site / "lib" / "webusb-fdbg.js").is_file())
+            self.assertTrue((out_site / "camera-usb.js").is_file())
 
 
 if __name__ == "__main__":

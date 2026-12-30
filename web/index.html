@@ -21,6 +21,7 @@
       </div>
       <div class="hero-actions">
         <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
+        <a class="btn btn-ghost btn-sm" id="hero-usb-link" href="#usb-panel" data-i18n="usbLink">USB 直连相机</a>
         <a class="btn btn-ghost btn-sm" id="hero-guide-link" href="#guide-panel" data-i18n="guideLink">完整安装教程</a>
         <a class="btn btn-ghost btn-sm" id="hero-loader-link" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderReleasesLink">Loader 下载</a>
         <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
@@ -181,6 +182,119 @@
       <pre class="tree-box hidden" id="tree-preview"></pre>
     </section>
 
+    <!-- WebUSB Direct Camera Console -->
+    <section class="panel usb-panel" id="usb-panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">
+            <span class="step-badge step-badge-usb">USB</span>
+            <span id="usb-panel-title">WebUSB 浏览器直连相机（免拔卡）</span>
+          </h2>
+          <p class="usb-panel-sub" id="usb-panel-sub">通过 USB-C 数据线直接向已启动 Fenestra 的 Z50II 同步插件、上传 LUT/快门声、查看实时内存池并热重载。全程本地直连，不经过任何服务器。</p>
+        </div>
+        <div class="usb-head-actions">
+          <button class="btn btn-primary btn-sm" id="usb-connect-btn" type="button">连接相机 (WebUSB)</button>
+          <button class="btn btn-sm hidden" id="usb-refresh-btn" type="button">刷新状态</button>
+          <button class="btn btn-ghost btn-sm hidden" id="usb-disconnect-btn" type="button">断开连接</button>
+        </div>
+      </div>
+
+      <div class="usb-callout usb-callout-warn hidden" id="usb-unsupported"></div>
+      <div class="usb-status-strip hidden" id="usb-status-strip"></div>
+      <div class="usb-callout usb-callout-warn hidden" id="usb-devmode-banner"></div>
+      <div class="usb-callout usb-callout-warn hidden" id="usb-card-banner"></div>
+      <div class="usb-callout usb-callout-err hidden" id="usb-error-box"></div>
+
+      <div class="usb-os-hints hidden" id="usb-os-hints">
+        <p id="usb-hint-mac"></p>
+        <div class="usb-cmd-row">
+          <code>killall -9 ptpcamerad</code>
+          <button class="btn btn-ghost btn-sm" id="usb-copy-mac-btn" type="button">复制命令</button>
+        </div>
+        <p class="usb-hint-dim" id="usb-hint-win"></p>
+        <p class="usb-hint-dim" id="usb-hint-linux"></p>
+      </div>
+
+      <div class="usb-progress hidden" id="usb-progress-wrap">
+        <div class="usb-bar-track"><div class="usb-bar-fill is-accent" id="usb-progress-bar"></div></div>
+        <div class="usb-progress-text" id="usb-progress-text"></div>
+      </div>
+
+      <div class="hidden" id="usb-workspace">
+        <div class="tabs usb-tabs">
+          <button class="tab-btn active" type="button" data-usb-tab="sync" id="usb-tab-sync">同步已选卡包</button>
+          <button class="tab-btn" type="button" data-usb-tab="pools" id="usb-tab-pools">实时内存与热重载</button>
+          <button class="tab-btn" type="button" data-usb-tab="files" id="usb-tab-files">SD 卡文件管理</button>
+        </div>
+
+        <div id="usb-pane-sync">
+          <p class="usb-pane-desc" id="usb-sync-intro"></p>
+          <div class="usb-callout" id="usb-sync-skip-boot"></div>
+          <label class="opt-check usb-inline-opt">
+            <input type="checkbox" id="usb-sync-prune">
+            <span id="usb-sync-prune-label"></span>
+          </label>
+          <div class="usb-actions-row">
+            <button class="btn btn-primary" id="usb-sync-start-btn" type="button">开始同步到相机</button>
+            <button class="btn btn-secondary hidden" id="usb-sync-reload-btn" type="button">立即热重载插件</button>
+          </div>
+          <div class="usb-callout usb-callout-warn hidden" id="usb-sync-port-note"></div>
+        </div>
+
+        <div class="hidden" id="usb-pane-pools">
+          <div class="usb-subhead">
+            <strong id="usb-pool-title">实时内存池水位</strong>
+          </div>
+          <div class="usb-pool-grid" id="usb-pool-grid"></div>
+          <div class="usb-subhead">
+            <strong id="usb-hot-title">运行时插件与热重载</strong>
+            <button class="btn btn-sm" id="usb-hot-reload-all-btn" type="button">全部热重载</button>
+          </div>
+          <div class="usb-callout hidden" id="usb-hot-msg"></div>
+          <div class="usb-table-wrap">
+            <table class="usb-table">
+              <thead>
+                <tr>
+                  <th id="usb-hot-th-slot">槽位</th>
+                  <th id="usb-hot-th-file">文件</th>
+                  <th id="usb-hot-th-phase">状态</th>
+                  <th id="usb-hot-th-gen">代数</th>
+                  <th id="usb-hot-th-act">操作</th>
+                </tr>
+              </thead>
+              <tbody id="usb-hot-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="hidden" id="usb-pane-files">
+          <div class="usb-files-bar">
+            <div class="tabs usb-dir-pills" id="usb-dir-pills"></div>
+            <div class="usb-row-actions">
+              <button class="btn btn-sm" id="usb-files-upload-btn" type="button">上传文件</button>
+              <button class="btn btn-ghost btn-sm" id="usb-files-refresh-btn" type="button">刷新列表</button>
+              <input class="hidden" id="usb-files-upload-input" type="file" multiple>
+            </div>
+          </div>
+          <div class="usb-upload-drop" id="usb-files-drop">
+            <span id="usb-files-upload-text"></span>
+          </div>
+          <div class="usb-table-wrap">
+            <table class="usb-table">
+              <thead>
+                <tr>
+                  <th id="usb-files-th-name">文件名</th>
+                  <th id="usb-files-th-size">大小</th>
+                  <th id="usb-files-th-act">操作</th>
+                </tr>
+              </thead>
+              <tbody id="usb-files-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Install & Asset Placement Guide -->
     <section class="panel guide-panel" id="guide-panel">
       <div class="panel-header">
@@ -230,6 +344,7 @@
         <span class="stat-sub" id="dock-size"></span>
       </div>
       <div class="dock-actions">
+        <button class="btn btn-secondary hidden" id="usb-sync-dock-btn" type="button" data-i18n="usbSyncDock">USB 同步到相机</button>
         <button class="btn btn-secondary hidden" id="write-sd-btn" type="button" data-i18n="writeSd">直接写入 SD 卡</button>
         <button class="btn btn-primary" id="download-zip-btn" type="button" data-i18n="downloadZip">生成并下载 SD 卡包 (.zip)</button>
       </div>
@@ -240,8 +355,10 @@
 
   <script src="lib/bootpkg.js"></script>
   <script src="lib/zip.js"></script>
+  <script src="lib/webusb-fdbg.js"></script>
   <script src="plugins-catalog.js"></script>
   <script src="guide.js"></script>
   <script src="app.js"></script>
+  <script src="camera-usb.js"></script>
 </body>
 </html>
