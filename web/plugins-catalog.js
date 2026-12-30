@@ -120,10 +120,10 @@
       category: "photo",
       status: "tested",
       recommended: false,
-      titleZh: "照片风格特效（黑柔/颗粒/日期/画框）",
-      titleEn: "Photo FX (Mist / Film Grain / Date / Border)",
-      descZh: "机内直出 JPEG 后期特效，支持 HDF 高光柔焦、黑柔/白柔、负片/黑白颗粒、漏光、实时 RTC 复古日期戳与胶片画框。",
-      descEn: "In-camera JPEG finishing effects: HDF glow, black/white mist, film grain, light leak, live RTC date stamp, and borders.",
+      titleZh: "照片特效 PhotoFX（Zf 颗粒/黑柔 HDF/日期）",
+      titleEn: "PhotoFX (Zf Film Grain / Black Mist & HDF / Date)",
+      descZh: "机内直出 JPEG 后期特效 v0.3.0：真尼康 Zf 银盐扭曲环面颗粒（3 大小 × 6 强度）、纯 Y 32 行极速 16×16 黑柔/HDF 高光柔焦、姿态感知实时 RTC 石英日期水印。",
+      descEn: "In-camera JPEG finishing v0.3.0: Nikon Zf twisted-torus silver-halide grain (3 sizes x 6 levels), fast Y-only 16x16 Black Mist / HDF highlight diffusion, and posture-aware RTC quartz date stamp.",
       cfg: "PHOTOFX.CFG"
     },
     {
@@ -299,7 +299,7 @@
     orient:   { sessionKb: 192, serviceKb: 0 },
     battery:  { sessionKb: 192, serviceKb: 0 },
     shutrcnt: { sessionKb: 192, serviceKb: 0 },   // zero-hook read-only DataService counters
-    photofx:  { sessionKb: 224, serviceKb: 64 },  // in-camera JPEG row-streaming DSP
+    photofx:  { sessionKb: 640, serviceKb: 0 },   // 486 KiB EL0 image (Zf 512x256 torus + 16x16 u8 grid + 32-row Y strip)
     uitheme:  { sessionKb: 192, serviceKb: 120 }, // palette + icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
     afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging
