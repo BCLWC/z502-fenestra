@@ -50,7 +50,7 @@ enum { LIVE_CURVE = 0x4e8u, LIVE_ALSO = 0xd24u, LIVE_BLOCK = 0xd28u,
  * These bytes of it are compared and nothing else. */
 enum { LIVE_LAST = 0x28u, LIVE_ALL = 0x38u, LIVE_TURN = 0x3cu, TURNS = 4u, CHROMA_TURN = 3u, CURVES_TURN = 4u, LAST_BYTES = 0x218u };
 static const uint16_t chroma_reasons[] = {0x13au, 0x14cu, 0x14fu}, curve_reasons[] = {0x1d2u};
-enum { REASONS = 3u, TRIES = 8u, PHOTOS = 8u };
+enum { REASONS = 3u, TRIES = 8u, PHOTOS = 64u };       /* a burst can have many on their way */
 
 static uint64_t word(uint64_t at)
 {
@@ -256,7 +256,7 @@ uint64_t fx_z502_lut_grade_live_2b(void *in, void *const *out) { return live_2(Z
 /* ---- photos ----
  * Several can be on their way at once, and all their tables are written every time. The first step decides which
  * grade a photo gets, so that it never has the matrix of one and the curves of another. */
-typedef struct { _Atomic uint64_t photo; _Atomic uint32_t number; } Decided;
+typedef struct { _Atomic uint64_t photo; _Atomic uint32_t number, instead; } Decided;     /* instead: of the table */
 static Decided decided[2][PHOTOS];
 static _Atomic uint32_t next[2];
 
@@ -273,8 +273,32 @@ static int high_speed(uint64_t photo)
     const volatile uint8_t *p = info && !(info & 3u) ? fw_view(info, 4u) : 0;
     return p && *(const volatile uint32_t *)(const volatile void *)p == KIND_HIGH_SPEED;
 }
-/* A table takes longer for each picture than the camera has at 15 or 30 a second. Such photos get what live view has,
- * if there is something, and the encoder leaves them alone. */
+/* A photo that comes soon after another one, or while one is in the encoder. The slower bursts have no mark of their own,
+ * and several photos in a row would wait for each other's table: the first gets the table, the others what live view has.
+ * The camera asks more than once for a photo, and has it at the same place each time: the answer stays for a while. */
+enum { SOON_MS = 1500u, SAME_MS = 400u, ASKED = 16u };
+typedef struct { _Atomic uint64_t photo, at; _Atomic uint32_t soon; } Asked;
+static Asked asked[ASKED];
+static _Atomic uint32_t asked_next;
+static _Atomic uint64_t asked_last;
+static int soon(uint64_t photo)
+{
+    const uint64_t rate = fw_rate() / 1000u, at = fw_ticks();
+    uint32_t i = 0u;
+    if (!rate) return 0;
+    while (i < ASKED && atomic_load(&asked[i].photo) != photo) ++i;
+    if (i < ASKED && at - atomic_load(&asked[i].at) < SAME_MS * rate) return atomic_load(&asked[i].soon) != 0u;
+    if (i == ASKED) i = atomic_fetch_add(&asked_next, 1u) % ASKED;
+    const uint64_t last = atomic_exchange(&asked_last, at);
+    const uint32_t is = (last && at - last < SOON_MS * rate) || fx_z502_photo_ms() == 1u;
+    atomic_store(&asked[i].photo, 0u);
+    atomic_store(&asked[i].at, at);
+    atomic_store(&asked[i].soon, is);
+    atomic_store(&asked[i].photo, photo);
+    return is != 0u;
+}
+/* A table takes longer for each picture than the camera has at 15 or 30 a second, or in any burst. Such photos get what
+ * live view has, if there is something, and the encoder leaves them alone. */
 static int photo_heif(uint64_t photo, uint32_t stage)
 {
     return heif(word(photo + (stage ? BACK_INFO : LIVE_INFO)), stage ? BACK_KIND : LIVE_KIND);
@@ -282,7 +306,9 @@ static int photo_heif(uint64_t photo, uint32_t stage)
 static uint32_t photo_wants(uint64_t photo, uint32_t stage)
 {
     const uint32_t number = photo ? fx_lut_grade_now() : 0u;
-    return !number && photo && stage && fx_color_lut_wanted() && high_speed(photo) ? fx_lut_grade_shown() : number;
+    if (number || !photo || !stage || !fx_color_lut_wanted()) return number;
+    const int is = soon(photo);         /* counts every photo */
+    return is || high_speed(photo) ? fx_lut_grade_shown() : 0u;
 }
 static uint32_t photo_number(uint64_t photo, uint32_t stage)
 {
@@ -320,6 +346,7 @@ uint64_t fx_z502_lut_grade_photo_1(void *in, void *const *out)
 {
     uint32_t stage, i = 0u;
     const uint64_t photo = photo_of(in, FRONT_1, &stage), r = stock(Z502_GRADE_PHOTO_1, in, out);
+    const int table = fx_color_lut_wanted();
     uint32_t number = photo_number(photo, stage);
     uint8_t *const at = number ? output(out, 1u, PHOTO_MATRIX + 18u) : 0;
     if (!at) number = 0u;
@@ -328,24 +355,31 @@ uint64_t fx_z502_lut_grade_photo_1(void *in, void *const *out)
         if (i == PHOTOS) i = atomic_fetch_add(&next[stage], 1u) % PHOTOS;
         atomic_store(&decided[stage][i].photo, 0u);
         atomic_store(&decided[stage][i].number, number);
+        atomic_store(&decided[stage][i].instead, number && table);
+        if (stage && table) fx_z502_boot_report_photo(number ? PHOTO_HARDWARE : PHOTO_TABLE);
         atomic_store(&decided[stage][i].photo, photo);
     }
     matrix(number, at ? at + PHOTO_MATRIX : 0);
     return r;
 }
 
+static const Decided *decided_for(uint64_t photo, uint32_t stage)
+{
+    for (uint32_t i = 0; photo && i < PHOTOS; ++i) if (atomic_load(&decided[stage][i].photo) == photo) return &decided[stage][i];
+    return 0;
+}
 static uint32_t number_of(uint64_t photo, uint32_t stage)
 {
-    for (uint32_t i = 0; photo && i < PHOTOS; ++i)
-        if (atomic_load(&decided[stage][i].photo) == photo) return atomic_load(&decided[stage][i].number);
-    return UNKNOWN;
+    const Decided *d = decided_for(photo, stage);
+    return d ? atomic_load(&d->number) : UNKNOWN;
 }
-/* Only for photos at high speed. What the others get is what is in use when they are encoded. */
+/* For photos that got a grade in place of the table. What the others get is what is in use when they are encoded. */
 int fx_lut_grade_has(uint64_t photo)
 {
+    const Decided *d = decided_for(photo, 1u);
+    if (d && atomic_load(&d->instead)) return 1;
     if (!photo || !high_speed(photo)) return 0;
-    const uint32_t number = number_of(photo, 1u);
-    return number == UNKNOWN ? photo_number(photo, 1u) != 0u : number != 0u;
+    return d ? atomic_load(&d->number) != 0u : photo_number(photo, 1u) != 0u;
 }
 
 uint64_t fx_z502_lut_grade_photo_2(void *in, void *const *out)

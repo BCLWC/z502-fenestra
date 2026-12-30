@@ -89,7 +89,7 @@ typedef struct {
     uint32_t active_crc32, active_grid; /* grid 0: the camera's own colours */
     uint32_t generation;                /* counts COMMIT and RESTORE that changed something */
     uint32_t staged;                    /* bytes received since BEGIN */
-    uint32_t cache_bytes;               /* 0: works without the cache, slower */
+    uint32_t cache_bytes;               /* what makes photos faster; 0: no memory for it, slower */
     uint32_t applied, repeated, skipped;/* pictures; an MPF preview counts as one. repeated: had the table already */
     uint32_t skip;                      /* COLOR_LUT_SKIP_.. */
     uint32_t last_format;               /* format | layout << 16 as the encoder got them, of the last picture */

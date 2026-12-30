@@ -110,6 +110,23 @@ void fx_z502_boot_report_live(uint32_t grade, uint32_t groups, uint32_t everythi
     atomic_fetch_add(&live_pictures, 1u);
 }
 
+/* ---- how far the photos have come ----
+ * A photo is one to three pictures in the encoder: main, medium, small. A burst that hangs stands at one of the steps. */
+enum { STUCK_S = 6u, RESTING_MS = 3000u };
+static _Atomic uint32_t photo_count[PHOTO_STEPS];
+static _Atomic uint64_t photo_first, photo_last;
+void fx_z502_boot_report_photo(uint32_t step)
+{
+    const uint64_t now = fx_load_ticks_now(), last = atomic_exchange(&photo_last, now);
+    if (!last || now - last > 2u * fx_load_frq_hz()) atomic_store(&photo_first, now);
+    if (step < PHOTO_STEPS) atomic_fetch_add(&photo_count[step], 1u);
+}
+static int photo_stuck(uint64_t now, uint64_t hz)
+{
+    const uint64_t last = atomic_load(&photo_last);
+    return atomic_load(&photo_count[PHOTO_IN]) != atomic_load(&photo_count[PHOTO_OUT]) && now > last && now - last > STUCK_S * hz;
+}
+
 /* ---- what became of the theme ----
  * The plugin's task writes, the loader task reads what is complete. */
 enum { NOTES = 6u, QUIET_MS = 3000u };
@@ -192,6 +209,15 @@ static void files(const FxZ63FileNews *f)
     put(", last wrong "); put(f->name); number(" block at ", f->block_at); number(" of ", f->block_bytes);
     number(" bytes, from byte ", f->from); number(" on ", f->bytes); put(" bytes");
 }
+static void photo_steps(uint64_t hz)
+{
+    static const char *const names[PHOTO_STEPS] = {"\nphotos: for the table ", ", for the hardware ", "; pictures into the encoder ",
+                                                   ", through the table ", ", out ", ", waited in vain "};
+    const uint64_t last = atomic_load(&photo_last), first = atomic_load(&photo_first);
+    if (!last) return;
+    for (uint32_t i = 0u; i < PHOTO_STEPS; ++i) number(names[i], atomic_load(&photo_count[i]));
+    number("; last ones from ms ", first * 1000u / hz); number(" to ", last * 1000u / hz);
+}
 static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char *when)
 {
     static const char *const phases[] = {"none", "loading", "active", "stopping", "stopped", "FAILED", "finished"};
@@ -250,6 +276,7 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
         number(names[i], atomic_load(&row_seen[i]));
     number("\nlive view: pictures ", atomic_load(&live_pictures)); number(", grade ", atomic_load(&live_grade));
     number(", table groups asked for ", atomic_load(&live_groups)); number(", all tables by the camera ", atomic_load(&live_full));
+    photo_steps(hz);
     files(&fs->file_news);
     theme(hz);
     const uint32_t last = atomic_load(&change_at);
@@ -447,10 +474,24 @@ static int watch_live(uint64_t now, uint64_t hz)
     uint64_t page[8], sum;
     const uint32_t n = atomic_load(&live_pictures);
     if (n != before) { before = n; since = now; done = 0u; return 0; }
+    /* a burst stops it as well: the card belongs to the photos until they are done, or hang */
+    const uint32_t photo = fx_z502_photo_ms();
+    if (photo && photo < RESTING_MS && !photo_stuck(now, hz)) return 0;
     if (!n || done || halts >= HALTS || now - since < HALT_S * hz || menu_pages(page, &sum)) return 0;
     done = 1u;
     ++halts;
     save_tasks(page, 0u, now / hz);
+    return 1;
+}
+
+static int watch_photo(uint64_t now, uint64_t hz)
+{
+    static uint32_t before, halts;
+    const uint32_t in = atomic_load(&photo_count[PHOTO_IN]);
+    if (in == before || halts >= HALTS || !photo_stuck(now, hz)) return 0;
+    before = in;
+    ++halts;
+    save_tasks(0, 0u, now / hz);
     return 1;
 }
 
@@ -489,7 +530,8 @@ void fx_z502_boot_report_tick(FxPortState *s)
     const uint32_t noted_now = atomic_load_explicit(&note_at, memory_order_acquire), photo = fx_z502_photo_ms();
     const char *when = 0;
     int stopped = 0;
-    if (watch_menu(now, hz)) when = "a menu has not changed for 5 s: TASK_nnn.BIN";
+    if (watch_photo(now, hz)) when = "a photo hangs: TASK_nnn.BIN";
+    else if (watch_menu(now, hz)) when = "a menu has not changed for 5 s: TASK_nnn.BIN";
     else if ((stopped = watch_live(now, hz)) != 0) when = "live view has stopped: TASK_nnn.BIN";
     else if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
     else if (row) { looked = 1u; when = "i menu opened"; }

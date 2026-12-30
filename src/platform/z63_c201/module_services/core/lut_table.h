@@ -11,13 +11,13 @@ typedef enum { LUT_OK = 0, LUT_E_ARG } LutResult;
 /* Y, Cb, Cr times 64, Cb and Cr with 128 added first; 0..16352 */
 typedef struct { int16_t v[4]; } LutNode;
 typedef struct {
-    LutNode node[LUT_MAX_NODES];        /* red index fastest */
     uint32_t grid;                      /* 2..33 */
+    LutNode node[LUT_MAX_NODES];        /* red index fastest. Memory for the first grid^3 is enough */
 } LutTable;
 
 /* Optional. May be shared by several cores. Start it again after every change of the table. */
 typedef struct { uint32_t *word; uint32_t chroma_bits; } LutCache;
-#define LUT_CACHE_WORDS(bits) ((uint32_t)1 << (8u + 2u * (bits)))       /* bits 5: 1 MiB, 6: 4 MiB */
+#define LUT_CACHE_WORDS(bits) ((uint32_t)1 << (7u + 2u * (bits)))       /* bits 5: 512 KiB, 6: 2 MiB */
 LutResult lut_cache_init(LutCache *c, uint32_t *words, size_t count, uint32_t bits);
 
 enum { LUT_FRAME_CRCB = 1u, LUT_FRAME_420 = 2u };
@@ -28,5 +28,16 @@ typedef struct {
 /* Rows first..end-1. Separate rows may run on separate cores. The result is the same with and without a cache.
  * With 4:2:0 `first` is even and `end` is even or the height. */
 LutResult lut_apply_rows(const LutTable *t, const LutCache *cache, const LutFrame *f, uint32_t first, uint32_t end);
+
+/* The same table, prepared for pictures: indexed with Y, Cb and Cr themselves, so that a pair of pixels needs neither the
+ * way to RGB nor its clamps, and shares the weights of its chroma. Not the same result to the bit: at most a few steps
+ * of 255 beside lut_apply_rows. The time does not depend on the picture, that with the cache does very much. */
+enum { LUT_FINE_GRID = 33, LUT_FINE_STEP = 8 };
+typedef struct { uint64_t node[LUT_FINE_GRID * LUT_FINE_GRID * LUT_FINE_GRID]; } LutFine;    /* Y fastest, then Cb */
+void lut_fine_build(LutFine *fine, const LutTable *t);
+/* 4:2:2 only */
+LutResult lut_fine_rows(const LutFine *fine, const LutFrame *f, uint32_t first, uint32_t end);
+/* 1: few colours that stay together, a wall for instance. Then the cache is faster. Looks at some rows only. */
+int lut_frame_is_plain(const LutFrame *f);
 uint32_t lut_sample(const LutTable *t, uint32_t y, uint32_t cb, uint32_t cr);  /* Y | Cb << 8 | Cr << 16 */
 #endif
