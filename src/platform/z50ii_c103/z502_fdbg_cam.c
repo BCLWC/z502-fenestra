@@ -109,12 +109,28 @@ static uint32_t cam_mkdir(void *ctx, const char *path) {
     return 1u;
 #endif
 }
+static void cam_pool_stat(void *ctx, uint32_t out[8]) {
+    FxPortState *s = (FxPortState *)ctx;
+    memset(out, 0, 8u * sizeof(uint32_t));
+#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(Z63_MM_POOL_FREE_FN) && defined(Z63_MM_POOL_LARGEST_FN)
+    out[0] = ((uint32_t (*)(uint32_t))(uintptr_t)Z63_MM_POOL_FREE_FN)(0u);
+    out[1] = ((uint32_t (*)(uint32_t))(uintptr_t)Z63_MM_POOL_LARGEST_FN)(0u);
+    out[2] = ((uint32_t (*)(uint32_t))(uintptr_t)Z63_MM_POOL_FREE_FN)(1u);
+    out[3] = ((uint32_t (*)(uint32_t))(uintptr_t)Z63_MM_POOL_LARGEST_FN)(1u);
+#endif
+#ifdef FX_PORT_SESSION_HEAP_BUDGET
+    out[4] = FX_PORT_SESSION_HEAP_BUDGET;
+#endif
+    out[5] = s ? atomic_load_explicit(&s->session_heap_left, memory_order_acquire) : 0u;
+    out[6] = 11u << 20;
+    out[7] = 4u << 20;
+}
 static void cam_fill_io(Z502FdbgIO *io) {
     *io = (Z502FdbgIO){
         cam_open, cam_read, cam_write, cam_close, cam_unlink, cam_rename,
         cam_dir_open, cam_dir_next, cam_dir_close, cam_drive, cam_dev_mode,
         cam_mounted, cam_payload_limit, cam_hot_req, cam_hot_stat, cam_hot_lst,
-        cam_mkdir,
+        cam_mkdir, cam_pool_stat,
     };
 }
 
@@ -163,13 +179,12 @@ void fx_z502_fdbg_on_tick(FxPortState *s, uint64_t session, uint32_t generation,
 
 void fx_z502_fdbg_on_revoke(FxPortState *s) {
     Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
-    if (fdbg) z502_fdbg_request_abort(fdbg);
+    if (fdbg && (fdbg->rd_active || fdbg->wr_active)) z502_fdbg_request_abort(fdbg);
 }
 
 int fx_z502_fdbg_quiesced(FxPortState *s) {
     Z502FdbgState *fdbg = fx_z502_fdbg_state(s);
     if (!fdbg) return 1;
-    return !fdbg->rd_active && !fdbg->wr_active &&
-           !atomic_load_explicit(&fdbg->abort_req, memory_order_acquire);
+    return !fdbg->rd_active && !fdbg->wr_active;
 }
 #endif

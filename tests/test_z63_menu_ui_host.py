@@ -93,6 +93,14 @@ void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core; }
+const FxNativeEvent *fx_port_nav_table(const FxPortState *s) { (void)s; return g_nav; }
+FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { (void)s; return 0; }
+void fx_worker_wait_signal(void *w) { (void)w; }
+FxResult fx_port_loader_demand_load(FxPortState *s, uint32_t slot) { (void)s; (void)slot; return FX_OK; }
+FxResult fx_port_loader_demand_unload(FxPortState *s, uint32_t slot) { (void)s; (void)slot; return FX_OK; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
+int fx_z63_menu2_lock(FxZ63Menu2State *m, uint32_t spins) { (void)m; (void)spins; return 1; }
+void fx_z63_menu2_unlock(FxZ63Menu2State *m) { (void)m; }
 uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
 uint32_t fx_port_manage_modules(void *p) { (void)p; return 1u; }
 int fx_port_menu_ptp_active(void) { return 1; }
@@ -103,6 +111,7 @@ uint32_t fx_port_safe_format_toggle(void *p) { (void)p; return 1u; }
 uint32_t fx_port_clear_nvm_action(void *p) { (void)p; return 1u; }
 int fx_z63_gate_set_dev_mode(FxPortState *s, int on) { (void)s; (void)on; return 0; }
 int fx_z63_gate_restore_factory(FxPortState *s) { (void)s; return 0; }
+void fx_z63_gate_boot_from_card(FxPortState *s) { (void)s; }
 uint32_t fx_native_ui_page_close(void *page) { (void)page; return 1u; }
 void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     (void)s;
@@ -736,6 +745,7 @@ class MenuUiLivePageTests(unittest.TestCase):
                 str(src),
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/native_menu.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_plugin_catalog.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_ui.c'),
                 '-o', str(exe),
             ]

@@ -31,6 +31,13 @@ void fx_port_release(void *memory) {
     FX_PORT_FN(FX_PORT_HEAP_RELEASE, void (*)(void *))(memory);
 }
 
+#include "port_session_heap.h"
+
+void *fx_port_allocate_session(FxPortState *s, uint32_t bytes) { return session_heap_take(s, bytes); }
+void fx_port_release_session(FxPortState *s, void *memory, uint32_t bytes) { session_heap_free(s, memory, bytes); }
+void *fx_port_worker_alloc_session(uint32_t bytes) { return session_heap_take(fx_port_state(), bytes); }
+void fx_port_worker_free_session(void *memory, uint32_t bytes) { session_heap_free(fx_port_state(), memory, bytes); }
+
 void *fx_port_map_allocate(void *context, uint32_t bytes) {
     (void)context;
     return fx_port_allocate(bytes);
@@ -417,6 +424,9 @@ FxPortState *fx_port_ensure_early_state(void) {
         return 0;
     }
     memset(s, 0, sizeof(*s));
+#ifdef FX_PORT_SESSION_HEAP_BUDGET
+    atomic_store_explicit(&s->session_heap_left, FX_PORT_SESSION_HEAP_BUDGET, memory_order_release);
+#endif
     s->runtime = rt;
     FxStartupService *startup = fx_port_core_startup(s);
     FxStartupFiles *sf = fx_port_core_startup_files(s);

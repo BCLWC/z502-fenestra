@@ -36,6 +36,9 @@ typedef struct FxPortFeatureHooks {
     void (*on_ptp_tick)(FxPortState *s, uint64_t session, uint32_t generation, int enabled);
     uint32_t (*ptp_backend_extra)(FxPortState *s, uint16_t op, const uint8_t *in,
                                   uint32_t bytes, uint8_t *out, uint32_t *count, int *handled);
+    void (*on_loader_ready)(FxPortState *s);
+    FxResult (*install_switches)(FxPortState *s, const uint8_t *rows, uint32_t count,
+                                 uint64_t *launch);
     void (*on_loader_tick)(FxPortState *s);
     const FxPlatform *(*platform_view)(FxPortState *s, const FxPlatform *base);
     int (*lookup_text_lang)(FxPortState *s, int32_t language, int32_t id,

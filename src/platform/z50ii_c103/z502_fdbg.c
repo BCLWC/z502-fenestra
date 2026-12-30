@@ -263,6 +263,14 @@ static uint32_t fdbg_op_status(const FdbgReq *r) {
     fdbg_put32(p + 24u, r->st->bytes_read); fdbg_put32(p + 28u, r->st->bytes_written);
     return fdbg_ok(r, 0u, 0u, 32u);
 }
+static uint32_t fdbg_op_pool_stat(const FdbgReq *r) {
+    if (!r->io->pool_stat) return fdbg_err(r, FX_Z502_FDBG_ERR_UNSUPPORTED, 0u);
+    if (r->plen != 0u || r->out_cap < FX_Z502_FDBG_HEADER + 32u) return fdbg_err(r, FX_Z502_FDBG_ERR_ARGUMENT, 0u);
+    uint32_t v[8] = {0}; r->io->pool_stat(r->ctx, v);
+    uint8_t *p = r->out + FX_Z502_FDBG_HEADER;
+    for (uint32_t i = 0u; i < 8u; ++i) fdbg_put32(p + i * 4u, v[i]);
+    return fdbg_ok(r, 0u, 0u, 32u);
+}
 static uint32_t fdbg_op_list(const FdbgReq *r) {
     char path[FX_Z502_FDBG_PATH_MAX];
     if (!fdbg_normalize_dir((const char *)r->payload, r->plen, r->drive, 0, path))
@@ -470,6 +478,7 @@ uint32_t z502_fdbg_handle(Z502FdbgState *st, const Z502FdbgIO *io, void *ctx,
     }
     if (r.op == FX_Z502_FDBG_WRITE_MEMORY) { ++st->ops_denied; return fdbg_err(&r, FX_Z502_FDBG_ERR_DENIED, 0u); }
     if (r.op == FX_Z502_FDBG_STATUS) return fdbg_op_status(&r);
+    if (r.op == FX_Z502_FDBG_POOL_STAT) return fdbg_op_pool_stat(&r);
     if (!r.mounted) return fdbg_err(&r, FX_Z502_FDBG_ERR_STATE, 0u);
     switch (r.op) {
     case FX_Z502_FDBG_FS_LIST:         return fdbg_op_list(&r);

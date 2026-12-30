@@ -389,6 +389,15 @@ int main(void) {
     assert(publish(wav(768u, 0u)) == FX_OK);
     contend = 1;
     assert(publish(wav(768u, 0u)) == FX_OK && !contend);
+    /* Streamed publish (BEGIN -> CHUNK -> COMMIT) populates ping-pong buffer without a 192 KiB EL0 array. */
+    FxZ63WavStreamBegin sb = {1u, 48000u, 2u, 4u, WAVS_AT_ONCE, 0u};
+    assert(call_op(FX_Z63_WAV_OP_STREAM_BEGIN, &sb, sizeof(sb)) == FX_OK);
+    uint8_t sbuf[256];
+    for (uint32_t i = 0u; i < sizeof(sbuf); ++i) sbuf[i] = (uint8_t)(0x5au ^ i);
+    assert(call_op(FX_Z63_WAV_OP_STREAM_CHUNK, sbuf, sizeof(sbuf)) == FX_OK);
+    assert(call_op(FX_Z63_WAV_OP_STREAM_CHUNK, sbuf, sizeof(sbuf)) == FX_OK);
+    assert(call_op(FX_Z63_WAV_OP_STREAM_COMMIT, 0, 0) == FX_OK);
+    assert(slots[0].length == 576u && memcmp((const void *)(uintptr_t)slots[0].ptr, sbuf, sizeof(sbuf)) == 0);
     assert(dispatch(FX_RESOURCE_DETACH, 9) == FX_OK);
     assert(slots[0].ptr == 0x0A10000000ull && slots[7].ptr == 0x0A10002000ull && enable == 1u && type == 1u);
     return 0;

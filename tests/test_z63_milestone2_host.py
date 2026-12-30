@@ -1007,6 +1007,8 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t l, int32_t i, const uint16_t
 int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, const uintptr_t cb[5], FxNativeEntry *o, uint32_t cap, uint32_t *cnt) { (void)s;(void)p;(void)cb;(void)o;(void)cap;(void)cnt; return 0; }
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t i, int *h) { (void)s;(void)g;(void)i;(void)h; return 0; }
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *p, uint32_t r, int *e, int *h) { (void)s;(void)p;(void)r;(void)e;(void)h; return 0u; }
+FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *r, uint32_t c, uint64_t *l) { (void)s;(void)r;(void)c;(void)l; return FX_OK; }
+void fx_z63_catalog_tick(FxPortState *s) { (void)s; }
 
 int main(void) {
     g_base_bindings[0].name = "camera.dummy";

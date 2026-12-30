@@ -16,6 +16,7 @@
 
 enum {
     FX_Z502_FDBG_STATUS          = 1u,
+    FX_Z502_FDBG_POOL_STAT       = 2u,
     FX_Z502_FDBG_WRITE_MEMORY    = 9u,
     FX_Z502_FDBG_FS_LIST         = 20u,
     FX_Z502_FDBG_FS_READ_BEGIN   = 21u,
@@ -91,6 +92,7 @@ typedef struct {
     uint32_t (*hot_list)(void *ctx, uint32_t offset, uint8_t *out, uint32_t out_cap,
                          uint32_t *out_count, uint32_t *has_more);
     uint32_t (*mkdir)(void *ctx, const char *path);
+    void (*pool_stat)(void *ctx, uint32_t out[8]);
 } Z502FdbgIO;
 
 void z502_fdbg_init(Z502FdbgState *st);

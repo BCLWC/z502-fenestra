@@ -491,6 +491,17 @@ int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, token) == FX_OK);
     contend = 1;
     assert(publish_wav(0u, test_wav_a, sizeof(test_wav_a)) == FX_OK && !contend);
+    /* Streamed publish (WAV_BEGIN -> WAV_CHUNK -> WAV_COMMIT) populates slot 1 without a 192 KiB EL0 array. */
+    FxZ502RecBeepWavBegin wb = {1u, 48000u, 2u, 4u};
+    assert(call_op(FX_Z502_REC_BEEP_OP_WAV_BEGIN, &wb, sizeof(wb)) == FX_OK);
+    uint8_t cmsg[4u + 128u];
+    uint32_t slot1 = 1u;
+    memcpy(cmsg, &slot1, 4u);
+    for (uint32_t i = 0u; i < 128u; ++i) cmsg[4u + i] = (uint8_t)(0xa5u ^ i);
+    assert(call_op(FX_Z502_REC_BEEP_OP_WAV_CHUNK, cmsg, sizeof(cmsg)) == FX_OK);
+    FxZ502RecBeepClearWav wc = {1u, 0u};
+    assert(call_op(FX_Z502_REC_BEEP_OP_WAV_COMMIT, &wc, sizeof(wc)) == FX_OK);
+    assert((query_status().custom_mask & 2u) != 0u);
     assert(dispatch(FX_RESOURCE_DETACH, 16u) == FX_OK);
     return 0;
 }

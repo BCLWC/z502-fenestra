@@ -410,6 +410,26 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     fx_linux_revoke();
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
     fs->gate.last_result = Z63_GATE_OK;
+    {
+        uint32_t cnt = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+        atomic_store_explicit(&s->demand_load_mask, 0u, memory_order_release);
+        for (uint32_t i = 0u; i < cnt; ++i) {
+            uint8_t st = atomic_load_explicit(&fs->menu2.cat_state[i], memory_order_acquire);
+            if (st == Z63_CAT_RUNNING || st == Z63_CAT_LOADING) {
+                atomic_store_explicit(&fs->menu2.cat_state[i], Z63_CAT_STOPPING, memory_order_release);
+                atomic_fetch_or_explicit(&s->demand_unload_mask, UINT64_C(1) << i, memory_order_acq_rel);
+            } else {
+                atomic_store_explicit(&fs->menu2.cat_state[i], Z63_CAT_OFF, memory_order_release);
+                fs->menu2.slots[i].visible = 1u;
+                fs->menu2.slots[i].value = 0u;
+            }
+        }
+        if (cnt) {
+            atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+            atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+            atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
+        }
+    }
     return Z63_GATE_OK;
 }
 

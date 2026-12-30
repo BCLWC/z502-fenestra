@@ -66,6 +66,11 @@ struct FxPortState {
     void *feature_state;
     _Atomic(const void *) active_bootpkg;
     FxCoreRuntime *runtime;
+    uint32_t static_gates;
+    uint8_t bootpkg_header[128];
+    _Atomic uint64_t demand_load_mask;
+    _Atomic uint64_t demand_unload_mask;
+    _Atomic uint32_t session_heap_left;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
 
@@ -80,7 +85,9 @@ FxPortState *fx_port_state(void);
 int fx_port_menu_ui_ready(void);
 FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id);
 void *fx_port_allocate(uint32_t bytes);
+void *fx_port_allocate_session(FxPortState *s, uint32_t bytes);
 void fx_port_release(void *memory);
+void fx_port_release_session(FxPortState *s, void *memory, uint32_t bytes);
 void *fx_port_map_allocate(void *context, uint32_t bytes);
 void fx_port_map_release(void *context, void *memory);
 uint32_t fx_port_noop(void *p);
@@ -142,6 +149,8 @@ FxResult fx_port_startup_health(void *context);
 FxResult fx_port_startup_stop(void *context, uint32_t ep);
 uint64_t fx_port_startup_token(void *context);
 int fx_port_loader_start_hot_worker(FxPortState *s, uint32_t slot, FxDiscoveredModule *entry);
+FxResult fx_port_loader_demand_load(FxPortState *s, uint32_t slot);
+FxResult fx_port_loader_demand_unload(FxPortState *s, uint32_t slot);
 
 /* --- Lifecycle, attach, system dispatch (port_lifecycle.c) --- */
 void fx_port_ensure_loader_started(FxPortState *s);

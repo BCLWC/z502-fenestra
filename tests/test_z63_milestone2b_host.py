@@ -235,6 +235,10 @@ void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
+FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch) {
+    (void)s; (void)rows; (void)count; if (launch) *launch = 0u; return FX_OK;
+}
+void fx_z63_catalog_tick(FxPortState *s) { (void)s; }
 FxPortState *fx_port_state(void) { return 0; }
 static uint32_t g_gate_saves;
 int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; ++g_gate_saves; return Z63_GATE_ERR_STORE; }

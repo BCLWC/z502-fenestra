@@ -493,4 +493,30 @@
 #endif
 #define FX_Z502_MS_AF_MODELS 19u
 
+/* --- camera.exposure.iso_double (Z50II C1.03, Slot 25) --- */
+#ifndef Z502_ISO_DBL_SITE
+#define Z502_ISO_DBL_SITE         MS_U64(0x40d33d30)
+#endif
+#ifndef Z502_ISO_DBL_BEFORE
+#define Z502_ISO_DBL_BEFORE       MS_U32(0x9400753e)
+#endif
+#ifndef Z502_ISO_DBL_STOCK_DEQ
+#define Z502_ISO_DBL_STOCK_DEQ    MS_U64(0x40d51228)
+#endif
+#ifndef Z502_ISO_DBL_STOCK_GET
+#define Z502_ISO_DBL_STOCK_GET    MS_U64(0x40d54a3c)
+#endif
+#ifndef Z502_ISO_DBL_STOCK_WRITE
+#define Z502_ISO_DBL_STOCK_WRITE  MS_U64(0x40d549e4)
+#endif
+#ifndef Z502_ISO_DBL_STOCK_ALLOW
+#define Z502_ISO_DBL_STOCK_ALLOW  MS_U64(0x40d4f7a0)
+#endif
+#ifndef Z502_ISO_DBL_OPTIONS_TBL
+#define Z502_ISO_DBL_OPTIONS_TBL  MS_U64(0x0a02825124)
+#endif
+#ifndef Z502_ISO_DBL_SCREEN
+#define Z502_ISO_DBL_SCREEN       MS_U64(0x0a03400044)
+#endif
+
 #endif

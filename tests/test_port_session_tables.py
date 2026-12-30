@@ -99,7 +99,7 @@ class PortSessionTablesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, exe = Path(tmp) / 't.c', Path(tmp) / 't'
             src.write_text(SOURCE.replace('/* how many tables', part + '\n/* how many tables'), encoding='utf-8')
-            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-DFX_PORT_SESSION_POOL=UINT64_C(0xa1702b000)', '-DFX_PORT_SESSION_POOL_BYTES=(11u<<20)',
+            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-DFX_PORT_SESSION_POOL=UINT64_C(0xa1702b000)', '-DFX_PORT_SESSION_POOL_BYTES=(15u<<20)',
                             '-DFX_EXEC_UNIT_TEST=1', '-fsanitize=undefined', '-ffunction-sections', strip,
                             '-I', str(ROOT / 'include'), '-I', str(ROOT / 'src'), '-I', str(ROOT / 'src/platform/common'),
                             str(src), str(ROOT / 'src/exec.c'), '-o', str(exe)], check=True, timeout=60)

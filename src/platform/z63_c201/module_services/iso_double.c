@@ -8,35 +8,11 @@
  * Auto ISO availability table (0xa02825124) and ISO-button screen predicate
  * (0x40d4f7a0). Zero heap allocations; passes straight through when disabled. */
 #include "services.h"
+#include "ms_addrs.h"
 #include "firmware.h"
 #include "port_iso_double.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
-
-#ifndef Z502_ISO_DBL_SITE
-#define Z502_ISO_DBL_SITE         UINT64_C(0x40d33d30)
-#endif
-#ifndef Z502_ISO_DBL_BEFORE
-#define Z502_ISO_DBL_BEFORE       UINT32_C(0x9400753e)
-#endif
-#ifndef Z502_ISO_DBL_STOCK_DEQ
-#define Z502_ISO_DBL_STOCK_DEQ    UINT64_C(0x40d51228)
-#endif
-#ifndef Z502_ISO_DBL_STOCK_GET
-#define Z502_ISO_DBL_STOCK_GET    UINT64_C(0x40d54a3c)
-#endif
-#ifndef Z502_ISO_DBL_STOCK_WRITE
-#define Z502_ISO_DBL_STOCK_WRITE  UINT64_C(0x40d549e4)
-#endif
-#ifndef Z502_ISO_DBL_STOCK_ALLOW
-#define Z502_ISO_DBL_STOCK_ALLOW  UINT64_C(0x40d4f7a0)
-#endif
-#ifndef Z502_ISO_DBL_OPTIONS_TBL
-#define Z502_ISO_DBL_OPTIONS_TBL  UINT64_C(0x0a02825124)
-#endif
-#ifndef Z502_ISO_DBL_SCREEN
-#define Z502_ISO_DBL_SCREEN       UINT64_C(0x0a03400044)
-#endif
 
 enum {
     MSG_BYTES       = 0x188u,

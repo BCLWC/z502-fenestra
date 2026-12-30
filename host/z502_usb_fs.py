@@ -26,6 +26,7 @@ FDBG_STATUS_FMT = struct.Struct('<8I')
 FDBG_DIR_RECORD = struct.Struct('<48sQII')
 
 OP_STATUS = 1
+OP_POOL_STAT = 2
 OP_FS_LIST = 20
 OP_FS_READ_BEGIN = 21
 OP_FS_READ_CHUNK = 22
@@ -128,6 +129,27 @@ class FdbgClient:
             'ops_denied': ops_denied,
             'bytes_read': bytes_read_val(bytes_rd),
             'bytes_written': bytes_wr,
+        }
+
+    def pool_stat(self):
+        _, _, data = self.call(OP_POOL_STAT)
+        if len(data) != FDBG_STATUS_FMT.size:
+            raise ValueError('unexpected FDBG pool_stat length')
+        p0_free, p0_lrg, p1_free, p1_lrg, h_bud, h_left, p0_tot, p1_tot = FDBG_STATUS_FMT.unpack(data)
+        return {
+            'pool0_general': {
+                'total_bytes': p0_tot, 'free_bytes': p0_free, 'largest_bytes': p0_lrg,
+                'free_kib': round(p0_free / 1024.0, 1), 'largest_kib': round(p0_lrg / 1024.0, 1),
+            },
+            'pool1_heap': {
+                'total_bytes': p1_tot, 'free_bytes': p1_free, 'largest_bytes': p1_lrg,
+                'free_kib': round(p1_free / 1024.0, 1), 'largest_kib': round(p1_lrg / 1024.0, 1),
+            },
+            'session_heap_borrow': {
+                'budget_kib': round(h_bud / 1024.0, 1),
+                'used_kib': round((h_bud - h_left) / 1024.0, 1) if h_bud >= h_left else 0.0,
+                'left_kib': round(h_left / 1024.0, 1),
+            },
         }
 
     def list_dir(self, subdir=''):
@@ -291,6 +313,7 @@ def run_cli(argv=None):
     ap.add_argument('--device-index', type=int, default=None)
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('status')
+    sub.add_parser('pools')
     p_ls = sub.add_parser('ls')
     p_ls.add_argument('subdir', nargs='?', default='')
     p_get = sub.add_parser('get')
@@ -325,6 +348,8 @@ def run_cli(argv=None):
             st['payload_limit'] = hello['payload_limit']
             st['capabilities'] = hello['capabilities']
             print(json.dumps(st, indent=2))
+        elif args.cmd == 'pools':
+            print(json.dumps(fdbg.pool_stat(), indent=2))
         elif args.cmd == 'ls':
             print(json.dumps(fdbg.list_dir(args.subdir), indent=2))
         elif args.cmd == 'get':

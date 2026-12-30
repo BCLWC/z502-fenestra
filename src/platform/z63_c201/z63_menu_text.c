@@ -159,16 +159,6 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
         return;
     }
     uint32_t count = atomic_load_explicit(&s->modules, memory_order_acquire);
-    uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: " : u"状态: ");
-    pos = append_u32(buf, 64u, pos, count);
-    pos = append_u16(buf, 64u, pos, li ? u" 個插件" : u" 个插件");
-    if (!count) {
-        int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
-        (void)append_u16(buf, 64u, pos,
-                         font_on ? (li ? u" / 自訂字體" : u" / 自定义字体")
-                                 : (li ? u" / 預設字體" : u" / 默认字体"));
-        return;
-    }
     uint32_t ok_n = 0u, flt_n = 0u, first_err = 0u, fault_idx = UINT32_MAX, m2_n = 0u;
     for (uint32_t i = 0u; i < count; ++i) {
         FxPlatformOwner *o = s->owners ? s->owners[i] : 0;
@@ -182,9 +172,26 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
                 first_err = werr ? werr : (o ? atomic_load_explicit(&o->first_error, memory_order_acquire) : 0u);
                 fault_idx = i;
             }
-        } else if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) {
+        } else if (wph == FX_PORT_WORKER_ACTIVE || wph == FX_PORT_WORKER_FINISHED ||
+                   (!w && (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED))) {
             ++ok_n;
         }
+    }
+    uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: " : u"状态: ");
+    if (s->static_gates) {
+        pos = append_u32(buf, 64u, pos, ok_n);
+        pos = append_ascii(buf, 64u, pos, "/");
+        pos = append_u32(buf, 64u, pos, count);
+    } else {
+        pos = append_u32(buf, 64u, pos, count);
+    }
+    pos = append_u16(buf, 64u, pos, li ? u" 個插件" : u" 个插件");
+    if (!count) {
+        int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
+        (void)append_u16(buf, 64u, pos,
+                         font_on ? (li ? u" / 自訂字體" : u" / 自定义字体")
+                                 : (li ? u" / 預設字體" : u" / 默认字体"));
+        return;
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
         if (fs->menu2.slots[i].in_use) ++m2_n;
@@ -215,7 +222,8 @@ static void format_about_port(FxPortState *s, FxZ63FeatureState *fs) {
                        lt->io_ticks + lt->start_ticks + lt->wait_ticks;
         pos = append_ascii(fs->about_port_buf, 64u, pos, " (");
         pos = append_u32(fs->about_port_buf, 64u, pos, (uint32_t)((tot * 1000u) / lt->cntfrq_hz));
-        (void)append_ascii(fs->about_port_buf, 64u, pos, lt->reserved ? "ms PKG)" : "ms DIR)");
+        (void)append_ascii(fs->about_port_buf, 64u, pos,
+                           lt->reserved == 2u ? "ms PKG2)" : (lt->reserved ? "ms PKG)" : "ms DIR)"));
     }
 #else
     (void)s;
@@ -230,6 +238,8 @@ const uint32_t fx_z502_imenu_title = Z63_TEXT_IMENU_ROW;
 static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                              const uint16_t **text, uint32_t *bytes) {
     if (off == Z63_TEXT_IMENU_ROW - Z63_TEXT_BASE) return (int)set_out(u"LUT", text, bytes);
+    if (off == Z63_TEXT_CATALOG_ENTRY - Z63_TEXT_BASE)
+        return (int)set_out(li == 2u ? u"Plugin Switches" : (li ? u"插件開關" : u"插件开关"), text, bytes);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     if (off == Z63_TEXT_HOT_RELOAD - Z63_TEXT_BASE) {
         uint32_t h_st = 0u, h_res = 0u, h_up = 0u, h_fl = 0u, h_sk = 0u;
@@ -346,6 +356,21 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     return 0;
 }
 
+static const uint16_t *cat_state_label(uint8_t st, uint32_t li) {
+    if (li == 2u) {
+        if (st == Z63_CAT_LOADING) return u"Loading...";
+        if (st == Z63_CAT_RUNNING) return u"Loaded";
+        if (st == Z63_CAT_STOPPING) return u"Stopping...";
+        if (st == Z63_CAT_FAILED) return u"Load failed";
+        return u"Off";
+    }
+    if (st == Z63_CAT_LOADING) return li ? u"載入中..." : u"加载中...";
+    if (st == Z63_CAT_RUNNING) return li ? u"已載入" : u"已加载";
+    if (st == Z63_CAT_STOPPING) return u"停止中...";
+    if (st == Z63_CAT_FAILED) return li ? u"載入失敗" : u"加载失败";
+    return li ? u"關閉" : u"关闭";
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - 64u) / Z63_TEXT_M2_STRIDE;
@@ -356,6 +381,39 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     /* title[0]/help[0] hold Chinese (zh); title[1]/help[1] hold English (en).
      * li: 0 = Simplified Chinese, 1 = Traditional Chinese, 2 = English fallback. */
     uint32_t t_idx = (li == 2u) ? 1u : 0u;
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (idx < cat_n && (sub == 0u || sub == 2u)) {
+        uint8_t cst = atomic_load_explicit(&fs->menu2.cat_state[idx], memory_order_acquire);
+        if (sub == 0u && cst == Z63_CAT_RUNNING) {
+            uint32_t li_slot = fx_z63_catalog_live_slot(fs, idx);
+            if (li_slot < Z63_MENU2_SLOTS) {
+                FxZ63Menu2Slot *lsl = &fs->menu2.slots[li_slot];
+                const uint16_t *lt = lsl->title[t_idx][0] ? lsl->title[t_idx] : lsl->title[0];
+                uint32_t pos = append_u16(sl->text_buf, 64u, 0u, lt);
+                if (lsl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
+                    pos = append_u16(sl->text_buf, 64u, pos, u": ");
+                    const uint16_t *st = (li == 2u)
+                        ? (lsl->value ? u"On" : u"Off")
+                        : (lsl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
+                    (void)append_u16(sl->text_buf, 64u, pos, st);
+                } else if (lsl->option_count > 0u && lsl->value < lsl->option_count) {
+                    pos = append_u16(sl->text_buf, 64u, pos, u": ");
+                    (void)append_u16(sl->text_buf, 64u, pos, lsl->options[lsl->value]);
+                } else if (lsl->control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
+                           lsl->control == FX_Z63_MENU2_CONTROL_LIST) {
+                    pos = append_u16(sl->text_buf, 64u, pos, u": ");
+                    pos = append_u16(sl->text_buf, 64u, pos, cat_state_label(cst, li));
+                    (void)append_u16(sl->text_buf, 64u, pos, u" >");
+                }
+                return (int)set_out(sl->text_buf, text, bytes);
+            }
+        }
+        const uint16_t *t = sl->title[t_idx][0] ? sl->title[t_idx] : sl->title[0];
+        uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
+        pos = append_u16(sl->text_buf, 64u, pos, u": ");
+        (void)append_u16(sl->text_buf, 64u, pos, cat_state_label(cst, li));
+        return (int)set_out(sl->text_buf, text, bytes);
+    }
     if (sub == 0u) {
         const uint16_t *t = sl->title[t_idx][0] ? sl->title[t_idx] : sl->title[0];
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);

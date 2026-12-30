@@ -39,6 +39,14 @@ FxNativeMenuProfile fx_port_make_menu_profile(const FxPortState *s, const FxNati
     (void)s; (void)p; (void)d;
     FxNativeMenuProfile q; memset(&q, 0, sizeof(q)); q.back = back; q.stay = 0xffffu; return q;
 }
+void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload) { (void)s; (void)idx; (void)allow_unload; }
+void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePage *cur, uint64_t stay) { (void)s; (void)fs; (void)cur; (void)stay; }
+FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs, const FxNativeMenuProfile *p, const uintptr_t cb[5]) { (void)s; (void)fs; (void)p; (void)cb; return 0; }
+FxResult fx_z63_menu_refresh(FxNativeMenu *menu, const FxNativeMenuProfile *p, uint32_t id, uint32_t title,
+                             const FxNativeEntry *e, uint32_t n, int reset_focus) {
+    (void)reset_focus;
+    return fx_native_menu_build(menu, p, id, title, e, n, 0);
+}
 static int which(const void *menu) { return menu == &state.list_menus[1] || menu == &state.list_menus[1].page; }
 FxResult fx_native_menu_build(FxNativeMenu *menu, const FxNativeMenuProfile *p, uint32_t id, uint32_t title,
                               const FxNativeEntry *e, uint32_t n, const uintptr_t cb[5]) {

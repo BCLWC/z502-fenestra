@@ -26,6 +26,7 @@ uint32_t rb_pcm_slot_len(uint32_t slot);
 uint32_t rb_pcm_custom_mask(void);
 FxResult rb_pcm_publish_wav(FxPlatformOwner *owner, uint32_t slot, uint64_t module_addr,
                             uint32_t pcm_bytes, uint32_t tone);
+FxResult rb_pcm_stream_op(uint32_t op, const FxServiceRequest *q, uint32_t tone);
 void rb_pcm_clear_wav(uint32_t slot, uint32_t tone);
 void rb_pcm_stop_slots(void);
 void rb_pcm_reset_custom(void);

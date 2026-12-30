@@ -26,6 +26,8 @@ static struct {
     uint32_t builtin_tone;
     uint32_t builtin_valid;
     uint32_t custom_mask;
+    uint32_t stream_active[2];
+    uint32_t stream_bytes[2];
 } s_pcm;
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
@@ -170,6 +172,53 @@ FxResult rb_pcm_publish_wav(FxPlatformOwner *owner, uint32_t slot, uint64_t modu
     if (e != FX_OK) return e;
     s_pcm.custom_len[slot] = rb_pad_align(dst, pcm_bytes, RB_PLAY_MAX);
     s_pcm.custom_mask |= 1u << slot;
+    s_pcm.stream_active[slot] = 0u;
+    rb_pcm_refresh_slots(tone);
+    return FX_OK;
+}
+
+FxResult rb_pcm_stream_op(uint32_t op, const FxServiceRequest *q, uint32_t tone) {
+    if (op == FX_Z502_REC_BEEP_OP_WAV_BEGIN) {
+        FxZ502RecBeepWavBegin b;
+        if (q->bytes != sizeof(b)) return FX_ARGUMENT;
+        memcpy(&b, q->data, sizeof(b));
+        if (b.slot > FX_Z502_REC_BEEP_SLOT_STOP || b.sample_rate_hz != RB_RATE_HZ ||
+            b.channels != 2u || b.bytes_per_frame != 4u) return FX_ARGUMENT;
+        if (!s_pcm.pcm[b.slot]) {
+            uint8_t *raw = rb_alloc_pcm_mem(b.slot);
+            if (!raw) return FX_BUDGET;
+            s_pcm.pcm[b.slot] = rb_align64(raw);
+        }
+        s_pcm.custom_mask &= ~(1u << b.slot);
+        s_pcm.custom_len[b.slot] = 0u;
+        rb_pcm_refresh_slots(tone);
+        s_pcm.stream_active[b.slot] = 1u;
+        s_pcm.stream_bytes[b.slot] = 0u;
+        return FX_OK;
+    }
+    if (op == FX_Z502_REC_BEEP_OP_WAV_CHUNK) {
+        if (q->bytes < 8u || q->bytes > FX_SERVICE_BYTES || ((q->bytes - 4u) & 3u)) return FX_ARGUMENT;
+        uint32_t slot = 0u;
+        memcpy(&slot, q->data, sizeof(slot));
+        if (slot > FX_Z502_REC_BEEP_SLOT_STOP) return FX_ARGUMENT;
+        if (!s_pcm.stream_active[slot] || !s_pcm.pcm[slot]) return FX_STATE;
+        const uint32_t n = q->bytes - 4u;
+        if (n > RB_MAX_PCM - s_pcm.stream_bytes[slot]) return FX_BOUNDS;
+        memcpy(s_pcm.pcm[slot] + s_pcm.stream_bytes[slot], q->data + 4u, n);
+        s_pcm.stream_bytes[slot] += n;
+        return FX_OK;
+    }
+    FxZ502RecBeepClearWav c;
+    if (q->bytes != sizeof(c)) return FX_ARGUMENT;
+    memcpy(&c, q->data, sizeof(c));
+    if (c.reserved || c.slot > FX_Z502_REC_BEEP_SLOT_STOP) return FX_ARGUMENT;
+    if (!s_pcm.stream_active[c.slot] || !s_pcm.pcm[c.slot]) return FX_STATE;
+    const uint32_t pcm_bytes = s_pcm.stream_bytes[c.slot] & ~7u;
+    s_pcm.stream_active[c.slot] = 0u;
+    s_pcm.stream_bytes[c.slot] = 0u;
+    if (pcm_bytes < 8u) return FX_ARGUMENT;
+    s_pcm.custom_len[c.slot] = rb_pad_align(s_pcm.pcm[c.slot], pcm_bytes, RB_PLAY_MAX);
+    s_pcm.custom_mask |= 1u << c.slot;
     rb_pcm_refresh_slots(tone);
     return FX_OK;
 }
@@ -178,9 +227,11 @@ void rb_pcm_clear_wav(uint32_t slot, uint32_t tone) {
     if (slot == FX_Z502_REC_BEEP_SLOT_BOTH) {
         s_pcm.custom_mask = 0u;
         s_pcm.custom_len[0] = s_pcm.custom_len[1] = 0u;
+        s_pcm.stream_active[0] = s_pcm.stream_active[1] = 0u;
     } else {
         s_pcm.custom_mask &= ~(1u << slot);
         s_pcm.custom_len[slot] = 0u;
+        s_pcm.stream_active[slot] = 0u;
     }
     rb_pcm_refresh_slots(tone);
 }
@@ -193,6 +244,7 @@ void rb_pcm_stop_slots(void) {
 void rb_pcm_reset_custom(void) {
     s_pcm.custom_mask = 0u;
     s_pcm.custom_len[0] = s_pcm.custom_len[1] = 0u;
+    s_pcm.stream_active[0] = s_pcm.stream_active[1] = 0u;
 }
 
 uint64_t fx_z502_rec_beep_slot_ptr(uint32_t id) {

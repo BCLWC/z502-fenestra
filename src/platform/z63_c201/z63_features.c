@@ -7,6 +7,9 @@
 
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_card_mounted(void);
+static int z63_card_mounted(void) { return fx_card_port_card_mounted(); }
+#else
+static int z63_card_mounted(void) { return 1; }
 #endif
 
 static int binding_name_eq(const char *a, const char *b) {
@@ -239,6 +242,7 @@ static void z63_on_state_free(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
     fx_z63_menu_svc_free(fs);
+    if (fs->catalog_menu) fx_port_release(fs->catalog_menu);
     fx_port_release(fs);
     s->feature_state = 0;
 }
@@ -284,14 +288,17 @@ void fx_z502_boot_report_tick(FxPortState *s);
 static inline void fx_z502_boot_report_tick(FxPortState *s) { (void)s; }
 #endif
 
+static void z63_on_loader_ready(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !z63_card_mounted()) return;
+    if (!atomic_load_explicit(&fs->gate.booted, memory_order_acquire))
+        fx_z63_gate_boot_from_card(s);
+}
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-#ifdef FX_CARD_PORT_INPUTS
-    int mounted = fx_card_port_card_mounted();
-#else
-    int mounted = 1;
-#endif
+    int mounted = z63_card_mounted();
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
     fx_z502_boot_report_tick(s);
@@ -335,6 +342,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
         fx_z63_module_services_tick();
     }
+    fx_z63_catalog_tick(s);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     fx_z502_hot_tick(s);
 #endif
@@ -401,6 +409,8 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .lookup_page = fx_z63_lookup_page,
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
+    .on_loader_ready = z63_on_loader_ready,
+    .install_switches = fx_z63_install_switches,
     .on_loader_tick = z63_on_loader_tick,
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,

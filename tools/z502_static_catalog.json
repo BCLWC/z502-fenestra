@@ -1,0 +1,185 @@
+{
+  "schema": "z502.static-catalog/v1",
+  "plugins": {
+    "afmodel": {
+      "feature_id": "z502.af_models",
+      "id": "z502_af_models",
+      "place": "cat_focus",
+      "order": 10,
+      "title_zh": "主体识别模型",
+      "title_en": "AF models",
+      "help_zh": "热切换卡内主体识别模型",
+      "help_en": "Hot-swap AF models from card"
+    },
+    "battery": {
+      "feature_id": "z502.battery",
+      "id": "z502_battery",
+      "place": "cat_system",
+      "order": 20,
+      "title_zh": "电池状态",
+      "title_en": "Battery",
+      "help_zh": "实时读取电源类型与剩余电量",
+      "help_en": "Read power source and available charge"
+    },
+    "colorlut": {
+      "feature_id": "z502.color_lut",
+      "id": "z502_color_lut",
+      "place": "cat_photo",
+      "order": 0,
+      "title_zh": "色彩 LUT",
+      "title_en": "Color LUT",
+      "help_zh": "直出 JPEG 套用 LUTS/RECIPES.TXT 配方",
+      "help_en": "JPEG photos: recipes of LUTS/RECIPES.TXT"
+    },
+    "grid": {
+      "feature_id": "z502.grid",
+      "id": "z502_grid",
+      "place": "cat_assist",
+      "order": 10,
+      "title_zh": "解锁构图网格",
+      "title_en": "Unlock grids",
+      "help_zh": "解锁照片与视频更多构图网格",
+      "help_en": "Photo and video grids for this session"
+    },
+    "gyro": {
+      "feature_id": "z502.gyro",
+      "id": "z502_gyro",
+      "place": "cat_video",
+      "order": 26,
+      "title_zh": "防震记录 Gyro",
+      "title_en": "Gyroflow gyro",
+      "help_zh": "嵌入200Hz动态数据供Gyroflow",
+      "help_en": "Embed 200Hz gyro into MOV/MP4"
+    },
+    "h265rate": {
+      "feature_id": "z502.h265_rate",
+      "id": "z502_h265_rate",
+      "place": "cat_video",
+      "order": 15,
+      "title_zh": "H.265 码率",
+      "title_en": "H.265 bitrate",
+      "help_zh": "双向调节 H.265 录像码率",
+      "help_en": "Scale H.265 bitrate (50%-200%)"
+    },
+    "hilight": {
+      "feature_id": "z502.highlight",
+      "id": "z502_highlight",
+      "place": "cat_photo",
+      "order": 10,
+      "title_zh": "高光测光微调",
+      "title_en": "Highlight trim",
+      "help_zh": "仅在高光重点测光下增减曝光补偿",
+      "help_en": "Adds EV only in highlight-weighted metering"
+    },
+    "huddemo": {
+      "feature_id": "z502.huddemo",
+      "id": "z502_huddemo",
+      "place": "cat_assist",
+      "order": 20,
+      "title_zh": "取景 HUD 叠加",
+      "title_en": "HUD demo",
+      "help_zh": "取景画面叠加显示自定义信息",
+      "help_en": "Frame and crosshair; saved on card"
+    },
+    "isoauto": {
+      "feature_id": "z502.iso_double",
+      "id": "z502_iso_double",
+      "place": "cat_photo",
+      "order": 15,
+      "title_zh": "双按 ISO 切换自动",
+      "title_en": "Double-press ISO",
+      "help_zh": "拍摄画面连按两次 ISO 快速切换自动 ISO",
+      "help_en": "Double-press ISO button to toggle Auto ISO"
+    },
+    "language": {
+      "feature_id": "z502.language",
+      "id": "z502_language",
+      "place": "cat_system",
+      "order": 10,
+      "title_zh": "解锁机身语言",
+      "title_en": "Unlock languages",
+      "help_zh": "解锁多国菜单语言，保持当前语言",
+      "help_en": "Keep the current language. Session only"
+    },
+    "memory": {
+      "feature_id": "z502.memory",
+      "id": "z502_memory",
+      "place": "cat_system",
+      "order": 30,
+      "title_zh": "内存池状态 (KiB)",
+      "title_en": "Pool / max (KiB)",
+      "help_zh": "查看可用内存总量与最大连续空间",
+      "help_en": "Lendable total / largest block"
+    },
+    "orient": {
+      "feature_id": "z502.orientation",
+      "id": "z502_orientation",
+      "place": "cat_video",
+      "order": 10,
+      "title_zh": "视频方向标记",
+      "title_en": "Video orientation",
+      "help_zh": "仅对新录视频生效，关闭使用默认方向",
+      "help_en": "New movies only. Off uses stock matrix"
+    },
+    "photofx": {
+      "feature_id": "z502.photofx",
+      "id": "z502_photofx",
+      "place": "cat_photo",
+      "order": 95,
+      "title_zh": "照片特效 PhotoFX",
+      "title_en": "PhotoFX",
+      "help_zh": "胶片颗粒、柔焦与日期水印",
+      "help_en": "Film grain, mist and date stamp"
+    },
+    "precap": {
+      "feature_id": "z502.precapture",
+      "id": "z502_precap",
+      "place": "cat_photo",
+      "order": 20,
+      "title_zh": "RAW 预拍摄",
+      "title_en": "RAW precapture",
+      "help_zh": "C15/C30 启用 HE RAW 预拍摄",
+      "help_en": "C15/C30 switch; shows confirmed state"
+    },
+    "recbeep": {
+      "feature_id": "z502.rec_beep",
+      "id": "z502_rec_beep",
+      "place": "cat_video",
+      "order": 20,
+      "title_zh": "录像提示音",
+      "title_en": "Video rec beep",
+      "help_zh": "内置或自定义WAV提示音",
+      "help_en": "Rec chimes or RECSTART/STOP.WAV"
+    },
+    "shuttr": {
+      "feature_id": "z502.shutter",
+      "id": "z502_shutter",
+      "place": "cat_photo",
+      "order": 20,
+      "title_zh": "自定义快门声",
+      "title_en": "Shutter sound",
+      "help_zh": "自动扫描 SND 下所有 WAV，关闭恢复默认",
+      "help_en": "Auto-scans SND/*.WAV; volume cycles 1-5"
+    },
+    "shutrcnt": {
+      "feature_id": "z502.shutter_count",
+      "id": "z502_shutter_count",
+      "place": "cat_system",
+      "order": 25,
+      "title_zh": "快门次数 (总/机)",
+      "title_en": "Shutter (All/Mech)",
+      "help_zh": "实时查看总快门与机械快门次数",
+      "help_en": "Read total and mechanical shutter count"
+    },
+    "uitheme": {
+      "feature_id": "z502.ui_theme",
+      "id": "z502_ui_theme",
+      "place": "cat_system",
+      "order": 89,
+      "title_zh": "界面主题",
+      "title_en": "UI Theme",
+      "help_zh": "配色、背景、字体与拍摄图标",
+      "help_en": "Palette, wallpaper, fonts and icons"
+    }
+  }
+}

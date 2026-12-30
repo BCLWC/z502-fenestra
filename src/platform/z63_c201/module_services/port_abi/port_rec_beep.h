@@ -33,7 +33,10 @@ enum {
     FX_Z502_REC_BEEP_OP_PREVIEW     = 2u, /* FxZ502RecBeepPreview. Reply: empty */
     FX_Z502_REC_BEEP_OP_CLEAR       = 3u, /* no data. Disables rec beep; reply: empty */
     FX_Z502_REC_BEEP_OP_PUBLISH_WAV = 4u, /* FxZ502RecBeepPublishWav. Reply: FxZ502RecBeepStatus */
-    FX_Z502_REC_BEEP_OP_CLEAR_WAV   = 5u  /* FxZ502RecBeepClearWav. Reply: FxZ502RecBeepStatus */
+    FX_Z502_REC_BEEP_OP_CLEAR_WAV   = 5u, /* FxZ502RecBeepClearWav. Reply: FxZ502RecBeepStatus */
+    FX_Z502_REC_BEEP_OP_WAV_BEGIN   = 6u, /* FxZ502RecBeepWavBegin. Reply: empty */
+    FX_Z502_REC_BEEP_OP_WAV_CHUNK   = 7u, /* [u32 slot] + raw 48 kHz stereo 16-bit PCM (4..FX_SERVICE_BYTES-4). */
+    FX_Z502_REC_BEEP_OP_WAV_COMMIT  = 8u  /* FxZ502RecBeepClearWav (slot 0 or 1). Reply: FxZ502RecBeepStatus */
 };
 
 enum {
@@ -92,6 +95,14 @@ typedef struct {
     uint32_t reserved; /* must be 0 */
 } FxZ502RecBeepClearWav;
 _Static_assert(sizeof(FxZ502RecBeepClearWav) == 8u, "Z50II rec_beep clear WAV ABI");
+
+typedef struct {
+    uint32_t slot;            /* FX_Z502_REC_BEEP_SLOT_START (0) or _STOP (1) */
+    uint32_t sample_rate_hz;  /* must be 48000 */
+    uint32_t channels;        /* must be 2 */
+    uint32_t bytes_per_frame; /* must be 4 */
+} FxZ502RecBeepWavBegin;
+_Static_assert(sizeof(FxZ502RecBeepWavBegin) == 16u, "Z50II rec_beep WAV stream begin ABI");
 
 typedef struct {
     uint32_t ready;       /* 1 if all 4 routes & firmware words verified */

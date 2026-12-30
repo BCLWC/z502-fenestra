@@ -406,6 +406,15 @@ static FxResult rb_publish_wav(FxPlatformOwner *owner, const FxServiceRequest *q
     return (e == FX_OK) ? rb_reply_status(a) : e;
 }
 
+static FxResult rb_stream_wav(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    if (!rb_ready()) return FX_STATE;
+    if (!rb_lock()) return FX_BUSY;
+    if (s_waiting || s.q_lv_paused) { rb_unlock(); return FX_BUSY; }
+    FxResult e = rb_pcm_stream_op(op, q, atomic_load_explicit(&s_tone, memory_order_acquire));
+    rb_unlock();
+    return (e == FX_OK && op == FX_Z502_REC_BEEP_OP_WAV_COMMIT) ? rb_reply_status(a) : e;
+}
+
 static FxResult rb_clear_wav(const FxServiceRequest *q, FxServiceReply *a) {
     FxZ502RecBeepClearWav c;
     if (q->bytes != sizeof(c)) return FX_ARGUMENT;
@@ -470,6 +479,8 @@ FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServ
     if (!q || !a) return FX_ARGUMENT;
     if (op == FX_Z502_REC_BEEP_OP_CONFIG_SET) return rb_config_set(q, a);
     if (op == FX_Z502_REC_BEEP_OP_PUBLISH_WAV) return rb_publish_wav(owner, q, a);
+    if (op == FX_Z502_REC_BEEP_OP_WAV_BEGIN || op == FX_Z502_REC_BEEP_OP_WAV_CHUNK ||
+        op == FX_Z502_REC_BEEP_OP_WAV_COMMIT) return rb_stream_wav(op, q, a);
     if (op == FX_Z502_REC_BEEP_OP_CLEAR_WAV) return rb_clear_wav(q, a);
     if (op == FX_Z502_REC_BEEP_OP_PREVIEW) return rb_preview_op(q);
     if (q->bytes) return FX_ARGUMENT;

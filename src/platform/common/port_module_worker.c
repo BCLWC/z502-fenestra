@@ -25,6 +25,10 @@ extern void fx_port_module_file_path(char *out,uint32_t cap,const char *file);
 extern void fx_port_module_logical_path(char *out,uint32_t cap,const char *file);
 extern void *fx_port_allocate(uint32_t bytes);
 extern void fx_port_release(void *memory);
+extern void *fx_port_worker_alloc_session(uint32_t bytes);
+extern void fx_port_worker_free_session(void *memory,uint32_t bytes);
+__attribute__((weak)) void *fx_port_worker_alloc_session(uint32_t bytes){return fx_port_allocate(bytes);}
+__attribute__((weak)) void fx_port_worker_free_session(void *memory,uint32_t bytes){(void)bytes;fx_port_release(memory);}
 #define MAGIC UINT32_C(0x46504d57)
 struct FxPortModuleWorker {
     uint32_t magic;_Atomic uint32_t phase,error,shutdown,action;
@@ -393,7 +397,7 @@ FxResult fx_port_worker_reclaim(FxPortModuleWorker *w,uint32_t *released) {
     atomic_store_explicit(&w->responded,0u,memory_order_release);
     w->buffers=(FxPortSessionBuffers){.kernel_stack=w->buffers.kernel_stack,.stack_bytes=w->buffers.stack_bytes};
     memset(raw,0,bytes);
-    fx_port_release(raw);
+    fx_port_worker_free_session(raw,bytes);
     if(released)*released=bytes;
     return fx_account_release(&svc->accounting.allocation,bytes,1u,1u);
 }
@@ -413,7 +417,7 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *
     FxResult r=fx_port_split_layout(entry->bytes,entry->image_bytes,entry->stacks,&layout);
     if(r!=FX_OK)return r;
     uint32_t bytes=layout.bytes+4096u;
-    void *raw=fx_port_allocate(bytes);
+    void *raw=fx_port_worker_alloc_session(bytes);
     if(!raw)return FX_BUDGET;
     FxPortSessionBuffers bufs={0};FxPortModuleSession *sess=0;
     FxServiceBackend backend=w->service.backend;
@@ -421,9 +425,9 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *
     FxPlatformOwner *p=&svc->platform;
     r=fx_port_split_init(raw,bytes,entry,w->buffers.kernel_stack,&sess,&bufs);
     if(r==FX_OK)r=fx_platform_reopen(p,generation);
-    if(r!=FX_OK){fx_port_release(raw);return r;}
+    if(r!=FX_OK){fx_port_worker_free_session(raw,bytes);return r;}
     r=fx_account_acquire(&svc->accounting.allocation,bytes,1u,1u);
-    if(r!=FX_OK){(void)fx_platform_stop(p,0u);fx_port_release(raw);return r;}
+    if(r!=FX_OK){(void)fx_platform_stop(p,0u);fx_port_worker_free_session(raw,bytes);return r;}
     w->split_bytes=bytes;w->session_raw=raw;w->session=sess;w->buffers=bufs;
     if(p->accounting)p->accounting->generation=generation;
     w->entry=*entry;w->entry.preflight_only=1u;

@@ -229,17 +229,15 @@
       id: "recbeep",
       name: "rec_beep",
       category: "video",
-      status: "experimental",
+      status: "tested",
       recommended: false,
       titleZh: "录像启停提示音",
       titleEn: "Video Recording Beep",
-      descZh: "开始/停止录像时播放内置或自定义 WAV 提示音（RECSTART.WAV / RECSTOP.WAV）。",
-      descEn: "Play built-in chimes or custom WAV prompts when video recording starts or stops.",
+      descZh: "开始/停止录像时播放内置或自定义 WAV 提示音（优先读取 FENESTRA/SND/RECSTART.WAV 与 RECSTOP.WAV，兼容根目录）。",
+      descEn: "Play built-in chimes or custom WAV prompts when recording starts/stops (reads FENESTRA/SND/RECSTART.WAV & RECSTOP.WAV, root fallback).",
       cfg: "RECBEEP.CFG",
       assetDir: "SND",
-      assetExt: ".wav",
-      cautionZh: "实验性：真机发声链路仍在持续排查中，建议尝鲜用户勾选。",
-      cautionEn: "Experimental: speaker playback on real hardware is still under investigation."
+      assetExt: ".wav"
     },
     {
       id: "memory",
@@ -290,20 +288,27 @@
     }
   ];
 
-  // Z50II C 1.03 General Pool budget (FX_PORT_SESSION_POOL_BYTES = 11 MiB, PORT_MEMORY_RESERVE = 2 MiB).
-  // All values in KiB (1 MiB = 1024 KiB).
+  // Z50II C 1.03 dual-pool & FXBPKG02 on-demand memory model (hardware-measured):
+  // - FXBPKG02 (--static-gates --on-demand): disabled plugins use 0 B RAM at boot (~9 KiB directory read only).
+  // - Pool 0 (General, 11 MiB): ~6.8 MiB free at idle; 5.70 MiB still free with 5 active plugins (incl. colorlut).
+  // - Pool 1 (Heap, 4 MiB): 948.8 KiB free on Z50II hardware -> conservative 384 KiB session borrow with 512 KiB hard floor.
+  // - SHUTTR & RECBEEP streamed WAV upload trims ~189 KiB EL0 session RAM each.
+  // Gauge shows worst-case concurrent RAM if ALL selected plugins are enabled simultaneously. All values in KiB.
   const MEMORY_BUDGET = {
-    poolKb: 11264,        // 11.0 MiB total camera General Pool
-    reserveKb: 2048,      // 2.0 MiB hard firmware reserve (PORT_MEMORY_RESERVE)
-    recommendedKb: 2560,  // <= 2.5 MiB: recommended comfortable zone (green)
-    cautionKb: 3891,      // 2.5 - 3.8 MiB: caution zone (amber); > 3.8 MiB: over limit (red)
-    scaleKb: 5120,        // 5.0 MiB full gauge width
+    poolKb: 11264,          // 11.0 MiB Pool 0 (General)
+    pool1BorrowKb: 384,     // +384 KiB conservative Pool 1 (Heap) session borrow (512 KiB safety floor)
+    pool1FloorKb: 512,      // 512 KiB hard floor reserved in Pool 1 for Nikon firmware & staging I/O
+    reserveKb: 2048,        // 2.0 MiB hard firmware reserve in Pool 0 (PORT_MEMORY_RESERVE)
+    onDemandBootKb: 10,     // ~9.1 KiB FXBPKG02 directory prefix read at boot (0 B per disabled plugin)
+    recommendedKb: 3584,    // <= 3.5 MiB concurrent active: comfortable zone (green)
+    cautionKb: 5120,        // 3.5 - 5.0 MiB concurrent active: tight zone (amber); > 5.0 MiB: red warning
+    scaleKb: 6656,          // 6.5 MiB full gauge width
     fallbackSessionKb: 200
   };
 
   // Measured EL0 session RAM (preview fallback when no .WLM is loaded) and active service heap buffers (KiB).
   const RAM_PROFILES = {
-    shuttr:   { sessionKb: 400, serviceKb: 384 }, // 2x 192 KiB ping-pong WAV PCM buffer when enabled
+    shuttr:   { sessionKb: 212, serviceKb: 384 }, // streamed WAV upload (44.7 KiB EL0 img) + 2x192 KiB ping-pong on custom WAV
     precap:   { sessionKb: 192, serviceKb: 0 },   // static ledger inside Port
     h265rate: { sessionKb: 188, serviceKb: 0 },
     grid:     { sessionKb: 192, serviceKb: 4 },
@@ -311,15 +316,38 @@
     orient:   { sessionKb: 192, serviceKb: 0 },
     battery:  { sessionKb: 192, serviceKb: 0 },
     shutrcnt: { sessionKb: 192, serviceKb: 0 },   // zero-hook read-only DataService counters
+    isoauto:  { sessionKb: 192, serviceKb: 0 },   // double-press ISO Auto-ISO toggle
     photofx:  { sessionKb: 640, serviceKb: 0 },   // 486 KiB EL0 image (Zf 512x256 torus + 16x16 u8 grid + 32-row Y strip)
-    uitheme:  { sessionKb: 192, serviceKb: 120 }, // palette + icon overrides when active
+    uitheme:  { sessionKb: 212, serviceKb: 120 }, // 45.2 KiB EL0 image + palette/icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
     afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging
     huddemo:  { sessionKb: 188, serviceKb: 64 },  // live-view scene command/layer state
     language: { sessionKb: 192, serviceKb: 0 },
-    colorlut: { sessionKb: 812, serviceKb: 450 }, // 629 KiB EL0 image + 33^3 LUT / preview tables
-    recbeep:  { sessionKb: 384, serviceKb: 448 }, // 2x 32 KiB builtin + 2x 192 KiB custom WAV slots
+    colorlut: { sessionKb: 820, serviceKb: 450 }, // 636 KiB EL0 image + 33^3 LUT / preview tables
+    recbeep:  { sessionKb: 196, serviceKb: 448 }, // streamed WAV upload (30.5 KiB EL0 img) + 64 KiB builtin / +384 KiB custom WAV
     memory:   { sessionKb: 192, serviceKb: 0 }
+  };
+
+  // Matches tools/z502_static_catalog.json for browser-side FXBPKG02 + FXMC02 generation.
+  const STATIC_MENU_CATALOG = {
+    afmodel:  { feature_id: "z502.af_models",    id: "z502_af_models", place: "cat_focus",  order: 10, title_zh: "主体识别模型",     title_en: "AF models",         help_zh: "热切换卡内主体识别模型",                 help_en: "Hot-swap AF models from card" },
+    battery:  { feature_id: "z502.battery",      id: "z502_battery",   place: "cat_system", order: 20, title_zh: "电池状态",         title_en: "Battery",           help_zh: "实时读取电源类型与剩余电量",             help_en: "Read power source and available charge" },
+    colorlut: { feature_id: "z502.color_lut",    id: "z502_color_lut", place: "cat_photo",  order: 0,  title_zh: "色彩 LUT",         title_en: "Color LUT",         help_zh: "直出 JPEG 套用 LUTS/RECIPES.TXT 配方",   help_en: "JPEG photos: recipes of LUTS/RECIPES.TXT" },
+    grid:     { feature_id: "z502.grid",         id: "z502_grid",      place: "cat_assist", order: 10, title_zh: "解锁构图网格",     title_en: "Unlock grids",      help_zh: "解锁照片与视频更多构图网格",             help_en: "Photo and video grids for this session" },
+    gyro:     { feature_id: "z502.gyro",         id: "z502_gyro",      place: "cat_video",  order: 26, title_zh: "防震记录 Gyro",    title_en: "Gyroflow gyro",     help_zh: "嵌入200Hz动态数据供Gyroflow",           help_en: "Embed 200Hz gyro into MOV/MP4" },
+    h265rate: { feature_id: "z502.h265_rate",    id: "z502_h265_rate", place: "cat_video",  order: 15, title_zh: "H.265 码率",       title_en: "H.265 bitrate",     help_zh: "双向调节 H.265 录像码率",                help_en: "Scale H.265 bitrate (50%-200%)" },
+    hilight:  { feature_id: "z502.highlight",    id: "z502_highlight", place: "cat_photo",  order: 10, title_zh: "高光测光微调",     title_en: "Highlight trim",    help_zh: "仅在高光重点测光下增减曝光补偿",         help_en: "Adds EV only in highlight-weighted metering" },
+    huddemo:  { feature_id: "z502.huddemo",      id: "z502_huddemo",   place: "cat_assist", order: 20, title_zh: "取景 HUD 叠加",    title_en: "HUD demo",          help_zh: "取景画面叠加显示自定义信息",             help_en: "Frame and crosshair; saved on card" },
+    isoauto:  { feature_id: "z502.iso_double",   id: "z502_iso_double",place: "cat_photo",  order: 15, title_zh: "双按 ISO 切换自动",title_en: "Double-press ISO",  help_zh: "拍摄画面连按两次 ISO 快速切换自动 ISO",  help_en: "Double-press ISO button to toggle Auto ISO" },
+    language: { feature_id: "z502.language",     id: "z502_language",  place: "cat_system", order: 10, title_zh: "解锁机身语言",     title_en: "Unlock languages",  help_zh: "解锁多国菜单语言，保持当前语言",         help_en: "Keep the current language. Session only" },
+    memory:   { feature_id: "z502.memory",       id: "z502_memory",    place: "cat_system", order: 30, title_zh: "内存池状态 (KiB)", title_en: "Pool / max (KiB)",  help_zh: "查看可用内存总量与最大连续空间",         help_en: "Lendable total / largest block" },
+    orient:   { feature_id: "z502.orientation",  id: "z502_orientation",place: "cat_video", order: 10, title_zh: "视频方向标记",     title_en: "Video orientation", help_zh: "仅对新录视频生效，关闭使用默认方向",     help_en: "New movies only. Off uses stock matrix" },
+    photofx:  { feature_id: "z502.photofx",      id: "z502_photofx",   place: "cat_photo",  order: 95, title_zh: "照片特效 PhotoFX", title_en: "PhotoFX",           help_zh: "胶片颗粒、柔焦与日期水印",               help_en: "Film grain, mist and date stamp" },
+    precap:   { feature_id: "z502.precapture",   id: "z502_precap",    place: "cat_photo",  order: 20, title_zh: "RAW 预拍摄",       title_en: "RAW precapture",    help_zh: "C15/C30 启用 HE RAW 预拍摄",             help_en: "C15/C30 switch; shows confirmed state" },
+    recbeep:  { feature_id: "z502.rec_beep",     id: "z502_rec_beep",  place: "cat_video",  order: 20, title_zh: "录像提示音",       title_en: "Video rec beep",    help_zh: "内置或自定义WAV提示音",                  help_en: "Rec chimes or RECSTART/STOP.WAV" },
+    shuttr:   { feature_id: "z502.shutter",      id: "z502_shutter",   place: "cat_photo",  order: 20, title_zh: "自定义快门声",     title_en: "Shutter sound",     help_zh: "自动扫描 SND 下所有 WAV，关闭恢复默认",  help_en: "Auto-scans SND/*.WAV; volume cycles 1-5" },
+    shutrcnt: { feature_id: "z502.shutter_count",id: "z502_shutter_count",place:"cat_system",order:25, title_zh: "快门次数 (总/机)", title_en: "Shutter (All/Mech)",help_zh: "实时查看总快门与机械快门次数",           help_en: "Read total and mechanical shutter count" },
+    uitheme:  { feature_id: "z502.ui_theme",     id: "z502_ui_theme",  place: "cat_system", order: 89, title_zh: "界面主题",         title_en: "UI Theme",          help_zh: "配色、背景、字体与拍摄图标",             help_en: "Palette, wallpaper, fonts and icons" }
   };
 
   const BY_ID = Object.create(null);
@@ -335,7 +363,8 @@
     PLUGINS: PLUGINS,
     PRESETS: PRESETS,
     BY_ID: BY_ID,
-    MEMORY_BUDGET: MEMORY_BUDGET
+    MEMORY_BUDGET: MEMORY_BUDGET,
+    STATIC_MENU_CATALOG: STATIC_MENU_CATALOG
   };
 
   if (typeof module !== "undefined" && module.exports) {

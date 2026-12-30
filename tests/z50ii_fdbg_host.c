@@ -204,11 +204,18 @@ static uint32_t v_mkdir(void *ctx, const char *path) {
     if (strcasecmp(path, "A:\\FENESTRA\\THEMES") == 0) { v->themes_dir_exists = 1; return 0u; }
     return 1u;
 }
+static void v_pool_stat(void *ctx, uint32_t out[8]) {
+    (void)ctx;
+    out[0] = 6000000u; out[1] = 4000000u;
+    out[2] = 3000000u; out[3] = 2500000u;
+    out[4] = 1048576u; out[5] = 786432u;
+    out[6] = 11u << 20; out[7] = 4u << 20;
+}
 static Z502FdbgIO make_io(void) {
     return (Z502FdbgIO){
         v_open, v_read, v_write, v_close, v_unlink, v_rename,
         v_dir_open, v_dir_next, v_dir_close, v_drive, v_dev, v_mounted, v_limit,
-        v_hot_req, v_hot_stat, 0, v_mkdir
+        v_hot_req, v_hot_stat, 0, v_mkdir, v_pool_stat
     };
 }
 
@@ -419,6 +426,10 @@ int main(void) {
     /* Delete TEST.WLM succeeds. */
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_FS_DELETE, 0, 0, target, (uint32_t)strlen(target), out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
     assert(find_file(&v, "A:\\FENESTRA\\PLUGINS\\TEST.WLM") < 0);
+
+    /* POOL_STAT returns Pool 0 + Pool 1 watermarks and session_heap_left. */
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_POOL_STAT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(pn == 32u && get32(out + 32) == 6000000u && get32(out + 40) == 3000000u && get32(out + 52) == 786432u);
 
     puts("z50ii_fdbg_host PASS");
     return 0;

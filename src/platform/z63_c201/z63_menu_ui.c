@@ -26,6 +26,7 @@ int fx_z63_menu_open(void) {
     if (!fs || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return 0;
     const FxNativePage *page = fx_port_hal()->ui.current_page();
     if (!page) return 0;
+    if (fs->catalog_menu && page == &fs->catalog_menu->page) return 1;
     if (page == &fs->own_menu.page || page == &fs->list_menus[0].page || page == &fs->list_menus[1].page) return 1;
     for (uint32_t i = 0u; i < 6u; ++i)
         if (page == &fs->cat_menus[i].page) return 1;
@@ -39,7 +40,9 @@ void fx_z63_menu_repaint(void) {
         atomic_load_explicit(&fs->menu2.menu_task, memory_order_acquire) != current_task())
         return;
     atomic_store_explicit(&fs->menu2.redraw, 0u, memory_order_release);
-    fx_port_refresh_page(s, (FxNativePage *)fx_port_hal()->ui.current_page());
+    FxNativePage *cur = (FxNativePage *)fx_port_hal()->ui.current_page();
+    fx_z63_catalog_sync_page(s, fs, cur, fx_port_make_menu_profile(s, 0, 0, 0).stay);
+    fx_port_refresh_page(s, cur);
 }
 
 static uint32_t dev_mode_toggle_action(void *p) {
@@ -111,9 +114,27 @@ static uint32_t m2_row_action(void *p) {
     (void)p;
     if (row_id < Z63_ROW_M2_BASE || row_id >= Z63_ROW_M2_BASE + Z63_MENU2_SLOTS)
         return 1u;
-    FxZ63Menu2Slot *sl = &fs->menu2.slots[row_id - Z63_ROW_M2_BASE];
+    uint32_t m2_idx = row_id - Z63_ROW_M2_BASE;
+    FxZ63Menu2Slot *sl = &fs->menu2.slots[m2_idx];
     if (!sl->in_use || !sl->enabled) return 1u;
     atomic_store_explicit(&fs->menu2.menu_task, current_task(), memory_order_release);
+    if (m2_idx < atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire)) {
+        if (atomic_load_explicit(&fs->menu2.cat_state[m2_idx], memory_order_acquire) == Z63_CAT_RUNNING) {
+            uint32_t live_idx = fx_z63_catalog_live_slot(fs, m2_idx);
+            if (live_idx < Z63_MENU2_SLOTS) {
+                fx_z63_catalog_sync_page(s, fs, (FxNativePage *)cur,
+                                         fx_port_make_menu_profile(s, 0, 0, 0).stay);
+                m2_idx = live_idx;
+                sl = &fs->menu2.slots[live_idx];
+            } else {
+                return 1u;
+            }
+        } else {
+            fx_z63_catalog_toggle(s, m2_idx, 0);
+            fx_port_refresh_page(s, (FxNativePage *)cur);
+            return 1u;
+        }
+    }
     if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
         sl->value = sl->value ? 0u : 1u;
         fx_z63_menu2_push_event(sl, 1u, sl->value);
@@ -124,13 +145,13 @@ static uint32_t m2_row_action(void *p) {
         fx_z63_menu2_push_event(sl, 1u, sl->value);
     } else if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         fs->menu2.own_page_owner = sl->owner;
-        fs->menu2.own_title = Z63_TEXT_M2_BASE + (row_id - Z63_ROW_M2_BASE) * Z63_TEXT_M2_STRIDE;
+        fs->menu2.own_title = Z63_TEXT_M2_BASE + m2_idx * Z63_TEXT_M2_STRIDE;
         fs->menu2.own_parent = cur->identity >> 16;
         /* Mark for in-place refresh: a published page must never be cleared. */
         atomic_store_explicit(&fs->own_stale, 1u, memory_order_release);
         return 1u;
     } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST) {
-        fs->menu2.list_slot_idx = row_id - Z63_ROW_M2_BASE;
+        fs->menu2.list_slot_idx = m2_idx;
         fs->menu2.list_page = 0u;
         fs->menu2.list_parent = cur->identity >> 16;
         atomic_store_explicit(&fs->list_built, 0u, memory_order_release);
@@ -225,82 +246,6 @@ static int page_in_use(const FxNativePage *page) {
     return page->unknown[2] != 0u || fx_port_hal()->ui.current_page() == page;
 }
 
-/* Port-local in-place refresh for an already-published FxNativeMenu.
- * Rewrites only descriptor/header/rows/events/handlers while preserving every
- * engine-owned FxNativePage byte (surface/content/unknown[2]/previous/next/
- * callbacks/descriptor), keeping Core (BOOT.BIN) 100% untouched. */
-static FxResult z63_menu_refresh(FxNativeMenu *out, const FxNativeMenuProfile *p,
-                                 uint32_t page, uint32_t title,
-                                 const FxNativeEntry *entries, uint32_t count,
-                                 int reset_focus) {
-    if (!out || !p || !p->page || !p->row || !p->navigation || !entries || !count ||
-        count > FX_NATIVE_ROWS || !page || page > 65535u)
-        return FX_ARGUMENT;
-    uint32_t n = 0u;
-    while (n < FX_NATIVE_EVENTS && (p->navigation[n].event & 65535u) != p->terminal)
-        ++n;
-    if (n == FX_NATIVE_EVENTS) return FX_INTEGRITY;
-    const FxNativeDescriptor *source = (const FxNativeDescriptor *)p->page->descriptor;
-    if (!source || !source->header) return FX_ARGUMENT;
-    for (uint32_t i = 0u; i < count; ++i)
-        if (!entries[i].action || entries[i].submenu > 1u || entries[i].value > 1u)
-            return FX_ARGUMENT;
-    if (out->page.identity != ((page << 16) | (p->page->identity & 65535u)) ||
-        out->page.descriptor != (uintptr_t)&out->descriptor || !out->page.callbacks)
-        return FX_STATE;
-    uint32_t old_count = out->descriptor.count;
-    uint32_t old_index = (uint32_t)out->page.selected + (uint16_t)out->page.tail;
-    uint32_t focus_row = (!reset_focus && old_index < old_count)
-                             ? out->rows[old_index].word[6] : UINT32_MAX;
-    out->descriptor = *source;
-    memset(out->header, 0, sizeof(out->header));
-    memcpy(out->header, (const void *)source->header, 272u);
-    memcpy(out->header + 68u, &title, sizeof(title));
-    out->descriptor.header = (uintptr_t)out->header;
-    out->descriptor.rows = (uintptr_t)out->rows;
-    out->descriptor.events = (uintptr_t)out->events;
-    out->descriptor.count = (uint16_t)count;
-    for (uint32_t r = 0u; r < count; ++r) {
-        const FxNativeEntry *e = &entries[r];
-        out->rows[r] = *p->row;
-        out->rows[r].word[0] = e->text;
-        out->rows[r].word[2] = 65535u;
-        out->rows[r].word[6] = e->row;
-        out->rows[r].word[4] =
-            (out->rows[r].word[4] & ~UINT32_C(0x41)) | (e->submenu ? 0x40u : 0u) | e->value;
-        memcpy(out->handlers[r], p->navigation, (n + 1u) * sizeof(FxNativeEvent));
-        for (uint32_t j = 0u; j <= n; ++j) {
-            uint32_t event = (uint32_t)p->navigation[j].event & 65535u;
-            for (uint32_t k = 0u; k < 4u; ++k)
-                if (event == p->select_events[k]) {
-                    out->handlers[r][j].callback = e->action;
-                    out->handlers[r][j].condition = 0u;
-                    out->handlers[r][j].next = e->next;
-                }
-            if (event == p->back_event) {
-                out->handlers[r][j].condition = 0u;
-                out->handlers[r][j].next = p->back;
-            }
-        }
-        out->events[r] = (uintptr_t)out->handlers[r];
-    }
-    if (reset_focus) {
-        out->page.selected = 0u;
-        out->page.tail &= ~(uintptr_t)0xFFFFu;
-    } else {
-        uint32_t keep = old_index < count ? old_index : 0u;
-        if (focus_row != UINT32_MAX) {
-            for (uint32_t i = 0u; i < count; ++i)
-                if (out->rows[i].word[6] == focus_row) { keep = i; break; }
-        }
-        if (keep != old_index) {
-            out->page.selected = 0u;
-            out->page.tail = (out->page.tail & ~(uintptr_t)0xFFFFu) | keep;
-        }
-    }
-    return FX_OK;
-}
-
 static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, uint32_t cat_idx) {
     static const struct { uint32_t page_id, title_id, place; } k_cats[6] = {
         {Z63_PAGE_CAT_PHOTO,  Z63_TEXT_CAT_PHOTO,  FX_Z63_MENU_PLACE_CAT_PHOTO},
@@ -327,11 +272,13 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
     }
     n += append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS - 12u);
     if (cat_idx == 3u) {
+        if (atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire) > 0u)
+            entries[n++] = (FxNativeEntry){Z63_TEXT_CATALOG_ENTRY, Z63_ROW_CATALOG_ENTRY, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CATALOG};
 #ifdef FX_CARD_PORT_INPUTS
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 23u, 0x7ff8u, 0u, 1u, (uintptr_t)cat_safe_fmt_action, profile.stay};
 #endif
         if (!n)
-            entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + Z63_MENU2_SLOTS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
+            entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_EMPTY, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     } else if (cat_idx == 5u) {
         entries[n++] = (FxNativeEntry){Z63_TEXT_STATUS, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 11u, 0x7ff4u, 1u, 0u, (uintptr_t)fx_port_manage_modules, FX_NATIVE_MANAGER_PAGE_BASE};
@@ -348,12 +295,12 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
         entries[n++] = (FxNativeEntry){Z63_TEXT_RESTORE, Z63_ROW_RESTORE, 0u, 0u, (uintptr_t)restore_factory_action, profile.stay};
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 16u, 0x7ff9u, 0u, 0u, (uintptr_t)cat_reset_action, profile.stay};
     } else if (!n) {
-        entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + Z63_MENU2_SLOTS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
+        entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_EMPTY, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     }
     uintptr_t cb[5];
     fill_callbacks(cb);
     if (fs->cat_built[cat_idx])
-        return z63_menu_refresh(menu, &profile, page_id, title_id, entries, n, 0) == FX_OK
+        return fx_z63_menu_refresh(menu, &profile, page_id, title_id, entries, n, 0) == FX_OK
                    ? &menu->page : 0;
     memset(menu, 0, sizeof(*menu));
     if (fx_native_menu_build(menu, &profile, page_id, title_id, entries, n, cb) != FX_OK)
@@ -375,13 +322,13 @@ static FxNativePage *build_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     }
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS);
-    if (!n) entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + Z63_MENU2_SLOTS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
+    if (!n) entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_EMPTY, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     uintptr_t cb[5];
     fill_callbacks(cb);
     if (fs->own_built) {
         int owner_changed = (fs->own_last_owner != fs->menu2.own_page_owner);
-        if (z63_menu_refresh(&fs->own_menu, &profile, Z63_PAGE_OWN, title,
-                             entries, n, owner_changed) != FX_OK)
+        if (fx_z63_menu_refresh(&fs->own_menu, &profile, Z63_PAGE_OWN, title,
+                                entries, n, owner_changed) != FX_OK)
             return 0;
         fs->own_last_owner = fs->menu2.own_page_owner;
         return &fs->own_menu.page;
@@ -422,7 +369,7 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs, uint
      * opens at the top row like a fresh build. */
     FxResult built;
     if (menu->page.identity) {
-        built = z63_menu_refresh(menu, &profile, page_id, title_id, entries, n, 1);
+        built = fx_z63_menu_refresh(menu, &profile, page_id, title_id, entries, n, 1);
     } else {
         built = fx_native_menu_build(menu, &profile, page_id, title_id, entries, n, cb);
     }
@@ -477,6 +424,13 @@ static FxNativePage *refresh_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     return fs->own_built ? &menu->page : 0;
 }
 
+static FxNativePage *refresh_catalog_page(FxPortState *s, FxZ63FeatureState *fs) {
+    FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, Z63_PAGE_CAT_SYSTEM);
+    uintptr_t cb[5];
+    fill_callbacks(cb);
+    return fx_z63_catalog_page(s, fs, &profile, cb);
+}
+
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || group != 2u) return 0;
@@ -485,6 +439,7 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         /* Plugin tasks only set dirty; the GUI task refreshes in place below. */
         atomic_store_explicit(&fs->cat_stale, 0x3fu, memory_order_release);
         atomic_store_explicit(&fs->own_stale, 1u, memory_order_release);
+        atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
     }
     if (id >= Z63_PAGE_CAT_PHOTO && id <= Z63_PAGE_CAT_SYSTEM) {
         *handled = 1;
@@ -512,6 +467,10 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         *handled = 1;
         return build_about_page(s, fs);
     }
+    if (id == Z63_PAGE_CATALOG) {
+        *handled = 1;
+        return refresh_catalog_page(s, fs);
+    }
     return 0;
 }
 
@@ -531,6 +490,12 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
         *enabled = master_on && dev_on && fx_port_menu_ptp_active();
         *handled = 1;
         return FX_PORT_TEXT_BASE + (atomic_load(&fx_port_core_ptp(s)->enabled) ? 14u : 15u);
+    }
+    if (row_id == Z63_ROW_CATALOG_ENTRY ||
+        (row_id >= Z63_ROW_CATALOG_BASE && row_id < Z63_ROW_CATALOG_BASE + Z63_MENU2_SLOTS)) {
+        *enabled = master_on;
+        *handled = 1;
+        return 0u;
     }
     if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS) {
         const FxZ63Menu2Slot *sl = &fs->menu2.slots[row_id - Z63_ROW_M2_BASE];

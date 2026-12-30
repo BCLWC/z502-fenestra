@@ -19,6 +19,7 @@
 #define Z63_PAGE_CAT_ASSIST 0x7017u
 #define Z63_PAGE_CAT_DEBUG  0x7018u
 #define Z63_PAGE_LIST_ALT   0x7019u   /* list_menus[1]; Z63_PAGE_LIST is list_menus[0] */
+#define Z63_PAGE_CATALOG    0x701au   /* static BOOTPKG plugin switches */
 
 /* Row IDs for Z6III main menu and About page. */
 #define Z63_ROW_MASTER      0x7e01u
@@ -33,6 +34,7 @@
 #define Z63_ROW_CAT_ASSIST  0x7e0au
 #define Z63_ROW_CAT_DEBUG   0x7e0bu
 #define Z63_ROW_HOT_RELOAD  0x7e0cu
+#define Z63_ROW_CATALOG_ENTRY 0x7e0du
 #define Z63_ROW_ABOUT_BASE  0x7e10u
 #define Z63_ABOUT_ROWS      6u
 #define Z63_ROW_M2_BASE     0x7e40u
@@ -40,6 +42,8 @@
 #define Z63_ROW_LIST_PREV   0x7ef0u
 #define Z63_ROW_LIST_NEXT   0x7ef1u
 #define Z63_ROW_LIST_BACK   0x7ef2u
+#define Z63_ROW_EMPTY       0x7ef3u
+#define Z63_ROW_CATALOG_BASE 0x7f00u
 #define Z63_LIST_PAGE_ITEMS 10u
 
 /* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 544u). */
@@ -68,14 +72,23 @@
 #define Z63_TEXT_IMENU_ROW    (Z63_TEXT_BASE + 31u) /* title of camera.imenu.row */
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_HOT_RELOAD   (Z63_TEXT_BASE + 42u)
-#define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 48 * 6 = 288 IDs inside 64..447 (384 IDs) */
+#define Z63_TEXT_CATALOG_ENTRY (Z63_TEXT_BASE + 43u)
+#define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 64 * 6 = 384 IDs inside 64..447 */
 #define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
 
-#define Z63_MENU2_SLOTS 48u
+#define Z63_MENU2_SLOTS 64u
 _Static_assert(Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE <= 384u, "menu2 text IDs fit before Z63_TEXT_LIST_BASE");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE, "menu2 row IDs fit before Z63_ROW_LIST_BASE");
 _Static_assert(Z63_MENU2_SLOTS <= 64u, "menu2 slots fit gate_used bitmask");
+
+enum {
+    Z63_CAT_OFF = 0u,
+    Z63_CAT_LOADING = 1u,
+    Z63_CAT_RUNNING = 2u,
+    Z63_CAT_STOPPING = 3u,
+    Z63_CAT_FAILED = 4u
+};
 #define Z63_MENU2_BUSY UINT32_MAX /* place_slots/own_slots: menu2.lock not taken in time, rows unknown */
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
@@ -172,6 +185,9 @@ typedef struct {
     /* A module changed something that may be on the screen. Only the menu task draws, see fx_z63_menu_repaint(). */
     _Atomic uint32_t redraw;
     _Atomic uintptr_t menu_task;
+    _Atomic uint32_t catalog_count;
+    uint8_t boot_bits[Z63_MENU2_SLOTS];
+    _Atomic uint8_t cat_state[Z63_MENU2_SLOTS];
 } FxZ63Menu2State;
 
 typedef struct FxZ63FeatureState {
@@ -187,11 +203,12 @@ typedef struct FxZ63FeatureState {
     FxNativeMenu own_menu;
     FxNativeMenu list_menus[2];
     FxNativeMenu about_menu;
+    FxNativeMenu *catalog_menu;
     uint8_t cat_built[6];
-    uint8_t own_built, about_built;
+    uint8_t own_built, about_built, catalog_built;
     /* Bit c of cat_stale / own_stale: the page was published once and its
      * menu2 rows changed since; refresh it in place (never memset) on lookup. */
-    _Atomic uint8_t cat_stale, own_stale;
+    _Atomic uint8_t cat_stale, own_stale, catalog_stale;
     uint32_t own_last_owner;
     _Atomic uint8_t list_built, list_active;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
@@ -255,6 +272,35 @@ uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code);
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a);
+int fx_z63_menu2_lock(FxZ63Menu2State *m, uint32_t spins);
+void fx_z63_menu2_unlock(FxZ63Menu2State *m);
+
+/* --- z63_plugin_catalog.c --- */
+FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count,
+                                 uint64_t *launch);
+void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload);
+void fx_z63_catalog_tick(FxPortState *s);
+FxResult fx_z63_menu_refresh(FxNativeMenu *out, const FxNativeMenuProfile *p,
+                             uint32_t page, uint32_t title,
+                             const FxNativeEntry *entries, uint32_t count,
+                             int reset_focus);
+FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs,
+                                  const FxNativeMenuProfile *profile,
+                                  const uintptr_t cb[5]);
+void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePage *cur, uint64_t stay);
+
+static inline uint32_t fx_z63_catalog_live_slot(const FxZ63FeatureState *fs, uint32_t cat_idx) {
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    uint32_t best = Z63_MENU2_SLOTS;
+    for (uint32_t i = cat_n; i < Z63_MENU2_SLOTS; ++i) {
+        const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (!sl->in_use || !sl->visible || sl->owner != cat_idx + 1u ||
+            sl->place == FX_Z63_MENU_PLACE_OWN_PAGE)
+            continue;
+        if (best == Z63_MENU2_SLOTS || sl->order < fs->menu2.slots[best].order) best = i;
+    }
+    return best;
+}
 
 /* --- z63_core_svcs.c --- */
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs);

@@ -1,4 +1,4 @@
-/* Pure-JS FXBPKG01 (BOOTPKG.BIN) encoder, decoder, and SHA-256 helper.
+/* Pure-JS FXBPKG01 / FXBPKG02 (BOOTPKG.BIN + FXMC02 static catalog) encoder, decoder, and SHA-256 helper.
  * Byte-for-byte compatible with tools/make-boot-package.py and src/platform/common/port_bootpkg.c.
  * Works in browsers (HTTPS or file://), Node.js, and JavaScriptCore with zero dependencies.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
@@ -10,9 +10,93 @@
   const NAME_BYTES = 32;
   const MAX_ENTRIES = 64;
   const MAX_BYTES = 4 * 1024 * 1024;
+  const MENU_HEADER_BYTES = 24;
+  const MENU_ENTRY_BYTES = 384;
+  const FLAG_MENU_CACHE = 4;
+  const MENU_FLAG_HAS_MENU = 1;
+  const MENU_FLAG_ALWAYS_KEEP = 2;
   const DEFAULT_FIRST = ["cfgmenu", "dbgbrdg"];
   const MAGIC = [0x46, 0x58, 0x42, 0x50, 0x4b, 0x47, 0x30, 0x31]; // "FXBPKG01"
+  const MAGIC_V2 = [0x46, 0x58, 0x42, 0x50, 0x4b, 0x47, 0x30, 0x32]; // "FXBPKG02"
+  const MENU_MAGIC_V2 = [0x46, 0x58, 0x4d, 0x43, 0x30, 0x32, 0x00, 0x00]; // "FXMC02\0\0"
   const FNP1_MAGIC = [0x46, 0x4e, 0x50, 0x31]; // "FNP1"
+  const PLACE_MAP = {
+    cat_photo: 1, photo: 1,
+    cat_video: 2, video: 2,
+    cat_focus: 3, focus: 3,
+    cat_system: 4, system: 4,
+    cat_assist: 18, assist: 18,
+    cat_debug: 19, debug: 19
+  };
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (let b = 0; b < 8; b++) {
+        crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+      }
+    }
+    return (~crc) >>> 0;
+  }
+
+  function writeAscii(dst, off, size, text) {
+    const s = String(text || "");
+    if (s.length >= size) throw new Error("ASCII field too long: " + s);
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c > 0x7f) throw new Error("Non-ASCII field: " + s);
+      dst[off + i] = c;
+    }
+  }
+
+  function writeUtf16Le(dst, off, units, text) {
+    const s = String(text || "");
+    const maxUnits = units - 1;
+    const n = Math.min(s.length, maxUnits);
+    const dv = new DataView(dst.buffer, dst.byteOffset, dst.byteLength);
+    for (let i = 0; i < n; i++) {
+      dv.setUint16(off + i * 2, s.charCodeAt(i), true);
+    }
+  }
+
+  function buildStaticMenuBlob(orderedStems, catalog, onDemand) {
+    const count = orderedStems.length;
+    const body = new Uint8Array(count * MENU_ENTRY_BYTES);
+    const dv = new DataView(body.buffer);
+    const trigger = onDemand ? 1 : 0;
+    for (let i = 0; i < count; i++) {
+      const stem = orderedStems[i];
+      const entry = catalog && catalog[stem];
+      if (!entry) throw new Error("Missing static catalog entry for " + stem);
+      const place = typeof entry.place === "number"
+        ? entry.place
+        : (PLACE_MAP[String(entry.place || "").toLowerCase()] || 0);
+      if (!place) throw new Error("Invalid catalog place for " + stem);
+      const recOff = i * MENU_ENTRY_BYTES;
+      writeAscii(body, recOff + 0, 16, stem);
+      writeAscii(body, recOff + 16, 32, entry.feature_id);
+      writeAscii(body, recOff + 48, 32, entry.id);
+      dv.setUint32(recOff + 80, place, true);
+      dv.setInt32(recOff + 84, Number(entry.order || 0) | 0, true);
+      const flags = MENU_FLAG_HAS_MENU | (entry.always_keep ? MENU_FLAG_ALWAYS_KEEP : 0);
+      dv.setUint32(recOff + 88, flags, true);
+      writeUtf16Le(body, recOff + 92, 24, entry.title_zh || "");
+      writeUtf16Le(body, recOff + 140, 24, entry.title_en || entry.title_zh || "");
+      writeUtf16Le(body, recOff + 188, 48, entry.help_zh || "");
+      writeUtf16Le(body, recOff + 284, 48, entry.help_en || "");
+      dv.setUint32(recOff + 380, trigger, true);
+    }
+    const out = new Uint8Array(MENU_HEADER_BYTES + body.length);
+    for (let i = 0; i < MENU_MAGIC_V2.length; i++) out[i] = MENU_MAGIC_V2[i];
+    const hdv = new DataView(out.buffer);
+    hdv.setUint32(8, 2, true);
+    hdv.setUint32(12, count, true);
+    hdv.setUint32(16, 0, true);
+    hdv.setUint32(20, crc32(body), true);
+    out.set(body, MENU_HEADER_BYTES);
+    return out;
+  }
 
   // ---- Pure-JS SHA-256 (FIPS 180-4) ----
   const SHA256_K = new Uint32Array([
@@ -197,12 +281,22 @@
 
     const count = orderedStems.length;
     const tableBytes = count * ENTRY_BYTES;
+    const wantStatic = Boolean(options.staticGates);
+    const onDemand = Boolean(options.onDemand);
+    if (onDemand && !wantStatic) {
+      throw new Error("onDemand requires staticGates");
+    }
+    const menuBlob = wantStatic
+      ? buildStaticMenuBlob(orderedStems, options.catalog || {}, onDemand)
+      : null;
+    const menuBytes = menuBlob ? menuBlob.length : 0;
+
     let payloadBytes = 0;
     for (const stem of orderedStems) {
       const len = byStem.get(stem).length;
       payloadBytes += len + ((4 - (len & 3)) & 3);
     }
-    const totalBytes = HEADER_BYTES + tableBytes + payloadBytes;
+    const totalBytes = HEADER_BYTES + tableBytes + menuBytes + payloadBytes;
     if (totalBytes > MAX_BYTES) {
       throw new Error("BOOTPKG.BIN exceeds 4 MiB limit (" + totalBytes + " bytes)");
     }
@@ -210,7 +304,7 @@
     const out = new Uint8Array(totalBytes);
     const dv = new DataView(out.buffer);
 
-    let dataOffset = HEADER_BYTES + tableBytes;
+    let dataOffset = HEADER_BYTES + tableBytes + menuBytes;
     for (let i = 0; i < count; i++) {
       const stem = orderedStems[i];
       const data = byStem.get(stem);
@@ -229,24 +323,37 @@
       dataOffset += data.length + ((4 - (data.length & 3)) & 3);
     }
 
-    const body = out.subarray(HEADER_BYTES);
-    const bodyDigest = sha256(body);
+    if (menuBlob) {
+      out.set(menuBlob, HEADER_BYTES + tableBytes);
+    }
 
-    for (let i = 0; i < MAGIC.length; i++) out[i] = MAGIC[i];
-    dv.setUint32(8, 1, true);               // version
-    dv.setUint32(12, HEADER_BYTES, true);   // header bytes
-    dv.setUint32(16, count, true);          // count
-    dv.setUint32(20, ENTRY_BYTES, true);    // entry bytes
-    dv.setUint32(24, tableBytes, true);     // table bytes
-    dv.setUint32(28, totalBytes, true);     // total bytes
-    dv.setUint32(32, 0, true);              // flags_hdr
-    dv.setUint32(36, 0, true);              // reserved
-    out.set(identity, 40);                  // identity [40..72)
-    out.set(bodyDigest, 72);                // body sha256 [72..104)
-    // [104..128) zeroed (no menu cache)
+    const covered = wantStatic
+      ? out.subarray(HEADER_BYTES, HEADER_BYTES + tableBytes + menuBytes)
+      : out.subarray(HEADER_BYTES);
+    const bodyDigest = sha256(covered);
+
+    const hdrMagic = wantStatic ? MAGIC_V2 : MAGIC;
+    for (let i = 0; i < hdrMagic.length; i++) out[i] = hdrMagic[i];
+    dv.setUint32(8, wantStatic ? 2 : 1, true);               // version
+    dv.setUint32(12, HEADER_BYTES, true);                    // header bytes
+    dv.setUint32(16, count, true);                           // count
+    dv.setUint32(20, ENTRY_BYTES, true);                     // entry bytes
+    dv.setUint32(24, tableBytes, true);                      // table bytes
+    dv.setUint32(28, totalBytes, true);                      // total bytes
+    dv.setUint32(32, wantStatic ? FLAG_MENU_CACHE : 0, true);// flags_hdr
+    dv.setUint32(36, 0, true);                               // reserved
+    out.set(identity, 40);                                   // identity [40..72)
+    out.set(bodyDigest, 72);                                 // body/dir sha256 [72..104)
+    if (wantStatic) {
+      dv.setUint32(116, HEADER_BYTES + tableBytes, true);    // menu_offset
+      dv.setUint32(120, menuBytes, true);                    // menu_bytes
+    }
 
     return {
       bytes: out,
+      version: wantStatic ? 2 : 1,
+      staticGates: wantStatic,
+      directoryBytes: HEADER_BYTES + tableBytes + menuBytes,
       identity: identity,
       identityHex: toHex(identity),
       sha256Hex: toHex(sha256(out)),
@@ -255,14 +362,17 @@
   }
 
   /**
-   * Parse and verify an existing FXBPKG01 BOOTPKG.BIN binary.
+   * Parse and verify an existing FXBPKG01 or FXBPKG02 BOOTPKG.BIN binary.
    */
   function parseBootPkg(raw) {
     const data = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
     if (data.length < HEADER_BYTES) throw new Error("BOOTPKG.BIN too small");
+    let isV1 = true, isV2 = true;
     for (let i = 0; i < MAGIC.length; i++) {
-      if (data[i] !== MAGIC[i]) throw new Error("Invalid BOOTPKG.BIN magic");
+      if (data[i] !== MAGIC[i]) isV1 = false;
+      if (data[i] !== MAGIC_V2[i]) isV2 = false;
     }
+    if (!isV1 && !isV2) throw new Error("Invalid BOOTPKG.BIN magic");
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const ver = dv.getUint32(8, true);
     const hbytes = dv.getUint32(12, true);
@@ -270,18 +380,43 @@
     const ebytes = dv.getUint32(20, true);
     const tbytes = dv.getUint32(24, true);
     const total = dv.getUint32(28, true);
-    if (ver !== 1 || hbytes !== HEADER_BYTES || ebytes !== ENTRY_BYTES ||
+    const wantVer = isV2 ? 2 : 1;
+    if (ver !== wantVer || hbytes !== HEADER_BYTES || ebytes !== ENTRY_BYTES ||
         count < 1 || count > MAX_ENTRIES || tbytes !== count * ENTRY_BYTES ||
         total < hbytes + tbytes || total > data.length) {
       throw new Error("Corrupt BOOTPKG.BIN header");
     }
+    const menuOff = dv.getUint32(116, true);
+    const menuBytes = dv.getUint32(120, true);
+    let dataStart = HEADER_BYTES + tbytes;
+    let digestEnd = total;
+    if (isV2) {
+      const wantMenuBytes = MENU_HEADER_BYTES + count * MENU_ENTRY_BYTES;
+      if (menuOff !== HEADER_BYTES + tbytes || menuBytes !== wantMenuBytes ||
+          menuOff + menuBytes > total) {
+        throw new Error("Corrupt FXBPKG02 static menu directory");
+      }
+      for (let i = 0; i < MENU_MAGIC_V2.length; i++) {
+        if (data[menuOff + i] !== MENU_MAGIC_V2[i]) {
+          throw new Error("Invalid FXMC02 menu magic");
+        }
+      }
+      const mVer = dv.getUint32(menuOff + 8, true);
+      const mCnt = dv.getUint32(menuOff + 12, true);
+      const mCrc = dv.getUint32(menuOff + 20, true);
+      if (mVer !== 2 || mCnt !== count ||
+          mCrc !== crc32(data.subarray(menuOff + MENU_HEADER_BYTES, menuOff + menuBytes))) {
+        throw new Error("FXMC02 menu CRC mismatch");
+      }
+      dataStart = menuOff + menuBytes;
+      digestEnd = dataStart;
+    }
     const identity = data.slice(40, 72);
     const expectedDigest = data.slice(72, 104);
-    const actualDigest = sha256(data.subarray(HEADER_BYTES, total));
+    const actualDigest = sha256(data.subarray(HEADER_BYTES, digestEnd));
     if (!bytesEqual(expectedDigest, actualDigest)) {
-      throw new Error("BOOTPKG.BIN body SHA-256 mismatch");
+      throw new Error("BOOTPKG.BIN digest mismatch");
     }
-    const dataStart = HEADER_BYTES + tbytes;
     const entries = [];
     for (let i = 0; i < count; i++) {
       const recOff = HEADER_BYTES + i * ENTRY_BYTES;
@@ -311,6 +446,8 @@
       });
     }
     return {
+      version: wantVer,
+      staticGates: isV2,
       identity: identity,
       identityHex: toHex(identity),
       totalBytes: total,
@@ -350,7 +487,7 @@
       if (us >= 4096 && us <= 8 * 1024 * 1024) userStack = us;
     }
 
-    // Z50II FX_PORT_SESSION_POOL (11 MiB General Pool) layout:
+    // Z50II FX_PORT_SESSION_POOL (15 MiB: 11 MiB Pool 0 General + 4 MiB Pool 1 Heap) layout:
     // metadata (12 KiB) + 2x shrunk page tables (~10 pages each = 80 KiB)
     // + guards/api/exchange (24 KiB) + nativeStack + userStack + PTE scratch + pageUp(image)
     const imgPaged = pageUp(imageBytes);
@@ -371,6 +508,8 @@
   const api = {
     HEADER_BYTES: HEADER_BYTES,
     ENTRY_BYTES: ENTRY_BYTES,
+    MENU_HEADER_BYTES: MENU_HEADER_BYTES,
+    MENU_ENTRY_BYTES: MENU_ENTRY_BYTES,
     MAX_ENTRIES: MAX_ENTRIES,
     MAX_BYTES: MAX_BYTES,
     sha256: sha256,

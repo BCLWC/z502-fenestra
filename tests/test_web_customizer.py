@@ -143,6 +143,90 @@ class WebCustomizerTests(unittest.TestCase):
         self.assertEqual(out["parsed_stems"], ordered)
         self.assertEqual(out["parsed_sizes"], [len(modules[s]) for s in ordered])
 
+    def test_bootpkg_v2_static_ondemand_byte_exact_parity(self) -> None:
+        make_bp = _load_module("make_boot_package", MAKE_BP_PATH)
+        sys.path.insert(0, str(ROOT / "host"))
+        from module_header import PORTABLE_IDENTITY
+        import hashlib
+        import struct
+        identity = bytes(range(1, 33))
+        def make_wlm(seed: int, extra: int) -> bytes:
+            code = (b"\x1f\x20\x03\xd5" * 16) + bytes([(i * seed + 7) & 0xFF for i in range(extra)])
+            header_bytes = 128
+            seg_desc = struct.pack("<6I", 0, header_bytes + 24, len(code), len(code), 5, 16)
+            body = seg_desc + code
+            total = header_bytes + len(body)
+            hdr = bytearray(header_bytes)
+            hdr[0:8] = b"FENESTRA"
+            struct.pack_into("<4I", hdr, 8, 3, header_bytes, 1, 1)
+            hdr[24:56] = PORTABLE_IDENTITY
+            hdr[56:88] = hashlib.sha256(body).digest()
+            struct.pack_into("<5IQ", hdr, 88, total, len(code), 0, 1, 0, 0x210000)
+            struct.pack_into("<3I", hdr, 116, 1, 32768, 16384)
+            return bytes(hdr) + body
+        modules = {
+            "shuttr": make_wlm(13, 35),
+            "recbeep": make_wlm(29, 17),
+            "grid": make_wlm(41, 24),
+        }
+        ordered = make_bp.order(list(modules.keys()), ["cfgmenu", "dbgbrdg"])
+        py_bytes, _ = make_bp.build(
+            [(n, modules[n]) for n in ordered],
+            identity=identity,
+            catalog=ROOT / "tools" / "z502_static_catalog.json",
+            on_demand=True,
+        )
+        payload = {
+            "id_hex": identity.hex(),
+            "modules": [{"stem": k, "b64": base64.b64encode(v).decode("ascii")} for k, v in modules.items()],
+        }
+        js = """
+        function b64dec(s) {
+          const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          const lut = new Int16Array(128).fill(-1);
+          for (let i = 0; i < chars.length; i++) lut[chars.charCodeAt(i)] = i;
+          const out = []; let buf = 0, bits = 0;
+          for (let i = 0; i < s.length; i++) {
+            const c = s.charCodeAt(i); if (c === 61) break;
+            const v = c < 128 ? lut[c] : -1; if (v < 0) continue;
+            buf = (buf << 6) | v; bits += 6;
+            if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); }
+          }
+          return new Uint8Array(out);
+        }
+        function b64enc(u8) {
+          const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          let out = '';
+          for (let i = 0; i < u8.length; i += 3) {
+            const b0 = u8[i], b1 = i + 1 < u8.length ? u8[i + 1] : 0, b2 = i + 2 < u8.length ? u8[i + 2] : 0;
+            out += chars[b0 >> 2] + chars[((b0 & 3) << 4) | (b1 >> 4)] +
+                   (i + 1 < u8.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=') +
+                   (i + 2 < u8.length ? chars[b2 & 63] : '=');
+          }
+          return out;
+        }
+        const mods = INPUT.modules.map(m => ({ stem: m.stem, data: b64dec(m.b64) }));
+        const built = BootPkg.buildBootPkg(mods, {
+          identity: INPUT.id_hex,
+          staticGates: true,
+          onDemand: true,
+          catalog: Catalog.STATIC_MENU_CATALOG
+        });
+        const parsed = BootPkg.parseBootPkg(built.bytes);
+        emit({
+          bytes_b64: b64enc(built.bytes),
+          version: built.version,
+          staticGates: parsed.staticGates,
+          parsed_stems: parsed.entries.map(e => e.stem)
+        });
+        """
+        out = _run_js(js, payload)
+        js_bytes = base64.b64decode(out["bytes_b64"])
+        self.assertEqual(js_bytes, py_bytes, "JS FXBPKG02 must match Python make-boot-package.py --static-gates --on-demand byte-for-byte")
+        self.assertEqual(out["version"], 2)
+        self.assertTrue(out["staticGates"])
+        self.assertEqual(out["parsed_stems"], ordered)
+
     def test_zip_roundtrip_with_python_zipfile(self) -> None:
         sample_bin = bytes((i * 29 + 13) & 0xFF for i in range(4096))
         sample_txt = "Z50II 定制卡包验证\nFENESTRA/BOOTPKG.BIN\n".encode("utf-8")

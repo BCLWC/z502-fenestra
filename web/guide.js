@@ -23,15 +23,15 @@
     "SD卡根目录/",
     "└── FENESTRA/",
     "    ├── BOOT.BIN              Core 核心运行时（升级必覆盖）",
-    "    ├── BOOTPKG.BIN           单包冷启动加速镜像（本页自动重算生成）",
+    "    ├── BOOTPKG.BIN           FXBPKG02 按需加载单包（内置静态菜单目录，关闭的插件占 0 B 内存）",
     "    ├── PORTS/P_824B1C.BIN    Z50II C 1.03 平台层（升级必覆盖）",
     "    ├── PLUGINS/*.WLM         已选插件独立副本（删除 BOOTPKG.BIN 时回退读此目录）",
-    "    ├── SND/                  自定义快门声 .WAV（任意英文名，最多 60 个，无需 PLAYLIST）",
+    "    ├── SND/                  自定义快门声 .WAV + 录像提示音 RECSTART.WAV / RECSTOP.WAV",
     "    ├── LUTS/                 3D 色彩 LUT：RECIPES.TXT + ASCII 命名 .cube / .cub",
     "    ├── AI_MODELS/            对焦 AI 模型：Z8M1 (.BIN) 或裸 PCNNP 文件",
     "    ├── THEMES/               菜单背景：BLUE.FTH / EMBER.FTH / JADE.FTH",
-    "    ├── RECSTART.WAV          录像开始提示音（放 FENESTRA/ 根目录，不是 SND/）",
-    "    ├── RECSTOP.WAV           录像停止提示音（放 FENESTRA/ 根目录，不是 SND/）",
+    "    ├── RECSTART.WAV          （兼容旧版根目录路径，推荐放入 SND/RECSTART.WAV）",
+    "    ├── RECSTOP.WAV           （兼容旧版根目录路径，推荐放入 SND/RECSTOP.WAV）",
     "    └── *.CFG                 各插件自动保存的配置（升级时保留，删掉即重置）",
   ].join("\n");
 
@@ -39,15 +39,15 @@
     "SD Card Root/",
     "└── FENESTRA/",
     "    ├── BOOT.BIN              Core runtime (overwrite when upgrading)",
-    "    ├── BOOTPKG.BIN           Single-file fast-boot bundle (auto-rebuilt here)",
+    "    ├── BOOTPKG.BIN           FXBPKG02 on-demand bundle (static menu catalog, 0 B RAM for disabled plugins)",
     "    ├── PORTS/P_824B1C.BIN    Z50II C 1.03 platform port (overwrite when upgrading)",
     "    ├── PLUGINS/*.WLM         Loose copies of selected plugins (fallback without BOOTPKG.BIN)",
-    "    ├── SND/                  Custom shutter .WAV files (any ASCII name, up to 60, no playlist)",
+    "    ├── SND/                  Custom shutter .WAVs + optional RECSTART.WAV / RECSTOP.WAV",
     "    ├── LUTS/                 3D LUTs: RECIPES.TXT + ASCII-named .cube / .cub files",
     "    ├── AI_MODELS/            AF AI models: Z8M1 (.BIN) or raw PCNNP drop-in files",
     "    ├── THEMES/               Menu backgrounds: BLUE.FTH / EMBER.FTH / JADE.FTH",
-    "    ├── RECSTART.WAV          Rec start beep (put in FENESTRA/ root, NOT SND/)",
-    "    ├── RECSTOP.WAV           Rec stop beep (put in FENESTRA/ root, NOT SND/)",
+    "    ├── RECSTART.WAV          (Legacy root fallback; SND/RECSTART.WAV is preferred)",
+    "    ├── RECSTOP.WAV           (Legacy root fallback; SND/RECSTOP.WAV is preferred)",
     "    └── *.CFG                 Saved plugin settings (keep on upgrade; delete to reset)",
   ].join("\n");
 
@@ -218,8 +218,8 @@
   function renderAudio(lang) {
     if (lang === "en") {
       return `
-        <div class="guide-callout guide-callout-warn">
-          <strong>Path Distinction:</strong> Shutter sounds go inside <code>FENESTRA/SND/</code>, while recording start/stop beeps go directly in the <strong><code>FENESTRA/</code> root</strong> (NOT inside <code>SND/</code>).
+        <div class="guide-callout">
+          <strong>Unified Audio Folder:</strong> Both custom shutter sounds and custom recording beeps now read from <code>FENESTRA/SND/</code> (recording beeps also keep backward compatibility with <code>FENESTRA/RECSTART.WAV</code> and <code>FENESTRA/RECSTOP.WAV</code> in the root).
         </div>
         <div class="guide-grid">
           <div class="guide-card">
@@ -235,8 +235,8 @@
           <div class="guide-card">
             <h3>Video Rec Start / Stop Beep (<code>RECBEEP.WLM</code> v0.2.0+)</h3>
             <ul class="guide-list">
-              <li><strong>Folder:</strong> Directly in <strong><code>FENESTRA/</code> root</strong> (NOT <code>SND/</code>).</li>
-              <li><strong>Fixed filenames:</strong> Start beep <code>FENESTRA/RECSTART.WAV</code>, stop beep <code>FENESTRA/RECSTOP.WAV</code>.</li>
+              <li><strong>Folder:</strong> Preferred <code>FENESTRA/SND/</code> (backward-compatible fallback to <code>FENESTRA/</code> root).</li>
+              <li><strong>Fixed filenames:</strong> Start beep <code>FENESTRA/SND/RECSTART.WAV</code> (or <code>FENESTRA/RECSTART.WAV</code>), stop beep <code>FENESTRA/SND/RECSTOP.WAV</code> (or <code>FENESTRA/RECSTOP.WAV</code>).</li>
               <li><strong>Format:</strong> 8-bit or 16-bit PCM <code>.WAV</code>, mono or stereo, 8–96 kHz, trimmed to max 1.024 s (<code>196,608 B</code>). Missing or invalid files fall back safely to the built-in chime.</li>
               <li><strong>Menu:</strong> <code>Fenestra → Video → Recording Beep</code> (choose Mode, Tone = Custom WAV, Volume 1–5, Preview). Settings save in <code>FENESTRA/RECBEEP.CFG</code>.</li>
             </ul>
@@ -245,8 +245,8 @@
       `;
     }
     return `
-      <div class="guide-callout guide-callout-warn">
-        <strong>注意区分存放路径：</strong>自定义快门声放 <code>FENESTRA/SND/</code>；录像启停提示音必须直接放 <strong><code>FENESTRA/</code> 根目录</strong>（不是 <code>SND/</code> 里！）。
+      <div class="guide-callout">
+        <strong>统一音频目录：</strong>自定义快门声与录像启停提示音均推荐放入 <code>FENESTRA/SND/</code>（录像提示音同时兼容旧版根目录 <code>FENESTRA/RECSTART.WAV</code> 与 <code>FENESTRA/RECSTOP.WAV</code>），且已采用流式读取，不额外占用 192 KiB 插件常驻内存。
       </div>
       <div class="guide-grid">
         <div class="guide-card">
@@ -262,8 +262,8 @@
         <div class="guide-card">
           <h3>录像启停提示音（<code>RECBEEP.WLM</code> v0.2.0+）</h3>
           <ul class="guide-list">
-            <li><strong>存放目录：</strong>直接放在 <strong><code>FENESTRA/</code> 根目录</strong>（不是 <code>SND/</code>）。</li>
-            <li><strong>固定文件名：</strong>开始音 <code>FENESTRA/RECSTART.WAV</code>，停止音 <code>FENESTRA/RECSTOP.WAV</code>。</li>
+            <li><strong>存放目录：</strong>优先读取 <code>FENESTRA/SND/</code>（未找到时自动回退兼容 <code>FENESTRA/</code> 根目录）。</li>
+            <li><strong>固定文件名：</strong>开始音 <code>FENESTRA/SND/RECSTART.WAV</code>（兼容 <code>FENESTRA/RECSTART.WAV</code>），停止音 <code>FENESTRA/SND/RECSTOP.WAV</code>（兼容 <code>FENESTRA/RECSTOP.WAV</code>）。</li>
             <li><strong>音频规格：</strong>8-bit 或 16-bit PCM <code>.WAV</code>，单声道或立体声，8–96 kHz，最长截取 1.024 秒（<code>196,608 B</code>）。缺失或格式无效时，该槽位自动回退内置经典提示音。</li>
             <li><strong>机内菜单：</strong><code>Fenestra → 视频 → 录像提示音</code>（模式 / 音色选「自定义 (WAV)」/ 1–5 级音量 / 试听），偏好保存在 <code>FENESTRA/RECBEEP.CFG</code>。</li>
           </ul>

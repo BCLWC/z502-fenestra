@@ -38,14 +38,14 @@
       pickZip: "选择卡包 .zip",
       pickDir: "选择 FENESTRA 目录",
       step2Title: "按场景一键选择，或自由勾选插件",
-      memTitle: "机身通用池内存估算（Z50II 11 MiB 池）",
+      memTitle: "机身内存估算（按需加载 + 双池 11 MiB / +384 KiB 借用）",
       selectAll: "全选可用",
       selectNone: "清空",
       step3Title: "打包选项与可选素材（快门声 / LUT / 主题）",
       previewTree: "预览卡内文件结构",
       hideTree: "收起文件结构",
-      optBootpkgTitle: "生成 BOOTPKG.BIN 单包镜像（推荐）",
-      optBootpkgDesc: "按你勾选的插件重新打包并计算 SHA-256，显著加快相机冷启动速度。",
+      optBootpkgTitle: "生成按需加载 BOOTPKG.BIN（FXBPKG02，推荐）",
+      optBootpkgDesc: "内置静态菜单目录：关闭的插件开机占 0 B 内存，点哪个秒加载哪个，并支持在「插件开关」即时卸载回收内存。",
       optLooseTitle: "同时写入 PLUGINS/*.WLM 独立副本",
       optLooseDesc: "仅包含已勾选插件，方便日后删掉 BOOTPKG.BIN 时回退目录加载。",
       assetSndTitle: "自定义快门声 / 提示音（SND/）",
@@ -103,14 +103,14 @@
       pickZip: "Choose .zip",
       pickDir: "Choose FENESTRA Folder",
       step2Title: "Pick a Preset or Toggle Plugins",
-      memTitle: "Camera General Pool RAM Estimate (Z50II 11 MiB Pool)",
+      memTitle: "Camera RAM Estimate (On-Demand + 11 MiB Pool 0 / +384 KiB Pool 1)",
       selectAll: "Select All",
       selectNone: "Clear",
       step3Title: "Build Options & Optional Assets (WAV / LUT / Theme)",
       previewTree: "Preview Card Tree",
       hideTree: "Hide Card Tree",
-      optBootpkgTitle: "Generate BOOTPKG.BIN Single-Read Cache (Recommended)",
-      optBootpkgDesc: "Rebuilds BOOTPKG.BIN with SHA-256 verification for only your selected plugins to speed up cold boot.",
+      optBootpkgTitle: "Generate On-Demand BOOTPKG.BIN (FXBPKG02, Recommended)",
+      optBootpkgDesc: "Bundles static menu catalog: disabled plugins use 0 B RAM at boot, load on demand when clicked, and reclaim RAM when toggled off.",
       optLooseTitle: "Also Include Loose PLUGINS/*.WLM Copies",
       optLooseDesc: "Contains only selected plugins so deleting BOOTPKG.BIN cleanly falls back to folder loading.",
       assetSndTitle: "Custom Shutter / Beep Audio (SND/)",
@@ -937,13 +937,19 @@
     return orderedStems.map((s) => state.source.plugins.get(s));
   }
 
+  function canBuildStaticBootPkg(mods) {
+    const cat = Catalog.STATIC_MENU_CATALOG || {};
+    return mods.length > 0 && mods.every((m) => Boolean(cat[m.stem]));
+  }
+
   function computeSummaryBytes() {
     const mods = getSelectedModules();
     let pluginBytes = 0;
     for (const m of mods) pluginBytes += m.data.length;
     let bootpkgBytes = 0;
     if ($("opt-bootpkg").checked && mods.length > 0) {
-      bootpkgBytes = 128 + mods.length * 128;
+      const isV2 = canBuildStaticBootPkg(mods);
+      bootpkgBytes = 128 + mods.length * 128 + (isV2 ? (24 + mods.length * 384) : 0);
       for (const m of mods) bootpkgBytes += m.data.length + ((4 - (m.data.length & 3)) & 3);
     }
     let coreBytes = state.source ? (state.source.bootBin.length + state.source.portBin.length) : 0;
@@ -1022,14 +1028,15 @@
     $("mem-tick-max").style.left = maxPct.toFixed(1) + "%";
     $("mem-label-rec").style.left = recPct.toFixed(1) + "%";
     $("mem-label-max").style.left = maxPct.toFixed(1) + "%";
-    $("mem-label-rec").textContent = state.lang === "zh" ? "推荐 ≤ 2.5 MiB" : "Rec ≤ 2.5 MiB";
-    $("mem-label-max").textContent = state.lang === "zh" ? "建议上限 3.8 MiB" : "Max 3.8 MiB";
+    $("mem-label-rec").textContent = state.lang === "zh" ? "同时开启推荐 ≤ 3.5 MiB" : "Concurrent Rec ≤ 3.5 MiB";
+    $("mem-label-max").textContent = state.lang === "zh" ? "同时开启上限 5.0 MiB" : "Concurrent Max 5.0 MiB";
 
     const sessPct = Math.min(100, (mem.sessionKb / budget.scaleKb) * 100);
     const svcPct = Math.min(Math.max(0, 100 - sessPct), (mem.serviceKb / budget.scaleKb) * 100);
     $("mem-bar-session").style.width = sessPct.toFixed(1) + "%";
     $("mem-bar-service").style.width = svcPct.toFixed(1) + "%";
 
+    const onDemand = $("opt-bootpkg") && $("opt-bootpkg").checked;
     const badge = $("mem-status-badge");
     const dockBadge = $("dock-mem-badge");
     const badgeClass = mem.level === "ok" ? "badge-verified"
@@ -1037,19 +1044,26 @@
     const statusLabel = mem.level === "ok"
       ? (state.lang === "zh" ? "充裕（推荐）" : "Comfortable")
       : mem.level === "warn"
-        ? (state.lang === "zh" ? "偏满（注意）" : "Tight")
-        : (state.lang === "zh" ? "超出推荐上限" : "Over Limit");
+        ? (state.lang === "zh" ? "全开偏满（按需安全）" : "Tight if all ON")
+        : (state.lang === "zh" ? "切勿全开（按需可用）" : "Do not enable all");
     badge.className = "badge " + badgeClass;
     badge.textContent = statusLabel;
     dockBadge.className = "badge " + badgeClass;
-    dockBadge.textContent = `RAM ~${fmtMiB(mem.totalKb)} · ${statusLabel}`;
+    dockBadge.textContent = onDemand
+      ? (state.lang === "zh"
+          ? `开机 0 B · 全开峰值 ~${fmtMiB(mem.totalKb)}`
+          : `Boot 0 B · All-ON ~${fmtMiB(mem.totalKb)}`)
+      : `RAM ~${fmtMiB(mem.totalKb)} · ${statusLabel}`;
 
     const modeNote = mem.parsedExact
       ? (state.lang === "zh" ? "（按 .WLM 头部精确计算）" : " (exact .WLM headers)")
       : "";
+    const bootNote = onDemand
+      ? (state.lang === "zh" ? "开机常驻 0 B（按需加载） · " : "Boot 0 B (on-demand) · ")
+      : "";
     $("mem-numbers").textContent = state.lang === "zh"
-      ? `合计 ~${fmtMiB(mem.totalKb)}（开机常驻 ${fmtMiB(mem.sessionKb)} + 功能峰值 ${fmtMiB(mem.serviceKb)}）${modeNote}`
-      : `Total ~${fmtMiB(mem.totalKb)} (Boot ${fmtMiB(mem.sessionKb)} + Active ${fmtMiB(mem.serviceKb)})${modeNote}`;
+      ? `${bootNote}若全部同时开启 ~${fmtMiB(mem.totalKb)}（EL0 会话 ${fmtMiB(mem.sessionKb)} + 服务峰值 ${fmtMiB(mem.serviceKb)}）${modeNote}`
+      : `${bootNote}All-active peak ~${fmtMiB(mem.totalKb)} (EL0 ${fmtMiB(mem.sessionKb)} + Service ${fmtMiB(mem.serviceKb)})${modeNote}`;
 
     const heavyText = mem.topHeavy
       .filter((x) => x.totalKb >= 350)
@@ -1058,16 +1072,16 @@
 
     if (mem.level === "ok") {
       $("mem-detail").textContent = state.lang === "zh"
-        ? "当前内存占用在推荐阈值（≤ 2.5 MiB）以内：Z50II 通用内存池共 11 MiB（机身固件 + 2 MiB 安全保留线 PORT_MEMORY_RESERVE 除外，留给插件和服务的舒适余量充足），冷启动流畅。"
-        : "Within recommended threshold (≤ 2.5 MiB): plenty of headroom inside Z50II's 11 MiB General Pool above the 2 MiB firmware safety reserve.";
+        ? "新框架按需加载下，未启用插件占 0 B 内存；即使把当前已选插件全部同时开启也在 3.5 MiB 推荐线以内（Z50II 实测 Pool 0 通用池 11 MiB + Pool 1 稳健借用 384 KiB / 512 KiB 安全底线，且快门声与录像提示音已改流式读取各省 ~189 KiB）。"
+        : "With FXBPKG02 on-demand loading, disabled plugins use 0 B RAM. Even with every selected plugin active at once, total RAM stays comfortably inside 3.5 MiB (11 MiB Pool 0 + 384 KiB conservative Pool 1 borrow above a 512 KiB safety floor; streamed WAV saves ~189 KiB each on SHUTTR/RECBEEP).";
     } else if (mem.level === "warn") {
       $("mem-detail").textContent = state.lang === "zh"
-        ? `已超过 2.5 MiB 推荐线，但仍在 3.8 MiB 建议上限内。${heavyText ? `当前内存大户：${heavyText}。` : ""}若不常同时开启这些功能可以继续使用，或取消不常用插件以获得更快冷启动与更高余量。`
-        : `Above the 2.5 MiB recommended target (still under 3.8 MiB cap). ${heavyText ? `Largest consumers: ${heavyText}. ` : ""}Consider unchecking unused heavy plugins for extra headroom.`;
+        ? `当前所选全部同时开启约 ${fmtMiB(mem.totalKb)}（3.5–5.0 MiB 区间）。${heavyText ? `主要大户：${heavyText}。` : ""}得益于 FXBPKG02 按需加载与「系统设置 → 插件开关」即时卸载回收，可以放心全部打包进卡包，平时只开常用的 4–6 个插件，Pool 0 仍余 5+ MiB！`
+        : `Running every selected plugin simultaneously takes ~${fmtMiB(mem.totalKb)} (3.5–5.0 MiB). ${heavyText ? `Largest: ${heavyText}. ` : ""}With FXBPKG02 on-demand loading and instant unload in System -> Plugin Switches, you can safely bundle them all and only keep active the ones you need.`;
     } else {
       $("mem-detail").textContent = state.lang === "zh"
-        ? `警告：已超过 3.8 MiB 建议上限！${heavyText ? `主要占用：${heavyText}。` : ""}全部加载并同时开启可能逼近 11 MiB 通用池的 2 MiB 安全保护线（PORT_MEMORY_RESERVE），导致部分功能触发 FX_BUDGET 拒绝或启动变慢，强烈建议精简插件。`
-        : `Warning: exceeds the 3.8 MiB recommended cap! ${heavyText ? `Top consumers: ${heavyText}. ` : ""}Running all selected plugins together risks hitting the 2 MiB PORT_MEMORY_RESERVE guard (FX_BUDGET) on Z50II. Trim unused plugins.`;
+        ? `注意：若把已选插件一次性全部同时开启（~${fmtMiB(mem.totalKb)}）会超过 5.0 MiB 并发上限！${heavyText ? `主要大户：${heavyText}。` : ""}使用 FXBPKG02 按需加载打包进卡包本身占 0 B 开机内存，但在机身里请按需启用（用完在「插件开关」关掉即可瞬间回收内存），切勿把所有重型插件同时长开。`
+        : `Caution: enabling every selected plugin at once (~${fmtMiB(mem.totalKb)}) exceeds the 5.0 MiB concurrent cap! ${heavyText ? `Top consumers: ${heavyText}. ` : ""}Bundling them into FXBPKG02 costs 0 B at boot, but only enable what you need at a time and toggle off unused heavy plugins in Plugin Switches to reclaim RAM immediately.`;
     }
   }
 
@@ -1103,9 +1117,12 @@
 
     let bootpkg = null;
     if (wantBootPkg && mods.length > 0) {
+      const useStatic = canBuildStaticBootPkg(mods);
       bootpkg = BootPkg.buildBootPkg(
         mods.map((m) => ({ stem: m.stem, data: m.data })),
-        { identity: state.source.identity }
+        useStatic
+          ? { identity: state.source.identity, staticGates: true, onDemand: true, catalog: Catalog.STATIC_MENU_CATALOG }
+          : { identity: state.source.identity }
       );
     }
 

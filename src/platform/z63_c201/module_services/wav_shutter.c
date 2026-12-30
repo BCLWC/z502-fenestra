@@ -48,6 +48,7 @@ static struct {
     WavSlot saved[WAV_SLOTS];
     uint32_t saved_enable, saved_type, saved_volume;
     uint32_t verify_div;
+    uint32_t stream_active, stream_bytes, stream_play;
 } s = {.cur = 1u};
 
 extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
@@ -264,6 +265,51 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q) {
     s.bytes = p.pcm_bytes;
     s.play = p.reserved;
     s.play_len = play_len;
+    s.stream_active = 0u;
+    ++s.publishes;
+    atomic_store_explicit(&s_on, 1u, memory_order_release);
+    wav_apply();
+    wav_unlock();
+    return FX_OK;
+}
+
+static FxResult stream_op(uint32_t op, const FxServiceRequest *q) {
+    if (op == FX_Z63_WAV_OP_STREAM_BEGIN) {
+        FxZ63WavStreamBegin b;
+        if (q->bytes != sizeof(b)) return FX_ARGUMENT;
+        memcpy(&b, q->data, sizeof(b));
+        if (b.preset != 1u || b.sample_rate_hz != 48000u || b.channels != 2u || b.bytes_per_frame != 4u ||
+            b.play_mode > WAVS_STOCK_LENGTH || b.reserved) return FX_ARGUMENT;
+        if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
+        if (!wav_lock()) return FX_BUSY;
+        if (!wav_alloc()) { wav_unlock(); return FX_BUDGET; }
+        s.stream_active = 1u; s.stream_bytes = 0u; s.stream_play = b.play_mode;
+        wav_unlock();
+        return FX_OK;
+    }
+    if (op == FX_Z63_WAV_OP_STREAM_CHUNK) {
+        if (q->bytes < 4u || (q->bytes & 3u) || q->bytes > FX_SERVICE_BYTES) return FX_ARGUMENT;
+        if (!wav_lock()) return FX_BUSY;
+        if (!s.stream_active || !s.pcm[0]) { wav_unlock(); return FX_STATE; }
+        if (q->bytes > WAV_MAX_PCM - s.stream_bytes) { wav_unlock(); return FX_BOUNDS; }
+        memcpy(s.pcm[s.cur ^ 1u] + s.stream_bytes, q->data, q->bytes);
+        s.stream_bytes += q->bytes;
+        wav_unlock();
+        return FX_OK;
+    }
+    if (q->bytes) return FX_ARGUMENT;
+    if (fx_z502_wav_shutter_place() != WAVS_READY) return FX_STATE;
+    if (!wav_lock()) return FX_BUSY;
+    if (!s.stream_active || !s.pcm[0]) { wav_unlock(); return FX_STATE; }
+    const uint32_t pcm_bytes = s.stream_bytes & ~7u;
+    s.stream_active = 0u; s.stream_bytes = 0u;
+    if (pcm_bytes < 8u) { wav_unlock(); return FX_ARGUMENT; }
+    const uint32_t next = s.cur ^ 1u;
+    uint8_t *dst = s.pcm[next];
+    const uint32_t play_len = (pcm_bytes + WAV_ALIGN - 1u) / WAV_ALIGN * WAV_ALIGN;
+    memset(dst + pcm_bytes, 0, play_len - pcm_bytes);
+    fw_flush((uint64_t)(uintptr_t)dst, play_len);
+    s.cur = next; s.bytes = pcm_bytes; s.play = s.stream_play; s.play_len = play_len;
     ++s.publishes;
     atomic_store_explicit(&s_on, 1u, memory_order_release);
     wav_apply();
@@ -332,6 +378,8 @@ static FxResult silent_sound_op(uint32_t op, const FxServiceRequest *q, FxServic
 FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a) return FX_ARGUMENT;
     if (op == FX_Z63_WAV_OP_PUBLISH) return publish(owner, q);
+    if (op == FX_Z63_WAV_OP_STREAM_BEGIN || op == FX_Z63_WAV_OP_STREAM_CHUNK ||
+        op == FX_Z63_WAV_OP_STREAM_COMMIT) return stream_op(op, q);
     if (op == FX_Z63_WAV_OP_VOLUME_GET || op == FX_Z63_WAV_OP_VOLUME_SET)
         return volume_op(op, q, a);
     if (op == FX_Z63_WAV_OP_SILENT_SOUND_GET || op == FX_Z63_WAV_OP_SILENT_SOUND_SET)
@@ -339,6 +387,7 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
     if (q->bytes) return FX_ARGUMENT;
     if (op == FX_Z63_WAV_OP_CLEAR) {
         if (!wav_lock()) return FX_BUSY;
+        s.stream_active = 0u; s.stream_bytes = 0u;
         atomic_store_explicit(&s_on, 0u, memory_order_release);
         wav_restore_slots();
         if (atomic_load_explicit(&s_silent_sound, memory_order_acquire)) {
@@ -399,6 +448,7 @@ void fx_z502_wav_shutter_stop(void) {
     atomic_store_explicit(&s_on, 0u, memory_order_release);
     atomic_store_explicit(&s_silent_sound, 0u, memory_order_release);
     if (!locked) return;
+    s.stream_active = 0u; s.stream_bytes = 0u;
     wav_restore();
     wav_unlock();
 }

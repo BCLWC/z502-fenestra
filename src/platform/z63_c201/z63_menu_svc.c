@@ -71,7 +71,7 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     }
 }
 
-static int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
+int fx_z63_menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
     for (uint32_t i = 0u; i < spins; ++i) {
         uint32_t zero = 0u;
         if (atomic_compare_exchange_strong_explicit(&m->lock, &zero, 1u,
@@ -84,9 +84,12 @@ static int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
     return 0;
 }
 
-static void menu2_unlock(FxZ63Menu2State *m) {
+void fx_z63_menu2_unlock(FxZ63Menu2State *m) {
     atomic_store_explicit(&m->lock, 0u, memory_order_release);
 }
+
+static int menu2_lock(FxZ63Menu2State *m, uint32_t spins) { return fx_z63_menu2_lock(m, spins); }
+static void menu2_unlock(FxZ63Menu2State *m) { fx_z63_menu2_unlock(m); }
 
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
     if (!slot) return;
@@ -185,8 +188,9 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     /* Resolve catalog gate code BEFORE acquiring menu2.lock (lookup calls find_by_id/find_by_gate). */
     uint32_t cat_code = fx_z63_gate_lookup_code(fs, row.id);
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
     int idx = -1;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+    for (uint32_t i = cat_n; i < Z63_MENU2_SLOTS; ++i) {
         if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, row.id)) {
             menu2_unlock(&fs->menu2);
             return FX_STATE;
@@ -220,6 +224,14 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->title[0][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->title[1][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->in_use = 1u;
+    if (sl->visible && sl->place != FX_Z63_MENU_PLACE_OWN_PAGE && sl->owner && sl->owner <= cat_n) {
+        uint32_t ci = sl->owner - 1u;
+        fs->menu2.slots[ci].visible = 0u;
+        fs->menu2.slots[ci].value = 1u;
+        atomic_store_explicit(&fs->menu2.cat_state[ci], Z63_CAT_RUNNING, memory_order_release);
+        atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
+        atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+    }
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     a->value[0] = (uint64_t)((uint32_t)idx + 1u);
@@ -227,7 +239,8 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
 }
 
 static FxZ63Menu2Slot *owned_slot(FxZ63FeatureState *fs, uint32_t handle, uint64_t token) {
-    if (!handle || handle > Z63_MENU2_SLOTS) return 0;
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (handle <= cat_n || handle > Z63_MENU2_SLOTS) return 0;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[handle - 1u];
     return (sl->in_use && sl->token == token) ? sl : 0;
 }
@@ -385,9 +398,23 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (fs) {
             /* Core keeps the lease on FX_BUSY and asks again. */
             if (!menu2_lock(&fs->menu2, 500u)) return FX_BUSY;
-            for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
-                if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].token == token)
+            uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+            uint32_t detached_owner = owner ? owner->owner : 0u;
+            for (uint32_t i = cat_n; i < Z63_MENU2_SLOTS; ++i) {
+                if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].token == token) {
+                    if (!detached_owner) detached_owner = fs->menu2.slots[i].owner;
                     free_slot(&fs->menu2, i);
+                }
+            }
+            if (detached_owner && detached_owner <= cat_n) {
+                uint32_t ci = detached_owner - 1u;
+                fs->menu2.slots[ci].visible = 1u;
+                fs->menu2.slots[ci].value = 0u;
+                if (atomic_load_explicit(&fs->menu2.cat_state[ci], memory_order_acquire) != Z63_CAT_STOPPING)
+                    atomic_store_explicit(&fs->menu2.cat_state[ci], Z63_CAT_OFF, memory_order_release);
+                atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
+                atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+            }
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }
