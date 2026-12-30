@@ -1,3 +1,6 @@
+#if defined(_MSC_VER) || defined(_WIN32)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 /* The probe of the LUT with a made up kernel: three processors, three tasks. */
 #include <assert.h>
 #include <stdint.h>

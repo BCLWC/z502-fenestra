@@ -232,7 +232,7 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
     number(" KB\nstart: phase ", atomic_load(&startup->phase)); number(" desired ", atomic_load(&startup->desired));
     number(" error ", atomic_load(&startup->error)); number(" abnormal ", atomic_load(&startup->abnormal_flag));
     number(" gate ", atomic_load(&fs->gate.booted)); number("/", atomic_load(&fs->gate.master_on));
-    hex(" mask ", fs->gate.enabled_mask);
+    hex(" mask ", atomic_load_explicit(&fs->gate.enabled_mask, memory_order_acquire));
     const uint32_t count = atomic_load(&s->modules), phase = atomic_load(&s->phase), error = atomic_load(&s->error);
     number("\nplugins: phase ", phase); number(" error ", error); put(" ("); put(why(error));
     put(t->reserved ? ") from BOOTPKG" : ") from folder");

@@ -3,16 +3,16 @@
 #include <stdatomic.h>
 
 enum { RP_FREE = 0u, RP_ADMITTED, RP_KEPT, RP_RESTORED };
-enum { RP_LEDGER_MAX = 256u, RP_STALE_TTL = 600u, RP_KEPT_REUSE_TICKS = 2u };
+enum { RP_LEDGER_MAX = 256u, RP_ADMITTED_TTL_MS = 60000u, RP_RESTORED_TTL_MS = 60000u, RP_KEPT_REUSE_MS = 200u };
 
 typedef struct {
-    uint64_t m, r, e;
-    uint32_t state, site, stamp;
+    uint64_t m, r, e, stamp_ms;
+    uint32_t state, site;
 } LedgerEntry;
 
 static _Atomic uint32_t s_enabled, s_burst_mode, s_inflight, s_lock;
 static LedgerEntry s_ledger[RP_LEDGER_MAX];
-static uint32_t s_marks, s_keeps, s_restores, s_fills, s_rejects, s_mark_sites, s_ticks;
+static uint32_t s_marks, s_keeps, s_restores, s_fills, s_rejects, s_mark_sites;
 
 static uint64_t s_irq;                  /* the holder's interrupt mask, protected by s_lock */
 
@@ -112,16 +112,17 @@ int fx_raw_precapture_mark(const FxRawPrecaptureMark *in)
     const uint32_t ok = fx_raw_precapture_place() == RAW_PRECAPTURE_READY && in->readable && in->m &&
                         in->site < RAW_PRECAPTURE_SITES && in->kind == l->kind_ok &&
                         in->qual == l->qual_idle && in->q == in->m + l->q_offset;
+    const uint64_t now_ms = fx_raw_precapture_clock_ms();
     lock_ledger();
     LedgerEntry *e = in->m ? lookup(in->m) : 0;
-    if (!ok || (e && e->state == RP_KEPT && (uint32_t)(s_ticks - e->stamp) < RP_KEPT_REUSE_TICKS)) {
+    if (!ok || (e && e->state == RP_KEPT && (uint64_t)(now_ms - e->stamp_ms) < RP_KEPT_REUSE_MS)) {
         s_rejects += 1u;
         unlock_ledger();
         return 0;
     }
     if (e && e->state == RP_ADMITTED) {
         e->site = in->site;
-        e->stamp = s_ticks;
+        e->stamp_ms = now_ms;
     } else {
         if (e) e->state = RP_FREE;      /* a restored or orphaned still whose request M has been reused */
         e = claim(in->m);
@@ -135,7 +136,7 @@ int fx_raw_precapture_mark(const FxRawPrecaptureMark *in)
         e->e = 0u;
         e->state = RP_ADMITTED;
         e->site = in->site;
-        e->stamp = s_ticks;
+        e->stamp_ms = now_ms;
         count_inflight();
     }
     s_marks += 1u;
@@ -166,7 +167,7 @@ int fx_raw_precapture_keep(const FxRawPrecaptureFrame *in)
     e->state = RP_KEPT;
     e->r = in->r;
     e->e = in->frame;
-    e->stamp = s_ticks;
+    e->stamp_ms = fx_raw_precapture_clock_ms();
     s_keeps += 1u;
     unlock_ledger();
     return 1;
@@ -189,7 +190,7 @@ uint64_t fx_raw_precapture_restore(const FxRawPrecaptureFrame *in)
     }
     const uint64_t put = in->slot == 0u ? e->e : 0u;
     e->state = RP_RESTORED;
-    e->stamp = s_ticks;
+    e->stamp_ms = fx_raw_precapture_clock_ms();
     s_restores += 1u;
     unlock_ledger();
     return put;
@@ -213,7 +214,7 @@ int fx_raw_precapture_fill(const FxRawPrecaptureFrame *in)
         unlock_ledger();
         return 0;
     }
-    e->stamp = s_ticks;                 /* a fill under way is not reaped */
+    e->stamp_ms = fx_raw_precapture_clock_ms(); /* a fill under way is not reaped */
     unlock_ledger();
     return 1;
 }
@@ -239,13 +240,17 @@ void fx_raw_precapture_reject(void)
 
 void fx_raw_precapture_tick(void)
 {
+    const uint64_t now_ms = fx_raw_precapture_clock_ms();
     lock_ledger();
-    s_ticks += 1u;
     const uint32_t n = ledger_size();
     uint32_t changed = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
         LedgerEntry *e = &s_ledger[i];
-        if (e->state != RP_FREE && (uint32_t)(s_ticks - e->stamp) >= RP_STALE_TTL) {
+        /* Never time-reap RP_KEPT: a slow card draining a long Max burst must still restore & fill its RAW frame. */
+        if (e->state == RP_ADMITTED && (uint64_t)(now_ms - e->stamp_ms) >= RP_ADMITTED_TTL_MS) {
+            e->state = RP_FREE;
+            changed = 1u;
+        } else if (e->state == RP_RESTORED && (uint64_t)(now_ms - e->stamp_ms) >= RP_RESTORED_TTL_MS) {
             e->state = RP_FREE;
             changed = 1u;
         }

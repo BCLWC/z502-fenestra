@@ -29,11 +29,12 @@ static uint32_t g_refreshed;
 static int32_t g_open_fd = -1;
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
+static int g_mock_hide_cfg;
 
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
     if (p && strstr(p, "GATE.NEW")) return 42;
-    if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
+    if (p && strstr(p, "GATE.CFG") && g_mock_file_len && !g_mock_hide_cfg) return 41;
     return -1;
 }
 static uint32_t mock_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
@@ -230,6 +231,33 @@ static void test_gate(void) {
     fx_z63_gate_boot_from_card(&g_port);
     assert(atomic_load(&g_fs.gate.booted) == 1u);
     assert(atomic_load(&g_fs.gate.master_on) == 1u);
+
+    /* Power-loss recovery: missing GATE.CFG falls back to valid GATE.NEW and marks dirty. */
+    g_mock_hide_cfg = 1;
+    atomic_store(&g_fs.gate.booted, 0u);
+    atomic_store(&g_fs.gate.dirty, 0u);
+    fx_z63_gate_boot_from_card(&g_port);
+    g_mock_hide_cfg = 0;
+    assert(atomic_load(&g_fs.gate.booted) == 1u);
+    assert(atomic_load(&g_fs.gate.dirty) == 1u);
+
+    /* Mid-save toggle preserves dirty=1 so the second change is not lost. */
+    static const uint32_t k_toggle_code = Z63_MENU2_GATE_BASE + 3u;
+    void (*saved_hook)(void) = g_during_open;
+    (void)saved_hook;
+    assert(fx_z63_gate_set_feature(&g_port, k_toggle_code, 1) == Z63_GATE_OK);
+    atomic_store(&g_fs.gate.dirty, 1u);
+    g_fs.gate.on_card_valid = 0u;
+    static const uint32_t k_second_code = Z63_MENU2_GATE_BASE + 4u;
+    /* Inline toggle during write via mock_open hook helper below. */
+    extern void mid_save_toggle(void);
+    g_during_open = mid_save_toggle;
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_OK);
+    assert(atomic_load(&g_fs.gate.dirty) == 1u);
+    assert(fx_z63_gate_get_feature(&g_fs, k_second_code) == 1);
+}
+void mid_save_toggle(void) {
+    assert(fx_z63_gate_set_feature(&g_port, Z63_MENU2_GATE_BASE + 4u, 1) == Z63_GATE_OK);
 }
 
 static void test_menu2(void) {

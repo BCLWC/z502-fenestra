@@ -116,7 +116,7 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
             return FX_STALE;
         }
     }
-    uint64_t enabled = fs->gate.enabled_mask;
+    uint64_t enabled = atomic_load_explicit(&fs->gate.enabled_mask, memory_order_acquire);
     uint32_t master = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire);
     *launch = 0u;
     for (uint32_t i = 0u; i < count; ++i)
@@ -145,14 +145,14 @@ void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload) {
     uint64_t gate_bit = UINT64_C(1) << fs->menu2.boot_bits[idx];
     uint64_t slot_bit = UINT64_C(1) << idx;
     if (cur == Z63_CAT_OFF || cur == Z63_CAT_FAILED) {
-        fs->gate.enabled_mask |= gate_bit;
+        atomic_fetch_or_explicit(&fs->gate.enabled_mask, gate_bit, memory_order_acq_rel);
         atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
         fs->menu2.slots[idx].value = 1u;
         atomic_store_explicit(&fs->menu2.cat_state[idx], Z63_CAT_LOADING, memory_order_release);
         atomic_fetch_and_explicit(&s->demand_unload_mask, ~slot_bit, memory_order_acq_rel);
         atomic_fetch_or_explicit(&s->demand_load_mask, slot_bit, memory_order_acq_rel);
     } else if (cur == Z63_CAT_RUNNING && allow_unload) {
-        fs->gate.enabled_mask &= ~gate_bit;
+        atomic_fetch_and_explicit(&fs->gate.enabled_mask, ~gate_bit, memory_order_acq_rel);
         atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
         fs->menu2.slots[idx].value = 0u;
         atomic_store_explicit(&fs->menu2.cat_state[idx], Z63_CAT_STOPPING, memory_order_release);
@@ -398,8 +398,10 @@ void fx_z63_catalog_tick(FxPortState *s) {
             if (atomic_load_explicit(&fs->menu2.cat_state[i], memory_order_acquire) == Z63_CAT_LOADING)
                 atomic_store_explicit(&fs->menu2.cat_state[i], Z63_CAT_RUNNING, memory_order_release);
         } else {
-            fs->gate.enabled_mask &= ~(UINT64_C(1) << fs->menu2.boot_bits[i]);
-            atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
+            if (r == FX_BUDGET || r == FX_INTEGRITY || r == FX_CAPABILITY || r == FX_BOUNDS) {
+                atomic_fetch_and_explicit(&fs->gate.enabled_mask, ~(UINT64_C(1) << fs->menu2.boot_bits[i]), memory_order_acq_rel);
+                atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
+            }
             fs->menu2.slots[i].visible = 1u;
             fs->menu2.slots[i].value = 0u;
             atomic_store_explicit(&fs->menu2.cat_state[i], Z63_CAT_FAILED, memory_order_release);

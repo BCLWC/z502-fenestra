@@ -1,3 +1,6 @@
+#if defined(_MSC_VER) || defined(_WIN32)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 /* Two cores for one picture: every byte as with one core, whatever the helper does. With LUT_THREADS the helper is a thread,
  * without them it runs inside of the wake, as far as it gets alone. */
 #if defined(LUT_THREADS) && !defined(_GNU_SOURCE)

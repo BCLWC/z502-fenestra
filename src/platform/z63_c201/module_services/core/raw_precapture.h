@@ -54,6 +54,7 @@ void fx_raw_precapture_tick(void);
 uint32_t fx_raw_precapture_place(void);      /* RAW_PRECAPTURE_READY, _TAKEN or _FAILED, from the route words */
 uint32_t fx_raw_precapture_mode(void);       /* the camera's release mode word now */
 uint32_t fx_raw_precapture_burst_mode(void); /* RAW_PRECAPTURE_BURST_STOCK..MAX */
+uint64_t fx_raw_precapture_clock_ms(void);   /* monotonic millisecond clock */
 int fx_raw_precapture_wanted(uint32_t mode); /* 1: on, and a release mode this service converts */
 int fx_raw_precapture_busy(void);            /* 1: a frame in the ledger is not yet finished */
 /* 1: admit this request now; the gate sets qual_raw around the stock mark and qual_idle after it. */

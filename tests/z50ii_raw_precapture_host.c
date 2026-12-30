@@ -24,7 +24,9 @@ void fx_z502_rec_beep_tick(void) {}
 const FxZ63ModuleService fx_z502_af_models_service = {0};
 void fx_z502_af_models_tick(void) {}
 static int master = 1;
+static uint64_t g_clock_ms = 1000u;
 int fx_z63_port_master_on(void) { return master; }
+uint64_t fx_raw_precapture_host_clock_ms(void) { return g_clock_ms; }
 
 /* Entry points the asm gates in z50ii_ms_gates.S call. */
 uint64_t fx_z502_precapture_mark(uint64_t req, uint64_t x1, uint64_t x2, uint32_t site);
@@ -670,16 +672,18 @@ int main(void)
     expect(RAW_PRECAPTURE_READY);
     hsfc_mode = 6u; w.mode = 6u;
 
-    /* ---- 7. tick: stale restored, admitted and kept entries are reaped; recycled M in KEPT reclaims ---- */
+    /* ---- 7. tick: real-clock TTL reaps stale ADMITTED/RESTORED at 60 s; RP_KEPT never expires ---- */
     setup_frame(13, 1); reset_stock(); stock.fill_ret = 1u;
     assert(mark_frame(13, 0u) == stock.mark_ret); assert(keep_frame(13) == 0u);
     w.marks++; w.inflight++; w.keeps++;
     clear_slot(13); assert(restore_frame(13) == stock.timer_ret);
     w.restores++;
     expect(RAW_PRECAPTURE_READY);
-    for (unsigned i = 0; i < 600u; ++i) fx_z63_module_services_tick();
+    g_clock_ms += 59999u; fx_z63_module_services_tick();
+    expect(RAW_PRECAPTURE_READY);                      /* restored entry kept before 60 s */
+    g_clock_ms += 1u; fx_z63_module_services_tick();
     w.inflight--;
-    expect(RAW_PRECAPTURE_READY);                      /* restored entry reaped by the tick */
+    expect(RAW_PRECAPTURE_READY);                      /* restored entry reaped at 60 s */
     reset_stock(); stock.fill_ret = 1u; assert(fill_frame(13) == 1u && stock.fill_calls == 1u);
     check_desc_empty(13); check_previews_empty(13);
     w.rejects++;
@@ -687,30 +691,33 @@ int main(void)
     setup_frame(14, 1); reset_stock(); stock.fill_ret = 1u;
     assert(mark_frame(14, 0u) == stock.mark_ret); assert(keep_frame(14) == 0u);
     w.marks++; w.inflight++; w.keeps++;
-    for (unsigned i = 0; i < 200u; ++i) fx_z63_module_services_tick();
-    expect(RAW_PRECAPTURE_READY);                      /* kept frame still owed restore before TTL */
+    g_clock_ms += 120000u; fx_z63_module_services_tick();
+    expect(RAW_PRECAPTURE_READY);                      /* kept frame survives 120 s on slow card */
     clear_slot(14); assert(restore_frame(14) == stock.timer_ret); assert(fill_frame(14) == 1u);
     w.restores++; w.fills++; w.inflight--;
     expect(RAW_PRECAPTURE_READY);
-    /* Stale admitted and kept entries are both reaped at RP_STALE_TTL (600 ticks). */
+    /* Stale admitted entry reaped at 60 s while kept entry stays protected. */
     setup_frame(15, 1); reset_stock();
     assert(mark_frame(15, 0u) == stock.mark_ret);
     w.marks++; w.inflight++;
     setup_frame(16, 1); reset_stock();
     assert(mark_frame(16, 0u) == stock.mark_ret); assert(keep_frame(16) == 0u);
     w.marks++; w.inflight++; w.keeps++;
-    for (unsigned i = 0; i < 600u; ++i) fx_z63_module_services_tick();
-    w.inflight -= 2u;
+    g_clock_ms += 60000u; fx_z63_module_services_tick();
+    w.inflight -= 1u;
     expect(RAW_PRECAPTURE_READY);
-    /* Recycled M stuck in RP_KEPT: rejected within 1 tick, reclaimed cleanly after >= 2 ticks. */
+    clear_slot(16); assert(restore_frame(16) == stock.timer_ret); assert(fill_frame(16) == 1u);
+    w.restores++; w.fills++; w.inflight--;
+    expect(RAW_PRECAPTURE_READY);
+    /* Recycled M stuck in RP_KEPT: rejected within < 200 ms, reclaimed cleanly after >= 200 ms. */
     setup_frame(17, 1); reset_stock();
     assert(mark_frame(17, 0u) == stock.mark_ret); assert(keep_frame(17) == 0u);
     w.marks++; w.inflight++; w.keeps++;
+    g_clock_ms += 199u;
     reset_stock();
     assert(mark_frame(17, 0u) == stock.mark_ret && stock.mark_qual == 3u);
     w.rejects++;
-    fx_z63_module_services_tick();
-    fx_z63_module_services_tick();
+    g_clock_ms += 1u;
     reset_stock();
     assert(mark_frame(17, 0u) == stock.mark_ret && stock.mark_qual == 1u);
     w.marks++;

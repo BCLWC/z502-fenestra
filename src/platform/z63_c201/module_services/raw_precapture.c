@@ -3,6 +3,19 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "raw_precapture.h"
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+#include "card_boot_native.h"
+#endif
+
+uint64_t fx_raw_precapture_clock_ms(void)
+{
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    return fx_card_boot_clock_ms(0);
+#else
+    extern uint64_t fx_raw_precapture_host_clock_ms(void);
+    return fx_raw_precapture_host_clock_ms();
+#endif
+}
 
 const FxRawPrecaptureLimits fx_raw_precapture_limits = {
     .ledger = Z502_PC_LEDGER,

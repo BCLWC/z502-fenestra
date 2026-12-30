@@ -8,10 +8,14 @@ on:
         required: false
         default: ""
       rebuild_plugins:
-        description: "Compile latest .WLM plugins from BCLWC/z502-plugins main"
+        description: "Compile latest .WLM plugins from BCLWC/z502-plugins"
         required: false
         type: boolean
         default: true
+      plugins_ref:
+        description: "Optional BCLWC/z502-plugins branch, tag, or commit SHA"
+        required: false
+        default: "main"
   # Note: github-pages environment restricts deployments to branch `main`,
   # so tag-ref `release: [published]` triggers are rejected by policy.
   # Run workflow_dispatch (or push to `main`) after publishing a release.
@@ -44,7 +48,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Fetch latest card ZIP from Releases (best-effort)
+      - name: Fetch latest card ZIP from Releases
         id: fetch_release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,14 +58,18 @@ jobs:
           mkdir -p /tmp/release-zip
           TAG="${INPUT_TAG:-$EVENT_TAG}"
           if [ -n "$TAG" ]; then
-            gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip || true
+            gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip
           else
-            TAG="$(gh release list --limit 1 --json tagName -q '.[0].tagName' || true)"
+            TAG="$(gh release list --limit 1 --json tagName -q '.[0].tagName')"
             if [ -n "$TAG" ]; then
-              gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip || true
+              gh release download "$TAG" -p "*-card.zip" -D /tmp/release-zip
             fi
           fi
           ZIP_FILE="$(find /tmp/release-zip -maxdepth 1 -name '*-card.zip' | head -n 1)"
+          if [ -n "$TAG" ] && [ -z "$ZIP_FILE" ]; then
+            echo "::error::Release $TAG has no *-card.zip asset"
+            exit 1
+          fi
           echo "zip=$ZIP_FILE" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG:-latest}" >> "$GITHUB_OUTPUT"
 
@@ -71,10 +79,19 @@ jobs:
         run: |
           gh api "repos/BCLWC/z502-loader/releases?per_page=1" > /tmp/loader-release.json || rm -f /tmp/loader-release.json
 
-      - name: Fetch z502-plugins metadata repo (best-effort)
+      - name: Fetch z502-plugins repo
+        env:
+          PLUGINS_REF: ${{ github.event.inputs.plugins_ref || 'main' }}
+          REBUILD_PLUGINS: ${{ (github.event_name != 'workflow_dispatch' || inputs.rebuild_plugins == true) && 'true' || 'false' }}
         run: |
           rm -rf /tmp/z502-plugins-repo
-          git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo || rm -rf /tmp/z502-plugins-repo
+          if [ "$REBUILD_PLUGINS" = "true" ]; then
+            git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo
+            git -C /tmp/z502-plugins-repo checkout --quiet "$PLUGINS_REF"
+            echo "Checked out z502-plugins @ $(git -C /tmp/z502-plugins-repo rev-parse --short HEAD)"
+          else
+            git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo || rm -rf /tmp/z502-plugins-repo
+          fi
 
       - name: Install LLVM toolchain for plugin builds
         if: ${{ steps.fetch_release.outputs.zip != '' && (github.event_name != 'workflow_dispatch' || inputs.rebuild_plugins == true) }}

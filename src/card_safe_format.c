@@ -400,6 +400,75 @@ static uint32_t clear_tree(const FxSafeFormatIO *io, SafeFormatWork *w, char drv
     return 0u;
 }
 
+static uint32_t prescan_tree(const FxSafeFormatIO *io, SafeFormatWork *w, char drv, const char *root) {
+    if (!fx_safe_format_path_allowed_drive(root, drv, io->media_dirs, io->media_dir_count))
+        return FX_SAFE_FORMAT_ERROR;
+    size_t rlen = 0u;
+    while (root[rlen] && rlen + 1u < FX_SAFE_FORMAT_PATH_MAX) { w->cur_path[rlen] = root[rlen]; ++rlen; }
+    if (root[rlen]) return FX_SAFE_FORMAT_ERROR;
+    while (rlen > 3u && (w->cur_path[rlen - 1u] == '\\' || w->cur_path[rlen - 1u] == '/')) --rlen;
+    w->cur_path[rlen] = '\0';
+    w->dir_len[0] = (uint16_t)rlen;
+    uint32_t dir_skip[FX_SAFE_FORMAT_MAX_DEPTH];
+    dir_skip[0] = 0u;
+    uint32_t depth = 1u, ops = 0u;
+    while (depth > 0u) {
+        if (++ops > FX_SAFE_FORMAT_OP_LIMIT) return FX_SAFE_FORMAT_ERROR;
+        int32_t fd = -1;
+        uint32_t r = io->dir_open(w->cur_path, &fd);
+        if (r == FX_SAFE_FORMAT_MISSING) {
+            --depth;
+            if (depth > 0u) w->cur_path[w->dir_len[depth - 1u]] = '\0';
+            continue;
+        }
+        if (r != 0u || fd < 0) return r ? r : FX_SAFE_FORMAT_ERROR;
+        uint32_t seen_dirs = 0u, scan_err = 0u, scans = 0u;
+        int descend = 0;
+        for (;;) {
+            if (++scans > FX_SAFE_FORMAT_SCAN_LIMIT) { scan_err = FX_SAFE_FORMAT_ERROR; break; }
+            memset(w->raw, 0, sizeof(w->raw));
+            r = io->dir_next(fd, w->raw);
+            if (r == FX_SAFE_FORMAT_DIR_END) break;
+            if (r != 0u) { scan_err = r; break; }
+            uint8_t attr = w->raw[0x20e];
+            if (attr & 0x08u) continue;
+            if (!extract_entry_name(w->raw, w->name_buf)) { scan_err = FX_SAFE_FORMAT_ERROR; break; }
+            if ((w->name_buf[0] == '.' && w->name_buf[1] == '\0') ||
+                (w->name_buf[0] == '.' && w->name_buf[1] == '.' && w->name_buf[2] == '\0'))
+                continue;
+            if (!join_path(w->scratch, w->cur_path, w->name_buf) ||
+                !fx_safe_format_path_allowed_drive(w->scratch, drv, io->media_dirs, io->media_dir_count)) {
+                scan_err = FX_SAFE_FORMAT_ERROR;
+                break;
+            }
+            if ((attr & 0x10u) && seen_dirs++ == dir_skip[depth - 1u]) {
+                memcpy(w->child_dir, w->name_buf, sizeof(w->child_dir));
+                descend = 1;
+                break;
+            }
+        }
+        uint32_t cr = io->dir_close(fd);
+        if (scan_err != 0u) return scan_err;
+        if (cr != 0u) return cr;
+        if (descend) {
+            if (depth >= FX_SAFE_FORMAT_MAX_DEPTH) return FX_SAFE_FORMAT_ERROR;
+            if (!join_path(w->scratch, w->cur_path, w->child_dir)) return FX_SAFE_FORMAT_ERROR;
+            uint32_t plen = 0u;
+            while (plen < FX_SAFE_FORMAT_PATH_MAX && w->scratch[plen]) ++plen;
+            if (plen >= FX_SAFE_FORMAT_PATH_MAX) return FX_SAFE_FORMAT_ERROR;
+            memcpy(w->cur_path, w->scratch, plen + 1u);
+            w->dir_len[depth] = (uint16_t)plen;
+            dir_skip[depth - 1u]++;
+            dir_skip[depth] = 0u;
+            ++depth;
+        } else {
+            --depth;
+            if (depth > 0u) w->cur_path[w->dir_len[depth - 1u]] = '\0';
+        }
+    }
+    return 0u;
+}
+
 int fx_safe_format_handle(const FxSafeFormatIO *io, const char *drive, uint32_t *status_out) {
     if (!io || !status_out) return 0;
     char drv = normalize_drive(io->boot_drive);
@@ -437,7 +506,13 @@ int fx_safe_format_handle(const FxSafeFormatIO *io, const char *drive, uint32_t 
     }
     memset(w, 0, sizeof(*w));
     uint32_t status = 0u;
+    /* Read-only pre-scan across all media dirs so an unextractable name never stops mid-delete. */
     for (uint32_t i = 0u; i < io->media_dir_count; ++i) {
+        if (!io->media_dirs[i]) continue;
+        uint32_t pr = prescan_tree(io, w, drv, io->media_dirs[i]);
+        if (pr != 0u) { status = pr; break; }
+    }
+    for (uint32_t i = 0u; status == 0u && i < io->media_dir_count; ++i) {
         const char *dir = io->media_dirs[i];
         if (!dir) continue;
         int is_dcim = is_dcim_root(dir, dcim_dir);

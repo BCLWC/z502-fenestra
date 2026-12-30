@@ -38,8 +38,8 @@
       recommended: true,
       titleZh: "RAW 预拍摄 & 预拍时长扩展（C15 / C30）",
       titleEn: "RAW Pre-Release & Extended Pre-Burst (C15 / C30)",
-      descZh: "在 C15 / C30 高速预拍下录制 14-bit 高效率 RAW NEF（修复混入 JPG），并支持 2x / Max 预拍时长扩展（最高 45–60 张）。",
-      descEn: "Capture 14-bit HE TicoRAW NEF in C15/C30 pre-release modes (zero JPG bleed) plus 2x / Max extended pre-burst duration (up to 45–60 frames).",
+      descZh: "在 C15 / C30 高速预拍下录制 14-bit 高效率 RAW NEF（修复混入 JPG），并支持独立 2x / Max 预拍时长扩展（最高 45–60 张，RAW 关闭时对 JPG 同样生效）。",
+      descEn: "Capture 14-bit HE TicoRAW NEF in C15/C30 pre-release modes (zero JPG bleed) plus independent 2x / Max pre-burst duration (up to 45–60 frames; also extends stock JPG when RAW is off).",
       cfg: "PRECAP.CFG"
     },
     {
@@ -343,7 +343,7 @@
     memory:   { feature_id: "z502.memory",       id: "z502_memory",    place: "cat_system", order: 30, title_zh: "内存池状态 (KiB)", title_en: "Pool / max (KiB)",  help_zh: "查看可用内存总量与最大连续空间",         help_en: "Lendable total / largest block" },
     orient:   { feature_id: "z502.orientation",  id: "z502_orientation",place: "cat_video", order: 10, title_zh: "视频方向标记",     title_en: "Video orientation", help_zh: "仅对新录视频生效，关闭使用默认方向",     help_en: "New movies only. Off uses stock matrix" },
     photofx:  { feature_id: "z502.photofx",      id: "z502_photofx",   place: "cat_photo",  order: 95, title_zh: "照片特效 PhotoFX", title_en: "PhotoFX",           help_zh: "胶片颗粒、柔焦与日期水印",               help_en: "Film grain, mist and date stamp" },
-    precap:   { feature_id: "z502.precapture",   id: "z502_precap",    place: "cat_photo",  order: 20, title_zh: "RAW 预拍摄",       title_en: "RAW precapture",    help_zh: "C15/C30 HE RAW 预拍摄与预拍时长扩展",     help_en: "C15/C30 HE RAW & burst length" },
+    precap:   { feature_id: "z502.precapture",   id: "z502_precap",    place: "cat_photo",  order: 20, title_zh: "RAW 预拍摄",       title_en: "RAW precapture",    help_zh: "C15/C30 RAW预拍；时长2x/Max对JPG也生效", help_en: "C15/C30 RAW; 2x/Max also extends JPG" },
     recbeep:  { feature_id: "z502.rec_beep",     id: "z502_rec_beep",  place: "cat_video",  order: 20, title_zh: "录像提示音",       title_en: "Video rec beep",    help_zh: "内置或自定义WAV提示音",                  help_en: "Rec chimes or RECSTART/STOP.WAV" },
     shuttr:   { feature_id: "z502.shutter",      id: "z502_shutter",   place: "cat_photo",  order: 20, title_zh: "自定义快门声",     title_en: "Shutter sound",     help_zh: "自动扫描 SND 下所有 WAV，关闭恢复默认",  help_en: "Auto-scans SND/*.WAV; volume cycles 1-5" },
     shutrcnt: { feature_id: "z502.shutter_count",id: "z502_shutter_count",place:"cat_system",order:25, title_zh: "快门次数 (总/机)", title_en: "Shutter (All/Mech)",help_zh: "实时查看总快门与机械快门次数",           help_en: "Read total and mechanical shutter count" },

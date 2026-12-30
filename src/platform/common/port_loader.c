@@ -251,8 +251,7 @@ static FxResult wait_one_worker(FxPortState *s, uint32_t slot) {
 
 static void drain_loading(FxPortState *s, uint32_t from, uint32_t end) {
     for (uint32_t i = from; s->workers && i < end && i < s->capacity; ++i)
-        while (s->workers[i] && fx_port_worker_phase(s->workers[i]) == FX_PORT_WORKER_LOADING)
-            (void)fx_port_task_delay_ticks(1u);
+        for (uint32_t w = 0u; w < 500u && s->workers[i] && fx_port_worker_phase(s->workers[i]) == FX_PORT_WORKER_LOADING; ++w) (void)fx_port_task_delay_ticks(1u);
 }
 
 static void load_from_static_bootpkg(FxPortState *s, const FxPlatform *platform, FxBootPkg *pkg) {
@@ -279,7 +278,8 @@ static void load_from_static_bootpkg(FxPortState *s, const FxPlatform *platform,
     for (uint32_t i = 0u; i < pkg->count && !fx_startup_service_shutting_down(startup); ++i) {
         if (!(launch & (UINT64_C(1) << i))) continue;
         if (!fx_port_bootpkg_entry_data(pkg, i, 0)) {
-            if (started) wait_workers_ready(s, started);
+            if (started) { wait_workers_ready(s, started); drain_loading(s, 0u, started); }
+            if (fx_startup_service_shutting_down(startup)) break;
             uint64_t t_adv = fx_load_ticks_now();
             r = fx_port_bootpkg_advance(pkg, i);
             lt->io_ticks += fx_load_ticks_now() - t_adv;

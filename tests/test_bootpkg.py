@@ -314,7 +314,7 @@ int main(int argc, char **argv) {
     atomic_store(&g_state.modules, count);
     atomic_store(&g_fs.gate.master_on, 1u);
     atomic_store(&g_fs.gate.booted, 1u);
-    g_fs.gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
+    atomic_store(&g_fs.gate.enabled_mask, Z63_GATE_DEFAULT_MASK);
 
     /* 1. Fresh boot with default GATE.CFG -> 0 plugins launched, all 3 visible in categories. */
     uint64_t launch = UINT64_MAX;
@@ -369,17 +369,27 @@ int main(int argc, char **argv) {
     fx_z63_catalog_tick(&g_state);
     if (g_unload_calls != 2u || atomic_load(&g_fs.menu2.cat_state[0]) != Z63_CAT_OFF) return 28;
     if (g_fs.menu2.slots[0].visible != 1u) return 29;
-    if ((g_fs.gate.enabled_mask & (UINT64_C(1) << g_fs.menu2.boot_bits[0])) != 0u) return 30;
+    if (atomic_load(&g_fs.gate.enabled_mask) & (UINT64_C(1) << g_fs.menu2.boot_bits[0])) return 30;
 
-    /* 6. OOM during demand load rolls back enabled_mask and marks CAT_FAILED. */
+    /* 6a. Transient FX_BUSY during demand load marks CAT_FAILED but preserves enabled_mask. */
+    atomic_store(&g_fs.gate.dirty, 0u);
+    g_next_load_rc = FX_BUSY;
+    fx_z63_catalog_toggle(&g_state, 1u, 0);
+    atomic_store(&g_fs.gate.dirty, 0u);
+    fx_z63_catalog_tick(&g_state);
+    if (atomic_load(&g_fs.menu2.cat_state[1]) != Z63_CAT_FAILED) return 31;
+    if (!(atomic_load(&g_fs.gate.enabled_mask) & (UINT64_C(1) << g_fs.menu2.boot_bits[1]))) return 32;
+    if (atomic_load(&g_fs.gate.dirty) != 0u) return 37;
+
+    /* 6b. OOM (FX_BUDGET) during demand load rolls back enabled_mask and marks CAT_FAILED. */
     g_next_load_rc = FX_BUDGET;
     fx_z63_catalog_toggle(&g_state, 1u, 0);
     fx_z63_catalog_tick(&g_state);
-    if (atomic_load(&g_fs.menu2.cat_state[1]) != Z63_CAT_FAILED) return 31;
-    if ((g_fs.gate.enabled_mask & (UINT64_C(1) << g_fs.menu2.boot_bits[1])) != 0u) return 32;
+    if (atomic_load(&g_fs.menu2.cat_state[1]) != Z63_CAT_FAILED) return 38;
+    if ((atomic_load(&g_fs.gate.enabled_mask) & (UINT64_C(1) << g_fs.menu2.boot_bits[1])) != 0u) return 39;
 
     /* 7. Simulated reboot with slot 2 enabled in GATE.CFG launches ONLY slot 2. */
-    g_fs.gate.enabled_mask = Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << g_fs.menu2.boot_bits[2]);
+    atomic_store(&g_fs.gate.enabled_mask, Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << g_fs.menu2.boot_bits[2]));
     atomic_store(&g_fs.menu2.catalog_count, 0u);
     if (fx_z63_install_switches(&g_state, rows, count, &launch) != FX_OK) return 33;
     if (launch != (UINT64_C(1) << 2)) return 34;

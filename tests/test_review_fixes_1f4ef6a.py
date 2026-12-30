@@ -458,7 +458,7 @@ static void write_u16_name(uint8_t raw[0x220], const char *ascii, uint8_t attr) 
     raw[0x20e] = attr;
     /* Populate long ASCII/Latin-1 LFN (220 code units) + unique ASCII suffix (raw[0]==0). */
     size_t pos = 0u;
-    if (g_inject_cjk) {
+    if (g_inject_cjk == 2) {
         raw[14u] = 0x2du; raw[15u] = 0x4eu; /* U+4E2D '中' (> 0xFF -> must fail closed) */
         raw[16u] = 0x00u; raw[17u] = 0x00u;
         return;
@@ -476,10 +476,9 @@ static void write_u16_name(uint8_t raw[0x220], const char *ascii, uint8_t attr) 
 static uint32_t m_dir_next(int32_t fd, void *entry) {
     if (fd != 2) return FX_SAFE_FORMAT_DIR_END;
     if (g_inject_cjk) {
-        if (g_step > 0) return FX_SAFE_FORMAT_DIR_END;
-        ++g_step;
-        write_u16_name(entry, "", 0x20u);
-        return 0u;
+        if (g_step == 0) { ++g_step; write_u16_name(entry, g_names[0], 0x20u); g_inject_cjk = 2; return 0u; }
+        if (g_step == 1) { ++g_step; write_u16_name(entry, "", 0x20u); return 0u; }
+        return FX_SAFE_FORMAT_DIR_END;
     }
     while (g_step < 200) {
         int idx = g_step++;

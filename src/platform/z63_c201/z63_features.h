@@ -161,7 +161,8 @@ typedef struct {
 
 typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
-    uint64_t enabled_mask, armed_mask, failed_rollback_mask;
+    _Atomic uint64_t enabled_mask;
+    uint64_t armed_mask, failed_rollback_mask;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
     uint32_t save_wait; /* loader passes left before a failed save is tried again */
