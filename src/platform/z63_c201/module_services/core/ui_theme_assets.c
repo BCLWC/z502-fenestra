@@ -64,8 +64,9 @@ FxResult fx_th_begin(const PortThemeBegin *b, FxServiceReply *a)
     if (why) return fx_th_refuse(a, why == PORT_THEME_WHY_OTHER ? FX_STATE : FX_CAPABILITY, why);
 #ifdef FX_Z502_UI_THEME
     const uint32_t work = b->data_bytes >= PIXELS ? WORK : 0u;
-    const uint32_t alloc_data = b->data_bytes >= PIXELS ? b->data_bytes - (PIXELS - PIXELS565) : b->data_bytes;
-    const uint32_t bytes = (uint32_t)sizeof(Look) + alloc_data + 64u + work;
+    const uint32_t apart = work && b->icons ? PIXELS565 + 64u + work : 0u;
+    const uint32_t alloc_data = apart ? b->data_bytes - PIXELS : work ? b->data_bytes - (PIXELS - PIXELS565) : b->data_bytes;
+    const uint32_t bytes = (uint32_t)sizeof(Look) + alloc_data + 64u + (apart ? 0u : work);
     Look *l = fx_theme_alloc(bytes);
     if (!l) { fx_th_try_reclaim(); l = fx_theme_alloc(bytes); }
     if (!l) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
@@ -73,7 +74,13 @@ FxResult fx_th_begin(const PortThemeBegin *b, FxServiceReply *a)
     memset(l, 0, offsetof(Look, room));
     l->data = (uint8_t *)l->room;
     l->key = b->key; l->planned = alloc_data; memcpy(l->name, b->name, sizeof l->name);
-    if (work) l->work = l->data + alloc_data + 64u;
+    if (apart) {
+        l->picture = fx_theme_alloc(apart);
+        if (!l->picture) { fx_th_try_reclaim(); l->picture = fx_theme_alloc(apart); }
+        if (l->picture && !fx_theme_memory(fx_th_here(l->picture), apart)) { fx_theme_free(l->picture); l->picture = 0; }
+        if (!l->picture) { fx_theme_free(l); return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY); }
+        l->work = l->picture + PIXELS565 + 64u;
+    } else if (work) l->work = l->data + alloc_data + 64u;
 #else
     const uint32_t work = b->data_bytes >= PIXELS ? WORK : 0u, tables = ICONS * fx_theme_camera.icon_bytes + FONTS * 8u + (COLOURS + GRADIENTS + FONTS + 1u) * 4u,
                    bytes = (uint32_t)sizeof(Look) + tables + b->data_bytes + 64u + work;
@@ -205,9 +212,13 @@ static FxResult start(uint32_t kind, uint32_t index, uint32_t bytes, uint32_t su
     if (kind == PORT_THEME_ICON || kind == PORT_THEME_BACKGROUND) {
 #ifdef FX_Z502_UI_THEME
         const uint32_t reserve = (kind == PORT_THEME_BACKGROUND && index == PORT_THEME_PICTURE_PIXELS) ? PIXELS565 : bytes;
-        if (reserve > fx_th_tx.look->planned || ((reserve + 15u) & ~15u) > fx_th_tx.look->planned - fx_th_tx.look->used) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
-        fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->data + 15u) & ~(uintptr_t)15u) + fx_th_tx.look->used;
-        fx_th_tx.look->used += (reserve + 15u) & ~15u;
+        if (fx_th_tx.look->picture && kind == PORT_THEME_BACKGROUND && index == PORT_THEME_PICTURE_PIXELS)
+            fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->picture + 15u) & ~(uintptr_t)15u);
+        else {
+            if (reserve > fx_th_tx.look->planned || ((reserve + 15u) & ~15u) > fx_th_tx.look->planned - fx_th_tx.look->used) return fx_th_refuse(a, FX_BUDGET, PORT_THEME_WHY_MEMORY);
+            fx_th_tx.to = (uint8_t *)(((uintptr_t)fx_th_tx.look->data + 15u) & ~(uintptr_t)15u) + fx_th_tx.look->used;
+            fx_th_tx.look->used += (reserve + 15u) & ~15u;
+        }
         if (kind == PORT_THEME_BACKGROUND && index == PORT_THEME_PICTURE_PIXELS) {
             fx_th_tx.bg_stream = 1u; fx_th_tx.bg_crc = 0u; fx_th_tx.bg_px = 0u; fx_th_tx.bg_rem_n = 0u;
         }
@@ -352,6 +363,7 @@ FxResult fx_th_query(FxServiceReply *a)
                        .colours = COLOURS, .gradient_colours = GRADIENTS, .fonts = FONTS, .screens_max = SCREENS_MAX, .places_max = PLACES_MAX,
                        .picture_width = WIDTH, .picture_height = HEIGHT, .piece_max = PIECE,
 #ifdef FX_Z502_UI_THEME
+                       .photo_ms = fx_theme_photo_ms(),
                        .look = fx_th_ours(now) ? PORT_THEME_LOOK_THEME : now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : PORT_THEME_LOOK_OTHER};
 #else
                        .look = now == fx_theme_stock(FX_THEME_ICONS) ? PORT_THEME_LOOK_STOCK : fx_th_ours(now) ? PORT_THEME_LOOK_THEME : PORT_THEME_LOOK_OTHER};

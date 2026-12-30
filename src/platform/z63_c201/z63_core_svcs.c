@@ -9,6 +9,7 @@ void fx_z63_core_svcs_init(FxZ63FeatureState *fs) {
     if (!fs) return;
     memset(fs->callbacks, 0, sizeof(fs->callbacks));
     memset(fs->files, 0, sizeof(fs->files));
+    memset(&fs->file_news, 0, sizeof(fs->file_news));
     for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i) fs->files[i].fd = -1;
 }
 
@@ -186,6 +187,102 @@ static FxZ63FileSlot *file_by_handle(FxZ63FeatureState *fs, uint64_t handle, uin
     return (sl->used == 1u && sl->owner_token == token && sl->fd >= 0) ? sl : 0;
 }
 
+/* ---- the blocks of a file ----
+ * A module reads a file in small pieces. Handed to the camera like that they start and end inside sectors and cache
+ * lines, and on the Z50II now and then a file arrived complete but with wrong bytes. So the card is only asked for
+ * whole aligned blocks, and as most files have no checksum (a .cube LUT is plain text), each block is read twice into
+ * two places and compared. */
+enum { FILE_BLOCK = 8192u, FILE_ALIGN = 512u, FILE_TRIES = 4u };
+
+/* After a fault the task may still stand in a card call that fills the buffer: then the buffer is not given back. */
+static void file_drop(FxZ63FileSlot *sl, int faulted) {
+    if (sl->fd >= 0) (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(sl->fd);
+    if (sl->raw && !faulted) fx_port_release(sl->raw);
+    sl->fd = -1;
+    sl->raw = 0;
+    sl->have = sl->at = sl->ended = 0u;
+    sl->next = 0u;
+    atomic_store_explicit(&sl->used, 0u, memory_order_release);
+}
+
+static uint8_t *file_buffer(const FxZ63FileSlot *sl) {
+    return (uint8_t *)(((uintptr_t)sl->raw + FILE_ALIGN - 1u) & ~(uintptr_t)(FILE_ALIGN - 1u));
+}
+
+static uint32_t file_read(int32_t fd, uint8_t *to, uint32_t *done) {
+    return fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn), fd, to, FILE_BLOCK, done);
+}
+
+#ifdef FX_PORT_CARD_SEEK64
+/* 1: the file stands at the start of this block again */
+static int file_back(const FxZ63FileSlot *sl) {
+    uint64_t position = UINT64_MAX;
+    return FX_PORT_FN(FX_PORT_CARD_SEEK64, uint32_t (*)(int32_t, int64_t, uint32_t, uint64_t *))
+               (sl->fd, (int64_t)sl->next, 0u, &position) && position == sl->next;
+}
+
+static void file_differs(FxZ63FileNews *news, const FxZ63FileSlot *sl, const uint8_t *a, const uint8_t *b,
+                         uint32_t a_bytes, uint32_t b_bytes) {
+    const uint32_t most = a_bytes > b_bytes ? a_bytes : b_bytes, least = a_bytes < b_bytes ? a_bytes : b_bytes;
+    news->from = least;
+    news->bytes = most - least;
+    for (uint32_t i = least; i-- > 0u;)
+        if (a[i] != b[i]) { news->from = i; ++news->bytes; }
+    news->block_at = sl->next;
+    news->block_bytes = most;
+    memcpy(news->name, sl->name, sizeof(news->name));
+    ++news->again;
+}
+#endif
+
+static FxResult file_block(FxZ63FileNews *news, FxZ63FileSlot *sl) {
+    if (!sl->raw && !(sl->raw = fx_port_allocate(2u * FILE_BLOCK + FILE_ALIGN))) return FX_BUDGET;
+    uint8_t *const block = file_buffer(sl), *const check = block + FILE_BLOCK;
+    for (uint32_t i = 0u; i < FILE_TRIES; ++i) {
+        uint32_t got = 0u, second = 0u;
+        if (file_read(sl->fd, block, &got)) return FX_IO;
+        if (got) {
+#ifdef FX_PORT_CARD_SEEK64
+            if (!file_back(sl) || file_read(sl->fd, check, &second)) return FX_IO;
+            if (got != second || memcmp(block, check, got)) {
+                file_differs(news, sl, block, check, got, second);
+                if (!file_back(sl)) return FX_IO;
+                continue;
+            }
+#else
+            (void)check; (void)second;          /* no way back in this Port: taken as it is */
+#endif
+        }
+        ++news->blocks;
+        sl->at = 0u;
+        sl->have = got;
+        sl->next += got;
+        sl->ended = got < FILE_BLOCK;
+        return FX_OK;
+    }
+    ++news->lost;
+    return FX_INTEGRITY;
+}
+
+/* Up to this many bytes, fewer only at the end of the file. After an error the module has to begin again. */
+static FxResult file_piece(FxZ63FileNews *news, FxZ63FileSlot *sl, uint8_t *to, uint32_t bytes, uint32_t *done) {
+    *done = 0u;
+    while (*done < bytes) {
+        if (sl->at == sl->have) {
+            if (sl->ended) break;
+            const FxResult e = file_block(news, sl);
+            if (e != FX_OK) return e;
+            if (!sl->have) break;
+        }
+        uint32_t n = sl->have - sl->at;
+        if (n > bytes - *done) n = bytes - *done;
+        memcpy(to + *done, file_buffer(sl) + sl->at, n);
+        sl->at += n;
+        *done += n;
+    }
+    return FX_OK;
+}
+
 FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
@@ -195,12 +292,8 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (fs) {
             for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
-                if (fs->files[i].used == 1u && fs->files[i].owner_token == token) {
-                    if (fs->files[i].fd >= 0)
-                        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fs->files[i].fd);
-                    fs->files[i].fd = -1;
-                    fs->files[i].used = 0u;
-                }
+                if (fs->files[i].used == 1u && fs->files[i].owner_token == token)
+                    file_drop(&fs->files[i], op == FX_RESOURCE_PANIC);
         }
         *cookie = 0u;
         return FX_OK;
@@ -237,6 +330,13 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         }
         sl->fd = fd;
         sl->owner_token = token;
+        sl->raw = 0;
+        sl->have = sl->at = sl->ended = 0u;
+        sl->next = 0u;
+        const uint32_t room = (uint32_t)sizeof(sl->name) - 1u, base_end = (uint32_t)sizeof(base) - 1u;
+        const uint32_t from = pos - base_end > room ? pos - room : base_end;
+        for (uint32_t i = 0u; i <= room; ++i) sl->name[i] = from + i < pos ? path[from + i] : '\0';
+        ++fs->file_news.files;
         atomic_store_explicit(&sl->used, 1u, memory_order_release);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
@@ -248,9 +348,8 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (!sl) return FX_STALE;
         if (!r.bytes || r.bytes > FX_SERVICE_BYTES) return FX_BOUNDS;
         uint32_t done = 0u;
-        uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
-            sl->fd, a->data, r.bytes, &done);
-        if (rc) return FX_IO;
+        const FxResult e = file_piece(&fs->file_news, sl, a->data, r.bytes, &done);
+        if (e != FX_OK) return e;
         a->bytes = done;
         return FX_OK;
     }
@@ -259,9 +358,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         memcpy(&r, q->data, sizeof(r));
         FxZ63FileSlot *sl = file_by_handle(fs, r.handle, token);
         if (!sl) return FX_STALE;
-        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(sl->fd);
-        sl->fd = -1;
-        sl->used = 0u;
+        file_drop(sl, 0);
         return FX_OK;
     }
     return FX_ARGUMENT;

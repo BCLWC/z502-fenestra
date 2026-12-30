@@ -62,7 +62,8 @@ enum {
     PORT_THEME_DATA,            /* PortThemeData      the next bytes of the item begun last */
     PORT_THEME_COMMIT,          /* PortThemeEnd       -> value[0]: PORT_THEME_LEFT_... bits, value[1]: a reason */
     PORT_THEME_ABORT,           /* PortThemeEnd       forget the transaction; FX_STALE when it is gone already */
-    PORT_THEME_REVERT           /* no data            the camera's own look; an open transaction of this owner is dropped */
+    PORT_THEME_REVERT,          /* no data            the camera's own look; an open transaction of this owner is dropped */
+    PORT_THEME_NOTE             /* PortThemeNote      for the Port's report, changes nothing; FX_ARGUMENT from an older Port */
 };
 
 /* value[1] of an error */
@@ -110,7 +111,10 @@ typedef struct {
     uint32_t screens_max, places_max;       /* per transaction */
     uint32_t picture_width, picture_height; /* the menu picture */
     uint32_t piece_max;                     /* most bytes of one piece, at least 4096 */
-    uint32_t reserved[4];
+    uint32_t photo_ms;                      /* since the camera last made a JPEG of a photo, at least 1; 0: none since the
+                                               start, or the Port does not know. While photos are written the card and
+                                               the memory are the camera's: a module waits with a large theme */
+    uint32_t reserved[3];
     char name[40];                          /* PortThemeBegin.name of the look shown */
 } PortThemeInfo;
 
@@ -121,6 +125,17 @@ typedef struct {
     uint32_t reserved;
     char name[40];                          /* for QUERY: ASCII, 0-terminated, the rest 0 */
 } PortThemeBegin;
+
+/* What became of a look, in the module's words. Text is ASCII, 0-terminated. */
+enum { PORT_THEME_NOTE_SHOWN = 1u, PORT_THEME_NOTE_FAILED, PORT_THEME_NOTE_AGAIN /* failed, it will be tried again */ };
+typedef struct {
+    uint32_t what;                          /* PORT_THEME_NOTE_... */
+    uint32_t restore;                       /* 1: at start, without the user; 0: chosen in the menu */
+    uint32_t attempt, pauses;               /* from 1; how often it waited for photos */
+    uint32_t result, why;                   /* FxResult and value[1] of the answer that ended it */
+    uint32_t at, reserved;                  /* bytes of the file sent before */
+    char step[12], file[24];                /* what was asked, and for which file, or empty */
+} PortThemeNote;
 
 #define PORT_THEME_GRADIENT 0x10000u
 #define PORT_THEME_COLOURS_MAX 94u

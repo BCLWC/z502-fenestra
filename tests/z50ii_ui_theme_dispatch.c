@@ -27,6 +27,8 @@ void fx_z502_gyro_tick(void) {}
 void fx_z63_display_scene_stop_all(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 uint32_t fx_z502_theme_colour(uint32_t number);
+static uint32_t photo_ms;
+uint32_t fx_z502_photo_ms(void) { return photo_ms; }
 
 enum { BASE = 0x40160000, ROM_BYTES = 80017781, PLACE = 0x44a666c0, SCREEN = 0x43957500 };
 static uint8_t *rom;
@@ -90,6 +92,18 @@ int main(int argc, char **argv)
     assert(info.abi == 1 && info.parts == 31 && !info.why && info.look == PORT_THEME_LOOK_STOCK);
     assert(info.picture_width == 720 && info.picture_height == 480 && info.icons == 6677);
     assert(info.colours == 555 && info.gradient_colours == 48 && info.fonts == 24);
+    /* the time since the last photo is passed on; a note is taken only when complete, and changes nothing */
+    assert(!info.photo_ms);
+    photo_ms = 1234;
+    assert(query().photo_ms == 1234);
+    photo_ms = 0;
+    PortThemeNote note = {.what = PORT_THEME_NOTE_AGAIN, .restore = 1, .attempt = 1, .step = "read", .file = "THEMES/BLUE.FTH"};
+    assert(CALL(NOTE, &note, sizeof note) == FX_OK && CALL(NOTE, &note, sizeof note - 1) == FX_ARGUMENT);
+    note.what = 4; assert(CALL(NOTE, &note, sizeof note) == FX_ARGUMENT);
+    note.what = 0; assert(CALL(NOTE, &note, sizeof note) == FX_ARGUMENT);
+    note.what = 1; memset(note.file, 'x', sizeof note.file); assert(CALL(NOTE, &note, sizeof note) == FX_ARGUMENT);
+    note.file[23] = 0; memset(note.step, 'x', sizeof note.step); assert(CALL(NOTE, &note, sizeof note) == FX_ARGUMENT);
+    note.step[11] = 0; assert(CALL(NOTE, &note, sizeof note) == FX_OK);
     erase = Z502_THEME_ERASE_STOCK;
     assert(!(query().parts & PORT_THEME_PART_BACKGROUND));
     erase = branch;
@@ -107,6 +121,7 @@ int main(int argc, char **argv)
     const PortThemeBegin begin = {.key = 42, .name = "Host"};
     assert(CALL(BEGIN, &begin, sizeof begin) == FX_OK);
     const PortThemeEnd end = {.transaction = a.value[0]};
+    note.step[0] = 0; assert(CALL(NOTE, &note, sizeof note) == FX_OK && query().abi == 1);     /* nor the transaction */
     const PortThemeColours c = {.transaction = end.transaction, .count = 1, .colour = {{1, 0x12345678}}};
     assert(CALL(COLOURS, &c, 24) == FX_OK && fx_z502_theme_colour(1) == first);
     assert(CALL(COMMIT, &end, sizeof end) == FX_OK && !a.value[0]);

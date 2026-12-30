@@ -127,6 +127,23 @@ static int photo_stuck(uint64_t now, uint64_t hz)
     return atomic_load(&photo_count[PHOTO_IN]) != atomic_load(&photo_count[PHOTO_OUT]) && now > last && now - last > STUCK_S * hz;
 }
 
+/* ---- what became of the theme ----
+ * The plugin's task writes, the loader task reads what is complete. */
+enum { NOTES = 6u, QUIET_MS = 3000u };
+static struct { PortThemeNote note; uint64_t at; uint32_t photo_ms, left; } notes[NOTES];
+static _Atomic uint32_t note_at;
+void fx_z502_boot_report_theme(const PortThemeNote *note)
+{
+    const uint32_t i = atomic_load(&note_at);
+    uint32_t largest = 0u;
+    if (i >= NOTES) return;                             /* the first ones tell */
+    notes[i].note = *note;
+    notes[i].at = fx_load_ticks_now();
+    notes[i].photo_ms = fx_z502_photo_ms();
+    module_memory_pool(&notes[i].left, &largest);
+    atomic_store_explicit(&note_at, i + 1u, memory_order_release);
+}
+
 /* ---- text ---- */
 static void put(const char *t)
 {
@@ -167,6 +184,30 @@ static void stacks(const FxPortState *s, uint32_t count)
         number(" ", most.user_bytes); number("/", size.user_bytes >> 10);
     }
     put("\n");
+}
+static void theme(uint64_t hz)
+{
+    static const char *const names[] = {"?", "shown", "FAILED", "failed, will be tried again"};
+    const uint32_t n = atomic_load_explicit(&note_at, memory_order_acquire);
+    for (uint32_t i = 0u; i < n; ++i) {
+        const PortThemeNote *t = &notes[i].note;
+        number("\ntheme: at ", notes[i].at / hz); put(t->restore ? " s, restore at start, " : " s, chosen, "); put(names[t->what & 3u]);
+        number(", attempt ", t->attempt); number(", waited for photos ", t->pauses);
+        if (t->what == PORT_THEME_NOTE_SHOWN && t->step[0]) { put(", "); put(t->step); }
+        if (t->what != PORT_THEME_NOTE_SHOWN) {
+            put(", step "); put(t->step); put(" "); put(t->file); number(" at byte ", t->at);
+            number(", error ", t->result); put(" ("); put(why(t->result)); number("), reason ", t->why);
+        }
+        number(", last photo ms before ", notes[i].photo_ms); number(", free KB ", notes[i].left >> 10);
+    }
+}
+/* the files the plugins read, block by block, each twice */
+static void files(const FxZ63FileNews *f)
+{
+    number("\nfiles: opened ", f->files); number(", blocks ", f->blocks); number(", read again ", f->again); number(", given up ", f->lost);
+    if (!f->again) return;
+    put(", last wrong "); put(f->name); number(" block at ", f->block_at); number(" of ", f->block_bytes);
+    number(" bytes, from byte ", f->from); number(" on ", f->bytes); put(" bytes");
 }
 static void photo_steps(uint64_t hz)
 {
@@ -236,6 +277,8 @@ static void part(FxPortState *s, FxZ63FeatureState *fs, uint64_t hz, const char 
     number("\nlive view: pictures ", atomic_load(&live_pictures)); number(", grade ", atomic_load(&live_grade));
     number(", table groups asked for ", atomic_load(&live_groups)); number(", all tables by the camera ", atomic_load(&live_full));
     photo_steps(hz);
+    files(&fs->file_news);
+    theme(hz);
     const uint32_t last = atomic_load(&change_at);
     if (last) put("\nLUT changes (grade: at, after the last key, ms):");
     for (uint32_t i = last > CHANGES ? last - CHANGES : 0u; i < last; ++i) {
@@ -483,6 +526,8 @@ void fx_z502_boot_report_tick(FxPortState *s)
     for (uint32_t i = 0u; s->workers && i < atomic_load(&s->modules) && i < s->capacity; ++i)
         failed += s->workers[i] && fx_port_worker_phase(s->workers[i]) == FX_PORT_WORKER_FAULT;
     const uint32_t row = !looked && atomic_load(&row_seen[ROW_HITS]) + atomic_load(&row_seen[ROW_MISSES]);
+    static uint32_t noted;
+    const uint32_t noted_now = atomic_load_explicit(&note_at, memory_order_acquire), photo = fx_z502_photo_ms();
     const char *when = 0;
     int stopped = 0;
     if (watch_photo(now, hz)) when = "a photo hangs: TASK_nnn.BIN";
@@ -490,8 +535,10 @@ void fx_z502_boot_report_tick(FxPortState *s)
     else if ((stopped = watch_live(now, hz)) != 0) when = "live view has stopped: TASK_nnn.BIN";
     else if (failed > faults) { faults = failed; when = "A PLUGIN FAILED"; }
     else if (row) { looked = 1u; when = "i menu opened"; }
+    else if (noted_now > noted && (!photo || photo >= QUIET_MS)) when = "news of the theme";
     else if (next < sizeof at / sizeof *at && now - loaded >= at[next] * hz) { ++next; when = "later"; }
     if (!when || used >= TEXT - KEEP) return;           /* the text is full, the task file is still written */
+    noted = noted_now;
     part(s, fs, hz, when);
     if (stopped) last_seconds(hz);
     save();

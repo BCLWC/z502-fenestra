@@ -120,7 +120,19 @@ typedef struct {
     int32_t fd;
     uint64_t owner_token;
     _Atomic uint32_t used; /* 0 free, 1 open, 2 reserved while the card opens the file */
+    uint8_t *raw;          /* room for two blocks, from the first read until the file is closed */
+    uint32_t have, at, ended;
+    uint64_t next;         /* where the block after this one starts */
+    char name[24];         /* the end of its name, for the news below */
 } FxZ63FileSlot;
+
+/* What z63.file has met since the camera was switched on. Every block is read twice and compared. */
+typedef struct {
+    uint32_t files, blocks, again, lost; /* again: read once more, lost: never twice the same */
+    uint32_t block_bytes, from, bytes;           /* the last difference: size of the block, first byte in it, how many */
+    uint64_t block_at;
+    char name[24];
+} FxZ63FileNews;
 
 typedef struct {
     _Atomic uint32_t lock;
@@ -170,6 +182,7 @@ typedef struct FxZ63FeatureState {
     FxZ63Menu2State menu2;
     FxZ63CallbackSlot callbacks[Z63_CALLBACK_SLOTS];
     FxZ63FileSlot files[Z63_FILE_SLOTS];
+    FxZ63FileNews file_news;
     FxNativeMenu cat_menus[6];
     FxNativeMenu own_menu;
     FxNativeMenu list_menus[2];

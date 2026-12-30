@@ -88,6 +88,8 @@ uint32_t test_card_rename(const char *a, const char *b);
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done);
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x);
 uint32_t test_card_close(int32_t fd);
+uint32_t test_card_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position);
+#define FX_PORT_CARD_SEEK64 ((uintptr_t)test_card_seek)
 #define FX_PORT_CARD_READ ((uintptr_t)test_card_read)
 #define FX_PORT_CARD_WRITE ((uintptr_t)test_card_write)
 #define FX_PORT_CARD_CLOSE ((uintptr_t)test_card_close)
@@ -131,6 +133,31 @@ uint32_t test_card_close(int32_t fd);
 MAIN_TEST = r'''
 #include "fenestra_resources.h"
 static void (*g_during_open)(void);
+/* a file whose every byte is known, and a card that gives some of them wrong */
+enum { CARD_FD = 200 };
+static uint32_t g_card_size, g_card_at, g_card_reads, g_card_seeks, g_card_unaligned, g_card_fail_read, g_card_no_seek;
+static uint32_t g_wrong_reads, g_wrong_at, g_wrong_bytes;   /* bit n: read number n is wrong from this byte of the file on */
+static uint8_t card_byte(uint32_t at) { return (uint8_t)(at * 7u + (at >> 8) * 13u + (at >> 16)); }
+static uint32_t blocks_read(uint8_t *to, uint32_t n, uint32_t *done) {
+    const uint32_t number = g_card_reads++;
+    if (((uintptr_t)to & 511u) || (n & 511u) || (g_card_at & 511u)) ++g_card_unaligned;
+    *done = 0u;
+    if (g_card_fail_read && number + 1u == g_card_fail_read) return 5u;
+    if (n > g_card_size - g_card_at) n = g_card_size - g_card_at;
+    for (uint32_t i = 0u; i < n; ++i) {
+        const uint32_t at = g_card_at + i;
+        to[i] = card_byte(at);
+        if (number < 32u && (g_wrong_reads >> number & 1u) && at - g_wrong_at < g_wrong_bytes) to[i] ^= (uint8_t)(0x55u + number);
+    }
+    g_card_at += n; *done = n;
+    return 0u;
+}
+uint32_t test_card_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position) {
+    ++g_card_seeks;
+    if (fd != CARD_FD || whence || g_card_no_seek) return 0u;
+    g_card_at = (uint32_t)offset; *position = (uint64_t)offset;
+    return 1u;
+}
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) {
     if (g_during_open) {
         void (*hook)(void) = g_during_open;
@@ -138,13 +165,16 @@ int32_t test_card_open(const char *p, uint32_t f, uint32_t a) {
         hook();
     }
     if (p && strstr(p, "RACE.BIN")) return 60 + (int32_t)(uint8_t)p[12];
+    if (p && strstr(p, "BLOCKS.BIN")) { g_card_at = 0u; return CARD_FD; }
     return mock_open(p, f, a);
 }
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
-uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    return fd == CARD_FD ? blocks_read(buf, n, done) : mock_read(fd, buf, n, done);
+}
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
-uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+uint32_t test_card_close(int32_t fd) { return fd == CARD_FD ? 0u : mock_close(fd); }
 
 static void test_gate(void) {
     memset(&g_port, 0, sizeof(g_port));
@@ -340,6 +370,80 @@ static void test_file_open_race(void) {
         assert(file_call(11u, FX_FILE_OPEN, "MISSING.BIN", 0u, &a) == FX_EMPTY);
 }
 
+/* the whole file in pieces as a module reads them; FX_OK only when every byte is right */
+static FxResult read_blocks_file(uint32_t size, uint32_t piece) {
+    static uint64_t cookie = 1u;
+    FxServiceReply a;
+    FxResult e;
+    uint32_t at = 0u;
+    g_card_size = size;
+    g_card_reads = g_card_seeks = g_card_unaligned = 0u;
+    memset(&g_fs.file_news, 0, sizeof(g_fs.file_news));
+    assert(file_call(11u, FX_FILE_OPEN, "THEMES/BLOCKS.BIN", 0u, &a) == FX_OK);
+    const uint64_t handle = a.value[0];
+    for (;;) {
+        FxServiceRequest q;
+        FxFileRequest r;
+        memset(&q, 0, sizeof(q)); memset(&r, 0, sizeof(r)); memset(&a, 0, sizeof(a));
+        r.handle = handle;
+        r.bytes = at ? piece : 32u;                             /* a header first, as the theme and font files have it */
+        q.arg[2] = FX_FILE_READ; q.bytes = sizeof(r); memcpy(q.data, &r, sizeof(r));
+        e = fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, 0, 11u, &cookie, &q, &a);
+        if (e != FX_OK || !a.bytes) break;
+        assert(a.bytes == (size - at < r.bytes ? size - at : r.bytes));     /* short only at the end */
+        for (uint32_t i = 0u; i < a.bytes; ++i) assert(a.data[i] == card_byte(at + i));
+        at += a.bytes;
+    }
+    if (e == FX_OK) assert(at == size);
+    const int released = g_released;
+    assert(file_call(11u, FX_FILE_CLOSE, 0, handle, &a) == FX_OK && g_released == released + (g_card_reads ? 1 : 0));
+    assert(!g_card_unaligned);
+    return e;
+}
+
+/* Whole aligned blocks, each read twice: bytes that arrive wrong never reach the module. */
+static void test_file_blocks(void) {
+    static const uint32_t sizes[] = {0u, 1u, 31u, 32u, 511u, 512u, 800u, 8191u, 8192u, 8193u, 16384u, 272704u};
+    const FxZ63FileNews *news = &g_fs.file_news;
+    fx_z63_core_svcs_init(&g_fs);
+    for (uint32_t i = 0u; i < sizeof(sizes) / sizeof(*sizes); ++i)
+        assert(read_blocks_file(sizes[i], FX_SERVICE_BYTES) == FX_OK && !news->again && news->files == 1u);
+    assert(news->blocks == 34u && g_card_seeks == 34u);
+    assert(read_blocks_file(20000u, 7u) == FX_OK && news->blocks == 3u);
+    /* the first copy wrong, the second one wrong, both wrong in their own way */
+    g_wrong_at = 8292u; g_wrong_bytes = 32u;
+    for (uint32_t bad = 1u; bad < 4u; ++bad) {
+        g_wrong_reads = bad << 2;               /* reads 0 and 1 are the first block */
+        assert(read_blocks_file(20000u, FX_SERVICE_BYTES) == FX_OK && news->blocks == 3u);
+        assert(news->again == 1u && !news->lost && news->block_at == 8192u && news->from == 100u && news->bytes == 32u &&
+               news->block_bytes == 8192u && !strcmp(news->name, "THEMES\\BLOCKS.BIN"));
+    }
+    /* never twice the same: an error, and nothing wrong handed over */
+    g_wrong_reads = UINT32_MAX;
+    assert(read_blocks_file(20000u, FX_SERVICE_BYTES) == FX_INTEGRITY && news->lost == 1u && news->again == 4u);
+    g_wrong_reads = 0u;
+    g_card_fail_read = 2u;
+    assert(read_blocks_file(20000u, FX_SERVICE_BYTES) == FX_IO);
+    g_card_fail_read = 0u; g_card_no_seek = 1u;
+    assert(read_blocks_file(20000u, FX_SERVICE_BYTES) == FX_IO);
+    g_card_no_seek = 0u;
+    /* a module that is stopped gives its buffer back, one that faulted does not */
+    for (uint32_t op = FX_RESOURCE_DETACH; op; op = op == FX_RESOURCE_DETACH ? FX_RESOURCE_PANIC : 0u) {
+        FxServiceReply a;
+        FxServiceRequest q;
+        FxFileRequest r;
+        uint64_t cookie = 1u;
+        memset(&q, 0, sizeof(q)); memset(&r, 0, sizeof(r));
+        assert(file_call(11u, FX_FILE_OPEN, "BLOCKS.BIN", 0u, &a) == FX_OK);
+        r.handle = a.value[0]; r.bytes = 32u;
+        q.arg[2] = FX_FILE_READ; q.bytes = sizeof(r); memcpy(q.data, &r, sizeof(r));
+        assert(fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, 0, 11u, &cookie, &q, &a) == FX_OK);
+        const int released = g_released;
+        assert(fx_z63_file_resource(0, op, 0, 0, 11u, &cookie, 0, 0) == FX_OK);
+        assert(g_released == released + (op == FX_RESOURCE_DETACH) && !g_fs.files[0].used && !g_fs.files[0].raw);
+    }
+}
+
 static void test_file_and_callbacks(void) {
     fx_z63_core_svcs_init(&g_fs);
     assert(fx_z63_file_rel_allowed("LANG.CFG", 8u) == 1);
@@ -374,6 +478,7 @@ int main(void) {
     test_menu2();
     test_file_and_callbacks();
     test_file_open_race();
+    test_file_blocks();
     printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
     return 0;
 }
@@ -418,6 +523,9 @@ int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position) {
+    (void)fd; (void)offset; (void)whence; (void)position; return 0u;
+}
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
 uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
 
@@ -534,6 +642,9 @@ int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_seek(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position) {
+    (void)fd; (void)offset; (void)whence; (void)position; return 0u;
+}
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
 uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
 

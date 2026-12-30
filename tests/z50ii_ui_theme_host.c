@@ -95,6 +95,8 @@ uint64_t fx_theme_place_now(u32 p) { assert(p == PLACE); return place; }
 void fx_theme_place_use(u32 p, uint64_t a) { assert(p == PLACE); place = a; }
 u32 fx_theme_fonts_cached(void) { return cached; }
 int fx_theme_font_cached(u32 slot, uint64_t f) { (void)slot; (void)f; return 0; }
+u32 fx_theme_photo_ms(void) { return 0; }
+void fx_theme_note(const PortThemeNote *n) { (void)n; }
 void *fx_theme_alloc(u32 bytes) {
     if (denied || (budget_limit && live_bytes + bytes > budget_limit)) return NULL;
     u8 *raw = malloc((size_t)bytes + 16u);
@@ -369,6 +371,37 @@ static void test_z502_reclaim(void) {
     for (int i = 0; i < 4; ++i) fx_theme_before_icon();
     assert(query().look == PORT_THEME_LOOK_STOCK && blocks == 0 && live_bytes == 0);
     budget_limit = 0;
+
+    /* 5. With icons too, the old picture goes at once; the icons wait until the camera has drawn one. */
+    peak_bytes = 0;
+    size_t first = 0, left = 0;
+    for (int round = 0; round < 4; ++round) {
+        end.transaction = begin(sizeof pixel + 80u);
+        PortThemeIcon icon = {.transaction = end.transaction, .first = piece(new_icon, icons[1].bytes), .icon = 1,
+            .bytes = icons[1].bytes, .crc = crc(new_icon, icons[1].bytes)};
+        assert(SEND(ICON, icon) == FX_OK && !reply.value[0]);
+        upload_background(end.transaction, 0);
+        assert(SEND(COMMIT, end) == FX_OK && !reply.value[0]);
+        area = 0;
+        fx_theme_tab_column();                  /* compares every pixel */
+        assert(area == WIDTH * HEIGHT);
+        const size_t shown = live_bytes;
+        if (round == 3) { on_draw_revert = 1; draw_reverted = 0; fx_theme_tab_column(); assert(draw_reverted); }
+        else assert(request(PORT_THEME_REVERT, NULL, 0) == FX_OK);
+        assert(query().look == PORT_THEME_LOOK_STOCK && live_bytes < shown - WIDTH * HEIGHT * 2u);
+        assert(blocks == 2u * (u32)(round + 1));    /* look and icon table */
+        if (!round) { first = shown; left = live_bytes; }
+    }
+    assert(peak_bytes == first + 3u * left);     /* never two pictures */
+    /* an unfinished one, and one that finds no memory for its picture */
+    begin(sizeof pixel + 80u);
+    assert(request(PORT_THEME_REVERT, NULL, 0) == FX_OK && query().look == PORT_THEME_LOOK_STOCK && blocks == 8);
+    budget_limit = live_bytes + 100000u;
+    PortThemeBegin poor = {.key = 7, .data_bytes = sizeof pixel + 80u, .icons = 1, .name = "Host"};
+    assert(SEND(BEGIN, poor) == FX_BUDGET && reply.value[1] == PORT_THEME_WHY_MEMORY && blocks == 8);
+    budget_limit = 0;
+    for (int i = 0; i < 20; ++i) fx_theme_before_icon();
+    assert(query().look == PORT_THEME_LOOK_STOCK && blocks == 0 && live_bytes == 0);
 }
 #endif
 

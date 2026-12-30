@@ -10,6 +10,7 @@
 #else
 #include <stdlib.h>
 #endif
+#include "boot_report.h"
 #include "ui_theme.h"
 #include "z502_theme_profile.h"
 
@@ -191,6 +192,9 @@ void fx_theme_draw_png(const uint8_t *png, uint32_t bytes, uint32_t x, uint32_t 
     (void)png; (void)bytes; (void)x; (void)y; (void)w; (void)h;
 #endif
 }
+
+uint32_t fx_theme_photo_ms(void) { return fx_z502_photo_ms(); }
+void fx_theme_note(const PortThemeNote *note) { fx_z502_boot_report_theme(note); }
 
 typedef struct { uint64_t x[9], lr; } Frame;
 void fx_z502_theme_draw(Frame *f) { (void)f; fx_theme_before_icon(); }
