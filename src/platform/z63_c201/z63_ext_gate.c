@@ -408,6 +408,9 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     fs->font.autoload_done = 0u;
     fx_ptp_enable(fx_port_core_ptp(s), 0);
     fx_linux_revoke();
+#ifdef Z502_LUT_PAIR
+    fx_z502_lut_pair_off();
+#endif
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
     fs->gate.last_result = Z63_GATE_OK;
     {

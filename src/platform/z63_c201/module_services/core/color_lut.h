@@ -23,5 +23,6 @@ void *fx_color_lut_take(uint32_t bytes);                /* 0 when the camera wou
 void fx_color_lut_give(void *memory);
 void fx_color_lut_sync(const void *at, uint64_t bytes); /* cached lines back to memory, then dropped */
 int fx_color_lut_wait(void);                            /* a millisecond or so; 0: cannot wait here */
+uint32_t fx_color_lut_spent_us(void);           /* the first core, for all pictures together. It goes round after 71 minutes */
 uint32_t fx_color_lut_us(void);                         /* a clock that wraps */
 #endif

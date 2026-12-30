@@ -8,6 +8,7 @@
 #include "lut_log.h"
 #include "module_memory.h"
 #include "boot_report.h"
+#include "z50ii_lut_pair.h"
 
 /* params + 8 of the encoder points at this. All DMA addresses. */
 typedef struct {
@@ -82,7 +83,8 @@ static uint32_t clock_ms(void)
 }
 
 /* the photos in the encoder, and when the last one was done, for others that keep away from the card meanwhile */
-static _Atomic uint32_t photos, photo_at;
+static _Atomic uint32_t photos, photo_at, made;
+uint32_t fx_z502_photos_made(void) { return atomic_load(&made); }
 uint32_t fx_z502_photo_ms(void)
 {
     if (atomic_load(&photos)) return 1u;
@@ -192,6 +194,7 @@ uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t 
     const uint64_t photo = path == COLOR_LUT_PATH_OTHER ? 0u : path == COLOR_LUT_PATH_MEDIUM || path == COLOR_LUT_PATH_SMALL ? x21 : x19;
     const int log = fx_lut_log_on(), has = (log || fx_color_lut_wanted()) && fx_lut_grade_has(photo);
     atomic_fetch_add(&photos, 1u);
+    if (path == COLOR_LUT_PATH_MAIN || path == COLOR_LUT_PATH_MAIN_ALT) atomic_fetch_add(&made, 1u);
     fx_z502_boot_report_photo(PHOTO_IN);
     if (!log && !has && fx_color_lut_wanted()) (void)coloured(picture(params));
     const uint64_t r = log ? logged(engine, params, path, has) : encode(engine, params);

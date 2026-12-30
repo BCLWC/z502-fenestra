@@ -13,6 +13,7 @@
 #include "fenestra_memory.h"
 #include "core/module_memory.h"
 #include "boot_report.h"
+#include "lut_probe.h"
 #include "firmware.h"
 
 #ifndef FX_PORT_VERSION_STR
@@ -520,6 +521,12 @@ void fx_z502_boot_report_tick(FxPortState *s)
     }
     if (now - sampled_at < hz) return;                  /* once a second is enough for what follows */
     sampled_at = now;
+    if (fx_z502_photo_ms() >= RESTING_MS && atomic_load_explicit(&named, memory_order_acquire)) {
+        char path[32];
+        path_of(path, atomic_load_explicit(&file, memory_order_relaxed));
+        fx_lut_probe_save(path);
+        fx_z502_lut_pair_save(path);
+    }
     uint32_t left = 0u, largest = 0u, failed = 0u;
     module_memory_pool(&left, &largest);
     if (left && left < lowest) lowest = left;

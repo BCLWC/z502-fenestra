@@ -1965,14 +1965,16 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
             'Z63_MM_GENERAL_BEGIN=0xa1702b000',
             'Z63_MM_POOL_FREE_FN=0x40d311cc',
             'Z63_MM_POOL_LARGEST_FN=0x40d3121c',
+            'Z502_LUT_PAIR=1',
+            'Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)',
+            'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)',
         ])
         if boot_report:
             port_defines.extend([
                 'Z502_BOOT_REPORT=1',
+                'Z502_LUT_PROBE=1',
                 'Z502_TASKS_KERNEL=UINT64_C(0xa04b40000)',
                 'Z502_TASKS_KERNEL_END=UINT64_C(0xa04b78000)',
-                'Z502_TASKS_BLOCKS=UINT64_C(0xa04b44a68)',
-                'Z502_TASKS_MARK=UINT64_C(0xa04b418e8)',
             ])
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
@@ -2107,7 +2109,11 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z50ii_c103/z50ii_imenu_row.c',
         'src/platform/z50ii_c103/z50ii_imenu_draw.c',
         'src/platform/z50ii_c103/z50ii_battery_hud.c',
-        *(('src/platform/z63_c201/module_services/boot_report.c',) if boot_report else ()),
+        *(('src/platform/z63_c201/module_services/boot_report.c',
+           'src/platform/z63_c201/module_services/lut_probe.c') if boot_report else ()),
+        'src/platform/z63_c201/module_services/core/lut_pair.c',
+        'src/platform/z50ii_c103/z50ii_lut_pair.c',
+        'src/platform/z50ii_c103/z50ii_power_log.c',
         'src/platform/z50ii_c103/z50ii_ms_gates.S',
         'src/platform/z50ii_c103/z50ii_ms_stubs.c',
         'src/platform/z50ii_c103/z502_fdbg.c',

@@ -4,7 +4,8 @@
     read_task_snapshot.py TASK_000.BIN [--port port.elf] [--all]
 
 Shows the tasks that have Fenestra's functions among their return addresses and those that wait for the GUI mutex or
-do not wait at all; --all shows every task. The names of the functions come from port.elf of the same build.
+do not wait at all; --all shows every task. The number of the processor is only the order of their blocks in memory:
+boot_report.c runs in a task of the first processor, whose entry is in Fenestra. The names of the functions come from port.elf of the same build.
 """
 import argparse
 import bisect
@@ -75,6 +76,7 @@ def main() -> int:
         return None
 
     print(f'{s.seconds} s after the start, Port at {base:#x}, {len(s.parts)} pieces')
+    cpus = sorted({s.word(BLOCKS + i * BLOCK + 0x20) for i in range(TASKS)} - {0})
     shown = 0
     for i in range(TASKS):
         t = BLOCKS + i * BLOCK
@@ -92,7 +94,8 @@ def main() -> int:
         ours = any('+' in c for c in calls)
         if a.all or ours or not waits:
             shown += 1
-            print(f'{i:3} state {state & 0xff:02x} prio {state >> 16 & 0xff:2} entry {s.word(record + 0x10):x}'
+            cpu = s.word(t + 0x20)
+            print(f'{i:3} cpu {cpus.index(cpu) + 1 if cpu else "?"} state {state & 0xff:02x} prio {state >> 16 & 0xff:2} entry {s.word(record + 0x10):x}'
                   f' {"waits for" if waits else "RUNS, last wait"} {s.word(t):x} stack {size:#x} free {sp - stack if live else "?"}')
             print('      ' + ' '.join(calls[:28]))
     print(f'{shown} of {TASKS} tasks shown')

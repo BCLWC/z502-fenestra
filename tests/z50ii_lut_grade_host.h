@@ -710,6 +710,22 @@ static void grade_bursts(void) {
     }
     /* far enough from each other */
     for (uint32_t i = 0; i < 4; ++i) { shot(p + i, 1600, h + i); assert(!finish(p + i, h + i) && has_table(p + i)); }
+#ifdef LUT_PAIR_STUB
+    /* two cores are done sooner: half a second is far enough, as long as they work */
+    pair_steady = 1;
+    for (uint32_t gap = 33; gap <= 1500; gap += 233) {
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t with = i && gap < 499 ? 5u : 0u;     /* 33, 266, 499 is 500 with the clock of this test */
+            shot(p + i, i ? gap : 2000, h + i);
+            assert(finish(p + i, h + i) == with && has_table(p + i) == !with);
+        }
+    }
+    shot(p, 2000, h); shot(p + 1, 100, h + 1);
+    shot(p + 1, 700, h + 1);                    /* the camera asks for it again, much later: the same answer */
+    assert(!finish(p, h) && finish(p + 1, h + 1) == 5 && !has_table(p + 1));
+    pair_steady = 0;
+    for (uint32_t i = 0; i < 12; ++i) { shot(p + i, i ? 700 : 2000, h + i); assert(finish(p + i, h + i) == (i ? 5u : 0u)); }
+#endif
     /* many on their way before the first one is encoded */
     for (uint32_t i = 0; i < 60; ++i) shot(p + i, i ? 90 : 2000, h + i);
     for (uint32_t i = 0; i < 60; ++i) assert(finish(p + i, h + i) == (i ? 5u : 0u));

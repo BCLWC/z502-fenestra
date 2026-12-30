@@ -94,10 +94,10 @@ LutResult lut_apply_rows(const LutTable *t, const LutCache *cache, const LutFram
 }
 
 /* ---- the table by Y, Cb and Cr ----
- * A node has three lanes of 21 bits for Y, Cb and Cr: 12 bits of value (times 16), 6 for the weights of the chroma and
- * 3 for that of Y. Nothing is negative at the end, so one multiplication does all three. NODE_MAX rounds to 255. */
-enum { LANE = 21, NODE_MAX = 4087, HALF_Y = 1 << 12, HALF_PAIR = 1 << 13, LANE_MASK = (1 << LANE) - 1,
-       NEXT_CB = LUT_FINE_GRID, NEXT_CR = LUT_FINE_GRID * LUT_FINE_GRID };
+ * A node has 12 bits of value (times 16) for each of Cb, Cr and Y, 22 bits apart from bit 0, 22 and 43. The weights are 8 in
+ * all, so 16 bits hold the sum of a pair, no lane reaches the next one and one multiplication does all three. The half for
+ * rounding is in the nodes: 8 in each is 64 of 128 for Y and 128 of 256 for the chroma of a pair. NODE_MAX rounds to 255. */
+enum { AT_CR = 22, AT_Y = 43, NODE_MAX = 4087, NODE_HALF = 8, NEXT_CB = LUT_FINE_GRID, NEXT_CR = LUT_FINE_GRID * LUT_FINE_GRID };
 
 /* lut_sample before it is rounded: times 1024 */
 static void sample_fine(const LutTable *t, uint32_t y, uint32_t cb, uint32_t cr, int out[3]) {
@@ -125,8 +125,24 @@ static void sample_fine(const LutTable *t, uint32_t y, uint32_t cb, uint32_t cr,
  * middle lies between 127 and 128. For chroma 256 is as good as 255: nothing ends there. */
 static inline __attribute__((always_inline)) uint32_t fine_y(uint32_t y) { return y + (y >> 7); }
 
+/* For each of the 8 x 8 x 8 places in a cell (Y fastest, then Cb) the tetrahedron it lies in: the weights of its three edges,
+ * 8 bits each, then from bit 32 how far its second and third node are from the first, 16 bits each. */
+static void edges_build(uint64_t edge[LUT_FINE_EDGES]) {
+    const uint32_t step[3] = {1u, NEXT_CB, NEXT_CR};
+    for (uint32_t i = 0; i < LUT_FINE_EDGES; ++i) {
+        const uint32_t w[3] = {i & 7u, i >> 3 & 7u, i >> 6};
+        uint32_t hi = 0, mid = 1, lo = 2, tmp;
+        if (w[hi] < w[mid]) { tmp = hi; hi = mid; mid = tmp; }
+        if (w[mid] < w[lo]) { tmp = mid; mid = lo; lo = tmp; }
+        if (w[hi] < w[mid]) { tmp = hi; hi = mid; mid = tmp; }
+        edge[i] = (uint64_t)w[hi] | (uint64_t)w[mid] << 8 | (uint64_t)w[lo] << 16 | (uint64_t)step[hi] << 32 |
+                  (uint64_t)(step[hi] + step[mid]) << 48;
+    }
+}
+
 void lut_fine_build(LutFine *fine, const LutTable *t) {
     uint64_t *to = fine->node;
+    static const uint8_t at_lane[3] = {AT_Y, 0, AT_CR};
     for (uint32_t cr = 0; cr < LUT_FINE_GRID; ++cr) for (uint32_t cb = 0; cb < LUT_FINE_GRID; ++cb) {
         const uint32_t b = cb * LUT_FINE_STEP > 255u ? 255u : cb * LUT_FINE_STEP, r = cr * LUT_FINE_STEP > 255u ? 255u : cr * LUT_FINE_STEP;
         for (uint32_t at = 0; at <= 256u; at += LUT_FINE_STEP) {
@@ -134,34 +150,30 @@ void lut_fine_build(LutFine *fine, const LutTable *t) {
             uint64_t node = 0;
             sample_fine(t, at < 128u ? at : at - 1u, b, r, v);
             sample_fine(t, at <= 128u ? at : at - 1u, b, r, w);
-            for (int k = 0; k < 3; ++k) node |= (uint64_t)clamp_int((v[k] + w[k] + 64) >> 7, 0, NODE_MAX) << (LANE * k);
+            for (int k = 0; k < 3; ++k) node |= (uint64_t)(clamp_int((v[k] + w[k] + 64) >> 7, 0, NODE_MAX) + NODE_HALF) << at_lane[k];
             *to++ = node;
         }
     }
+    *to = 0;
+    edges_build(fine->edge);
 }
 
-static inline __attribute__((always_inline)) uint64_t blend(const uint64_t *p, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
-    return p[0] * w0 + p[NEXT_CB] * w1 + p[NEXT_CR] * w2 + p[NEXT_CR + NEXT_CB] * w3;
+/* Four nodes, along the edges from the first to the last. A difference may borrow from the next lane; the sum has it back. */
+static inline __attribute__((always_inline)) uint64_t tetra(const uint64_t *p, uint64_t e) {
+    const uint64_t n0 = p[0], n1 = p[e >> 32 & 0xffffu], n2 = p[e >> 48], n3 = p[1 + NEXT_CB + NEXT_CR];
+    return (n0 << 3) + (n1 - n0) * (e & 255u) + (n2 - n1) * (e >> 8 & 255u) + (n3 - n2) * (e >> 16 & 255u);
 }
 
-static inline __attribute__((always_inline)) void fine_row(const uint64_t *nodes, uint8_t *y, uint8_t *uv, uint32_t width, uint32_t swap) {
+/* no branch: the time does not depend on the picture */
+static inline __attribute__((always_inline)) void fine_row(const LutFine *fine, uint8_t *y, uint8_t *uv, uint32_t width, uint32_t swap) {
     for (uint32_t x = 0; x < width; x += 2) {
-        const uint32_t cb = uv[x + swap], cr = uv[x + 1u - swap], a = fine_y(y[x]), b = fine_y(y[x + 1u]), wb = cb & 7u, wr = cr & 7u;
-        const uint64_t *p = nodes + (cr >> 3) * NEXT_CR + (cb >> 3) * NEXT_CB + (a >> 3);
-        const uint32_t w3 = wb * wr, w2 = 8u * wr - w3, w1 = 8u * wb - w3, w0 = 64u - 8u * wr - w1;
-        const uint64_t a0 = blend(p, w0, w1, w2, w3), a1 = blend(p + 1, w0, w1, w2, w3);
-        const uint64_t va = (a0 << 3) + (a1 - a0) * (a & 7u);
-        uint64_t b0 = a0, b1 = a1;
-        if ((a ^ b) >> 3) {
-            const uint64_t *q = p - (a >> 3) + (b >> 3);
-            b0 = blend(q, w0, w1, w2, w3);
-            b1 = blend(q + 1, w0, w1, w2, w3);
-        }
-        const uint64_t vb = (b0 << 3) + (b1 - b0) * (b & 7u);
-        y[x] = (uint8_t)((((uint32_t)va & LANE_MASK) + HALF_Y) >> 13);
-        y[x + 1u] = (uint8_t)((((uint32_t)vb & LANE_MASK) + HALF_Y) >> 13);
-        uv[x + swap] = (uint8_t)((((uint32_t)(va >> LANE) & LANE_MASK) + ((uint32_t)(vb >> LANE) & LANE_MASK) + HALF_PAIR) >> 14);
-        uv[x + 1u - swap] = (uint8_t)(((uint32_t)(va >> 2 * LANE) + (uint32_t)(vb >> 2 * LANE) + HALF_PAIR) >> 14);
+        const uint32_t cb = uv[x + swap], cr = uv[x + 1u - swap], a = fine_y(y[x]), b = fine_y(y[x + 1u]);
+        const uint64_t *p = fine->node + ((cr >> 3) * NEXT_CB + (cb >> 3)) * NEXT_CB, *e = fine->edge + ((cr & 7u) << 6 | (cb & 7u) << 3);
+        const uint64_t va = tetra(p + (a >> 3), e[a & 7u]), vb = tetra(p + (b >> 3), e[b & 7u]), sum = va + vb;
+        y[x] = (uint8_t)(va >> (AT_Y + 7));
+        y[x + 1u] = (uint8_t)(vb >> (AT_Y + 7));
+        uv[x + swap] = (uint8_t)(sum >> 8);
+        uv[x + 1u - swap] = (uint8_t)(sum >> (AT_CR + 8));
     }
 }
 
@@ -174,14 +186,14 @@ LutResult lut_fine_rows(const LutFine *fine, const LutFrame *f, uint32_t first, 
     if (!fine || !frame_ok(f) || f->flags & LUT_FRAME_420 || first > end || end > f->height) return LUT_E_ARG;
     for (uint32_t i = first; i < end; ++i) {
         uint8_t *y = f->y + (size_t)i * f->y_stride, *uv = f->uv + (size_t)i * f->uv_stride;
-        if (f->flags & LUT_FRAME_CRCB) fine_row(fine->node, y, uv, f->width, 1u);
-        else fine_row(fine->node, y, uv, f->width, 0u);
+        if (f->flags & LUT_FRAME_CRCB) fine_row(fine, y, uv, f->width, 1u);
+        else fine_row(fine, y, uv, f->width, 0u);
     }
     return LUT_OK;
 }
 
-/* Walks through the cache like lut_apply_rows, with a memory of 256 of its lines (16 words each). In photos of a
- * Z50II walls and carpets needed a new line for 14 to 25 % of the pairs of pixels, people, streets and landscapes for 45 to 77 %. */
+/* Walks through the cache like lut_apply_rows, with a memory of 256 of its lines (16 words each). Walls and carpets on the
+ * user's camera needed a new line for 14 to 25 % of the pairs of pixels, people, streets and landscapes for 45 to 77 %. */
 int lut_frame_is_plain(const LutFrame *f) {
     enum { ROWS = 64u, LINES = 256u, PERCENT = 30u };
     if (!frame_ok(f)) return 0;

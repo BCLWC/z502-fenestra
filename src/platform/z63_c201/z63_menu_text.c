@@ -240,6 +240,10 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     if (off == Z63_TEXT_IMENU_ROW - Z63_TEXT_BASE) return (int)set_out(u"LUT", text, bytes);
     if (off == Z63_TEXT_CATALOG_ENTRY - Z63_TEXT_BASE)
         return (int)set_out(li == 2u ? u"Plugin Switches" : (li ? u"插件開關" : u"插件开关"), text, bytes);
+#ifdef Z502_LUT_PAIR
+    if (off == Z63_TEXT_LUT_PAIR - Z63_TEXT_BASE) return (int)set_out(fx_z502_lut_pair_label(), text, bytes);
+    if (off == Z63_TEXT_LUT_POWER - Z63_TEXT_BASE) return (int)set_out(fx_z502_power_label(), text, bytes);
+#endif
 #ifdef FX_Z502_ENGLISH_FALLBACK
     if (off == Z63_TEXT_HOT_RELOAD - Z63_TEXT_BASE) {
         uint32_t h_st = 0u, h_res = 0u, h_up = 0u, h_fl = 0u, h_sk = 0u;
