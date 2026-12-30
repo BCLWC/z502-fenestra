@@ -999,8 +999,8 @@ def _z50ii_raw_precapture_defines(spec, original=None):
     stocks = [v[key] for key in ('stock_mark', 'stock_keep', 'stock_timer', 'stock_fill', 'stock_pre_count')]
     if len(set(stocks)) != len(stocks) or any(a < base or a > end - 4 or a % 4 for a in stocks):
         raise ValueError('invalid raw_precapture stock function')
-    if not (40 <= v['ledger'] <= 64):
-        raise ValueError('raw_precapture ledger must hold 40..64 frames')
+    if not (40 <= v['ledger'] <= 256):
+        raise ValueError('raw_precapture ledger must hold 40..256 frames')
     if not (1 <= v['records_max'] <= 64 and v['rec_stride'] >= 4 and v['rec_stride'] % 4 == 0 and
             v['r_rec_offset'] + v['records_max'] * v['rec_stride'] <= v['r_m_offset'] and
             v['r_rec_offset'] + v['records_max'] * v['rec_stride'] <= v['r_view']):
@@ -1022,7 +1022,7 @@ def _z50ii_raw_precapture_defines(spec, original=None):
             v['s_desc_bytes'] < 28 or len(set(src)) != 3 or len(set(dst)) != 3 or dst != sorted(dst)):
         raise ValueError('invalid raw_precapture structure view')
 
-    marks, keep, restore, fill, sites = {}, [], [], [], set()
+    marks, keep, restore, fill, pre_count, sites = {}, [], [], [], [], set()
     for row in spec.get('routes', []):
         symbol = str(row.get('symbol', ''))
         if not symbol.startswith('fx_z502_precapture_'):
@@ -1044,13 +1044,17 @@ def _z50ii_raw_precapture_defines(spec, original=None):
             restore.append(row); dest = v['stock_timer']
         elif symbol == 'fx_z502_precapture_fill_gate':
             fill.append(row); dest = v['stock_fill']
+        elif symbol == 'fx_z502_precapture_pre_count_gate':
+            pre_count.append(row); dest = v['stock_pre_count']
         else:
             raise ValueError(f'invalid raw_precapture route at {site:#x}')
         if branch(site, dest, True) != struct.pack('<I', word):
             raise ValueError(f'raw_precapture stock branch mismatch at {site:#x}')
-    if (sorted(marks) != list(range(7)) or len(keep) != 1 or len(restore) != 1 or len(fill) != 2 or len(sites) != 11):
+    if (sorted(marks) != list(range(7)) or len(keep) != 1 or len(restore) != 1 or len(fill) != 2 or
+            len(pre_count) != 2 or len(sites) != 13):
         raise ValueError('incomplete raw_precapture routes')
     fill.sort(key=lambda row: int(row['site'], 0))
+    pre_count.sort(key=lambda row: int(row['site'], 0))
 
     defines = ['FX_Z502_RAW_PRECAPTURE=1']
     for i in range(7):
@@ -1061,6 +1065,9 @@ def _z50ii_raw_precapture_defines(spec, original=None):
                     f'Z502_PC_RESTORE_STOCK={int(restore[0]["before"], 0):#x}'))
     for i, row in enumerate(fill):
         defines.extend((f'Z502_PC_FILL_SITE_{i}={int(row["site"], 0):#x}', f'Z502_PC_FILL_STOCK_{i}={int(row["before"], 0):#x}'))
+    for i, row in enumerate(pre_count):
+        defines.extend((f'Z502_PC_PRE_COUNT_SITE_{i}={int(row["site"], 0):#x}',
+                        f'Z502_PC_PRE_COUNT_STOCK_{i}={int(row["before"], 0):#x}'))
     for i in range(3):
         defines.extend((f'Z502_PC_S_SRC_{i}={src[i]:#x}', f'Z502_PC_S_DST_{i}={dst[i]:#x}'))
     for key, macro in _RAW_PRECAPTURE_DEFINES:
@@ -1079,7 +1086,7 @@ def _z50ii_raw_precapture_defines(spec, original=None):
             if read(addr, 4) != struct.pack('<I', word):
                 raise ValueError(f'raw_precapture preimage mismatch at {addr:#x}')
 
-    for row in (*marks.values(), *keep, *restore, *fill):
+    for row in (*marks.values(), *keep, *restore, *fill, *pre_count):
         check(int(row['site'], 0), int(row['before'], 0))
     for i, checks in enumerate((
             ((-0x34, 0x910003e0), (-0x18, 0x91099108), (-4, 0xf90013e8), (4, 0x2f00e5e0)),
@@ -1102,6 +1109,11 @@ def _z50ii_raw_precapture_defines(spec, original=None):
         site = int(row['site'], 0)
         check(site - 0x10, *head[:4])
         check(site + 4, head[4])
+    for row, ctx in zip(pre_count, (((-8, 0xb9012b28), (-4, 0x97fcbb34), (4, 0xd28f4689)),
+                                    ((-8, 0x320007e8), (-4, 0xb9012ac8), (4, 0xd28f4689)))):
+        site = int(row['site'], 0)
+        for offset, word in ctx:
+            check(site + offset, word)
     check(v['stock_mark'], 0xd10103ff, 0xa9015bf7, 0xa90253f5, 0xa9037bf3, 0xaa0003f3, 0xd287db16, 0xf2a079d6, 0xb9400a68)
     check(v['stock_keep'], 0x17ffe47a, 0x7100041f)
     check(v['stock_timer'], 0xb201f3e8, 0xd53be029, 0xf2955568, 0x9bc87d28, 0xd344fd08, 0xf9000008, 0xd65f03c0)

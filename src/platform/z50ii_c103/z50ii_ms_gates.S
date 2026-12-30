@@ -199,6 +199,16 @@ fx_z502_precapture_fill_gate:
     ret
 .size fx_z502_precapture_fill_gate, .-fx_z502_precapture_fill_gate
 
+.p2align 2
+.global fx_z502_precapture_pre_count_gate
+.type fx_z502_precapture_pre_count_gate,%function
+fx_z502_precapture_pre_count_gate:
+    Z502_PC_THUNK_ENTER
+    bl fx_z502_precapture_pre_count
+    Z502_PC_THUNK_LEAVE
+    ret
+.size fx_z502_precapture_pre_count_gate, .-fx_z502_precapture_pre_count_gate
+
 /* UI drawing is entered with the caller's normal AAPCS64 argument frame. */
 #ifdef FX_Z502_UI_THEME
 .macro Z502_THEME_GATE name, service, next, first:vararg

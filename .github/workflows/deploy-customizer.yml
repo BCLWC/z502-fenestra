@@ -7,6 +7,11 @@ on:
         description: "Optional GitHub Release tag to bundle (leave empty for latest release)"
         required: false
         default: ""
+      rebuild_plugins:
+        description: "Compile latest .WLM plugins from BCLWC/z502-plugins main"
+        required: false
+        type: boolean
+        default: true
   release:
     types: [published]
   push:
@@ -14,6 +19,8 @@ on:
     paths:
       - "web/**"
       - "tools/export_web_release.py"
+      - "tools/z502_static_catalog.json"
+      - "src/platform/z63_c201/module_services/port_abi/**"
       - ".github/workflows/deploy-customizer.yml"
 
 permissions:
@@ -68,6 +75,52 @@ jobs:
           rm -rf /tmp/z502-plugins-repo
           git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo || rm -rf /tmp/z502-plugins-repo
 
+      - name: Install LLVM toolchain for plugin builds
+        if: ${{ steps.fetch_release.outputs.zip != '' && inputs.rebuild_plugins != false }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld llvm
+
+      - name: Stage card bundle and rebuild latest plugins
+        id: stage_card
+        env:
+          REBUILD_PLUGINS: ${{ inputs.rebuild_plugins != false && 'true' || 'false' }}
+        run: |
+          rm -rf /tmp/staged-card
+          if [ -z "${{ steps.fetch_release.outputs.zip }}" ]; then
+            echo "card_dir=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p /tmp/staged-card
+          python3 -B - <<'PY'
+          import zipfile
+          from pathlib import Path
+          src = Path("${{ steps.fetch_release.outputs.zip }}")
+          dst = Path("/tmp/staged-card")
+          with zipfile.ZipFile(src, "r") as zf:
+              zf.extractall(dst)
+          PY
+          if [ "$REBUILD_PLUGINS" = "true" ] && [ -d /tmp/z502-plugins-repo/.git ]; then
+            python3 -B fenestra.py export-sdk --output /tmp/fenestra-sdk --overwrite
+            python3 -B /tmp/z502-plugins-repo/tools/build.py --sdk /tmp/fenestra-sdk
+            python3 -B - <<'PY'
+          import shutil
+          from pathlib import Path
+          card = Path("/tmp/staged-card")
+          fen = card / "FENESTRA" if (card / "FENESTRA").is_dir() else card
+          plugins_dir = fen / "PLUGINS"
+          plugins_dir.mkdir(parents=True, exist_ok=True)
+          built = sorted(Path("/tmp/z502-plugins-repo/build").glob("*/*.wlm"))
+          if not built:
+              raise SystemExit("No .wlm files produced by z502-plugins build.py")
+          for wlm in built:
+              target = plugins_dir / (wlm.stem.upper() + ".WLM")
+              shutil.copy2(wlm, target)
+              print(f"Updated {target.name} ({wlm.stat().st_size} B)")
+          PY
+          fi
+          echo "card_dir=/tmp/staged-card" >> "$GITHUB_OUTPUT"
+
       - name: Stage static site
         run: |
           EXTRA_ARGS=""
@@ -77,9 +130,9 @@ jobs:
           if [ -d /tmp/z502-plugins-repo/.git ]; then
             EXTRA_ARGS="$EXTRA_ARGS --plugins-repo /tmp/z502-plugins-repo"
           fi
-          if [ -n "${{ steps.fetch_release.outputs.zip }}" ]; then
+          if [ -n "${{ steps.stage_card.outputs.card_dir }}" ]; then
             python3 -B tools/export_web_release.py \
-              --card-zip "${{ steps.fetch_release.outputs.zip }}" \
+              --card-dir "${{ steps.stage_card.outputs.card_dir }}" \
               --version "${{ steps.fetch_release.outputs.tag }}" \
               $EXTRA_ARGS \
               --out build/web-site

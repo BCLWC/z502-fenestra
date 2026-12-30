@@ -141,7 +141,8 @@ def sync_monolithic(root: Path = ROOT) -> Path:
     load_z50ii_service_registry(root)
     assembled = load_z50ii_module_services_spec(root)
     mono_path = root / "targets" / "z50ii-c103-module-services.json"
-    mono_path.write_text(json.dumps(assembled, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with mono_path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(assembled, indent=2) + "\n")
     return mono_path
 
 

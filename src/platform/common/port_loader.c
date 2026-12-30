@@ -412,8 +412,7 @@ void fx_port_load_once(FxPortState *s) {
         FxStartupService *startup = fx_port_core_startup(s);
         for (uint32_t i = 0u; i < inventory.count && !fx_startup_service_shutting_down(startup); ++i)
             if (load_one_entry(s, &directory, active_pkg, platform, i, &inventory.entries[i])) break;
-        if (s->workers && inventory.count)
-            wait_workers_ready(s, inventory.count);
+        if (s->workers && inventory.count) { wait_workers_ready(s, inventory.count); drain_loading(s, 0u, inventory.count); }
         uint32_t loading = 1u;
         (void)atomic_compare_exchange_strong(&s->phase, &loading, 2u);
     }

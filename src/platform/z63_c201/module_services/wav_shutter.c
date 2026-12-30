@@ -406,15 +406,22 @@ FxResult fx_z502_wav_shutter_call(FxPlatformOwner *owner, uint32_t op, const FxS
         const uint32_t custom_on = atomic_load_explicit(&s_on, memory_order_acquire);
         const uint32_t allow_silent = atomic_load_explicit(&s_silent_sound, memory_order_acquire);
         if (custom_on || allow_silent) {
+            if (!wav_lock()) return FX_BUSY;
             volatile uint32_t *silent = wav_word(Z502_WAV_SILENT_SETTING, 0);
             volatile WavSlot *hw = wav_slots(0);
+            int play = 0;
             if ((!silent || *silent != 1u || allow_silent) &&
                 hw && hw[WAV_PREVIEW_SOUND].ptr != 0u && hw[WAV_PREVIEW_SOUND].length != 0u) {
                 ++s.previews;
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-                (void)((uint32_t (*)(uint32_t, void *))(uintptr_t)Z502_WAV_PLAY_FN)(WAV_PREVIEW_SOUND, 0);
-#endif
+                play = 1;
             }
+            wav_unlock();
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+            if (play)
+                (void)((uint32_t (*)(uint32_t, void *))(uintptr_t)Z502_WAV_PLAY_FN)(WAV_PREVIEW_SOUND, 0);
+#else
+            (void)play;
+#endif
         }
         return FX_OK;
     }

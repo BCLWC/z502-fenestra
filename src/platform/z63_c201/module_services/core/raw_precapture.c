@@ -3,14 +3,14 @@
 #include <stdatomic.h>
 
 enum { RP_FREE = 0u, RP_ADMITTED, RP_KEPT, RP_RESTORED };
-enum { RP_LEDGER_MAX = 64u, RP_RESTORE_TTL = 4096u };
+enum { RP_LEDGER_MAX = 256u, RP_STALE_TTL = 600u, RP_KEPT_REUSE_TICKS = 2u };
 
 typedef struct {
     uint64_t m, r, e;
     uint32_t state, site, stamp;
 } LedgerEntry;
 
-static _Atomic uint32_t s_enabled, s_inflight, s_lock;
+static _Atomic uint32_t s_enabled, s_burst_mode, s_inflight, s_lock;
 static LedgerEntry s_ledger[RP_LEDGER_MAX];
 static uint32_t s_marks, s_keeps, s_restores, s_fills, s_rejects, s_mark_sites, s_ticks;
 
@@ -94,7 +94,16 @@ int fx_raw_precapture_wanted(uint32_t mode)
 
 int fx_raw_precapture_busy(void) { return atomic_load_explicit(&s_inflight, memory_order_acquire) != 0u; }
 
-void fx_raw_precapture_stop(void) { atomic_store_explicit(&s_enabled, 0u, memory_order_release); }
+uint32_t fx_raw_precapture_burst_mode(void)
+{
+    return atomic_load_explicit(&s_burst_mode, memory_order_acquire);
+}
+
+void fx_raw_precapture_stop(void)
+{
+    atomic_store_explicit(&s_enabled, 0u, memory_order_release);
+    atomic_store_explicit(&s_burst_mode, RAW_PRECAPTURE_BURST_STOCK, memory_order_release);
+}
 
 int fx_raw_precapture_mark(const FxRawPrecaptureMark *in)
 {
@@ -105,7 +114,7 @@ int fx_raw_precapture_mark(const FxRawPrecaptureMark *in)
                         in->qual == l->qual_idle && in->q == in->m + l->q_offset;
     lock_ledger();
     LedgerEntry *e = in->m ? lookup(in->m) : 0;
-    if (!ok || (e && e->state == RP_KEPT)) {
+    if (!ok || (e && e->state == RP_KEPT && (uint32_t)(s_ticks - e->stamp) < RP_KEPT_REUSE_TICKS)) {
         s_rejects += 1u;
         unlock_ledger();
         return 0;
@@ -114,7 +123,7 @@ int fx_raw_precapture_mark(const FxRawPrecaptureMark *in)
         e->site = in->site;
         e->stamp = s_ticks;
     } else {
-        if (e) e->state = RP_FREE;      /* a restored still whose request has been given another frame */
+        if (e) e->state = RP_FREE;      /* a restored or orphaned still whose request M has been reused */
         e = claim(in->m);
         if (!e) {
             s_rejects += 1u;
@@ -236,7 +245,7 @@ void fx_raw_precapture_tick(void)
     uint32_t changed = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
         LedgerEntry *e = &s_ledger[i];
-        if (e->state == RP_RESTORED && s_ticks - e->stamp >= RP_RESTORE_TTL) {
+        if (e->state != RP_FREE && (uint32_t)(s_ticks - e->stamp) >= RP_STALE_TTL) {
             e->state = RP_FREE;
             changed = 1u;
         }
@@ -262,6 +271,7 @@ static RawPrecaptureStatus status_of(uint32_t reason)
     s.rejects = s_rejects;
     s.mark_sites = s_mark_sites;
     unlock_ledger();
+    s.burst_mode = fx_raw_precapture_burst_mode();
     return s;
 }
 
@@ -276,6 +286,13 @@ FxResult fx_raw_precapture_call(FxPlatformOwner *owner, uint32_t op, const FxSer
         if (set.reserved || set.enabled > 1u) return FX_ARGUMENT;
         if (reason != RAW_PRECAPTURE_READY) return FX_STATE;
         atomic_store_explicit(&s_enabled, set.enabled, memory_order_release);
+    } else if (op == RAW_PRECAPTURE_SET_BURST) {
+        RawPrecaptureBurst set;
+        if (q->bytes != sizeof(set)) return FX_ARGUMENT;
+        memcpy(&set, q->data, sizeof(set));
+        if (set.reserved || set.burst_mode >= RAW_PRECAPTURE_BURST_COUNT) return FX_ARGUMENT;
+        if (reason != RAW_PRECAPTURE_READY) return FX_STATE;
+        atomic_store_explicit(&s_burst_mode, set.burst_mode, memory_order_release);
     } else if (op != RAW_PRECAPTURE_STATUS || q->bytes) {
         return FX_ARGUMENT;
     }

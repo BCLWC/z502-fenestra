@@ -138,8 +138,8 @@
       "order": 20,
       "title_zh": "RAW 预拍摄",
       "title_en": "RAW precapture",
-      "help_zh": "C15/C30 启用 HE RAW 预拍摄",
-      "help_en": "C15/C30 switch; shows confirmed state"
+      "help_zh": "C15/C30 HE RAW 预拍摄与预拍时长扩展",
+      "help_en": "C15/C30 HE RAW & burst length"
     },
     "recbeep": {
       "feature_id": "z502.rec_beep",

@@ -14,7 +14,7 @@ const FxRawPrecaptureLimits fx_raw_precapture_limits = {
     .records_max = Z502_PC_RECORDS_MAX,
     .raw_member_id = Z502_PC_RAW_MEMBER_ID,
 };
-_Static_assert(Z502_PC_LEDGER >= 40u && Z502_PC_LEDGER <= 64u, "raw_precapture ledger size");
+_Static_assert(Z502_PC_LEDGER >= 40u && Z502_PC_LEDGER <= 256u, "raw_precapture ledger size");
 
 /* ---- the firmware's memory, but only where it is mapped, writable and ours to read ---- */
 static int in_range(uint64_t at, uint64_t bytes, uint64_t lo, uint64_t hi)
@@ -92,11 +92,16 @@ static uint32_t stock_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, u
     return ((uint32_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(uintptr_t)Z502_PC_STOCK_FILL)(
         x0, x1, x2, x3, x4);
 }
+static uint32_t stock_pre_count(uint32_t opt)
+{
+    return ((uint32_t (*)(uint32_t))(uintptr_t)Z502_PC_STOCK_PRE_COUNT)(opt);
+}
 #else
 extern uint64_t fx_test_stock_mark(uint64_t req, uint64_t x1, uint64_t x2);
 extern uint64_t fx_test_stock_keep(uint64_t e, uint64_t x1, uint64_t x2);
 extern uint64_t fx_test_stock_timer(uint64_t t0);
 extern uint32_t fx_test_stock_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, uint64_t x4);
+extern uint32_t fx_test_stock_pre_count(uint32_t opt);
 static uint64_t stock_mark(uint64_t req, uint64_t x1, uint64_t x2) { return fx_test_stock_mark(req, x1, x2); }
 static uint64_t stock_keep(uint64_t e, uint64_t x1, uint64_t x2) { return fx_test_stock_keep(e, x1, x2); }
 static uint64_t stock_timer(uint64_t t0) { return fx_test_stock_timer(t0); }
@@ -104,6 +109,7 @@ static uint32_t stock_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, u
 {
     return fx_test_stock_fill(x0, x1, x2, x3, x4);
 }
+static uint32_t stock_pre_count(uint32_t opt) { return fx_test_stock_pre_count(opt); }
 #endif
 
 /* ---- where the Port's branches sit, and what the camera's own mode is ---- */
@@ -115,15 +121,17 @@ uint32_t fx_raw_precapture_place(void)
         Z502_PC_MARK_SITE_0, Z502_PC_MARK_SITE_1, Z502_PC_MARK_SITE_2, Z502_PC_MARK_SITE_3,
         Z502_PC_MARK_SITE_4, Z502_PC_MARK_SITE_5, Z502_PC_MARK_SITE_6,
         Z502_PC_KEEP_SITE, Z502_PC_RESTORE_SITE, Z502_PC_FILL_SITE_0, Z502_PC_FILL_SITE_1,
+        Z502_PC_PRE_COUNT_SITE_0, Z502_PC_PRE_COUNT_SITE_1,
     };
     static const uint32_t stock[] = {
         Z502_PC_MARK_STOCK_0, Z502_PC_MARK_STOCK_1, Z502_PC_MARK_STOCK_2, Z502_PC_MARK_STOCK_3,
         Z502_PC_MARK_STOCK_4, Z502_PC_MARK_STOCK_5, Z502_PC_MARK_STOCK_6,
         Z502_PC_KEEP_STOCK, Z502_PC_RESTORE_STOCK, Z502_PC_FILL_STOCK_0, Z502_PC_FILL_STOCK_1,
+        Z502_PC_PRE_COUNT_STOCK_0, Z502_PC_PRE_COUNT_STOCK_1,
     };
-    _Static_assert(sizeof(sites) / sizeof(sites[0]) == RAW_PRECAPTURE_SITES + 4u, "raw_precapture routes");
+    _Static_assert(sizeof(sites) / sizeof(sites[0]) == RAW_PRECAPTURE_SITES + 6u, "raw_precapture routes");
     uint32_t taken = 0u;
-    for (uint32_t i = 0u; i < RAW_PRECAPTURE_SITES + 4u; ++i) {
+    for (uint32_t i = 0u; i < RAW_PRECAPTURE_SITES + 6u; ++i) {
         const uint32_t at = fw_route(sites[i], stock[i]);
         if (at == RAW_PRECAPTURE_FAILED) return RAW_PRECAPTURE_FAILED;
         if (at != RAW_PRECAPTURE_READY) taken = 1u;
@@ -306,6 +314,25 @@ uint32_t fx_z502_precapture_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t
     if (fill_still(r, f.m, f.frame)) fx_raw_precapture_filled(f.m);
     else fx_raw_precapture_reject();
     return ret;
+}
+
+uint32_t fx_z502_precapture_pre_count(uint32_t opt)
+{
+    const uint32_t bmode = fx_raw_precapture_burst_mode();
+    if (bmode == RAW_PRECAPTURE_BURST_STOCK || bmode >= RAW_PRECAPTURE_BURST_COUNT)
+        return stock_pre_count(opt);
+    const uint32_t mode = fx_raw_precapture_mode();
+    if (mode != Z502_PC_MODE_C15 && mode != Z502_PC_MODE_C30)
+        return stock_pre_count(opt);
+    if (opt == 0u || opt > 3u) return 0u;
+    if (mode == Z502_PC_MODE_C15) {
+        if (opt == 1u) return 8u;
+        if (opt == 2u) return 15u;
+        return bmode == RAW_PRECAPTURE_BURST_MAX ? 45u : 30u;
+    }
+    if (opt == 1u) return 15u;
+    if (opt == 2u) return 30u;
+    return bmode == RAW_PRECAPTURE_BURST_MAX ? 60u : 45u;
 }
 
 void fx_z502_raw_precapture_tick(void) { fx_raw_precapture_tick(); }

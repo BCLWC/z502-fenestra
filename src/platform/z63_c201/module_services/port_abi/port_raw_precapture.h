@@ -19,14 +19,22 @@
 #define RAW_PRECAPTURE_SITES 7u
 enum {
     RAW_PRECAPTURE_STATUS = 1u,     /* no data. Reply: RawPrecaptureStatus */
-    RAW_PRECAPTURE_SET              /* RawPrecaptureSet. Reply: RawPrecaptureStatus with the new state.
+    RAW_PRECAPTURE_SET,             /* RawPrecaptureSet. Reply: RawPrecaptureStatus with the new state.
                                        FX_ARGUMENT: enabled not 0 or 1, or reserved not zero;
+                                       FX_STATE: not installed, see `reason` */
+    RAW_PRECAPTURE_SET_BURST        /* RawPrecaptureBurst. Reply: RawPrecaptureStatus with the new state.
+                                       FX_ARGUMENT: burst_mode >= RAW_PRECAPTURE_BURST_COUNT, or reserved not zero;
                                        FX_STATE: not installed, see `reason` */
 };
 enum { RAW_PRECAPTURE_READY = 0u,
        RAW_PRECAPTURE_TAKEN,        /* a place holds neither the camera's instruction nor the Port's */
        RAW_PRECAPTURE_FAILED };
+enum { RAW_PRECAPTURE_BURST_STOCK = 0u, /* C15: 5/8/15 (0.3/0.5/1s), C30: 9/15/30 (0.3/0.5/1s) */
+       RAW_PRECAPTURE_BURST_2X    = 1u, /* C15: 8/15/30 (2s), C30: 15/30/45 (1.5s) */
+       RAW_PRECAPTURE_BURST_MAX   = 2u, /* C15: 8/15/45 (3s), C30: 15/30/60 (2s) */
+       RAW_PRECAPTURE_BURST_COUNT = 3u };
 typedef struct { uint32_t enabled, reserved; } RawPrecaptureSet;
+typedef struct { uint32_t burst_mode, reserved; } RawPrecaptureBurst;
 /* Release-mode words reported in RawPrecaptureStatus.mode. Other nonzero values are modes the service passes
  * through; zero means the camera's mode could not be read. */
 enum { RAW_PRECAPTURE_MODE_C30 = 3u, RAW_PRECAPTURE_MODE_C15 = 6u };
@@ -41,8 +49,9 @@ typedef struct {
     uint32_t fills;                 /* stills given the HE TicoRAW descriptor and previews */
     uint32_t rejects;               /* role calls examined and left to the camera */
     uint32_t mark_sites;            /* bit i: mark site i has admitted at least one frame */
-    uint32_t reserved[6];
+    uint32_t burst_mode;            /* RAW_PRECAPTURE_BURST_STOCK..MAX */
+    uint32_t reserved[5];
 } RawPrecaptureStatus;
-_Static_assert(sizeof(RawPrecaptureSet) == 8u && sizeof(RawPrecaptureStatus) == 64u,
-               "camera.photo.raw_precapture v1");
+_Static_assert(sizeof(RawPrecaptureSet) == 8u && sizeof(RawPrecaptureBurst) == 8u &&
+               sizeof(RawPrecaptureStatus) == 64u, "camera.photo.raw_precapture v1");
 #endif

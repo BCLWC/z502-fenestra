@@ -13,7 +13,9 @@
     {"site": "0x40e74760", "before": "0x9406ab20", "link": true, "symbol": "fx_z502_precapture_keep_gate"},
     {"site": "0x40e7476c", "before": "0x97f82123", "link": true, "symbol": "fx_z502_precapture_restore_gate"},
     {"site": "0x40e7ca3c", "before": "0x94000017", "link": true, "symbol": "fx_z502_precapture_fill_gate"},
-    {"site": "0x40e7cf58", "before": "0x97fffed0", "link": true, "symbol": "fx_z502_precapture_fill_gate"}
+    {"site": "0x40e7cf58", "before": "0x97fffed0", "link": true, "symbol": "fx_z502_precapture_fill_gate"},
+    {"site": "0x40f62c40", "before": "0x940011a3", "link": true, "symbol": "fx_z502_precapture_pre_count_gate"},
+    {"site": "0x40f64db8", "before": "0x94000945", "link": true, "symbol": "fx_z502_precapture_pre_count_gate"}
   ],
   "section": {
     "raw_precapture": {
@@ -64,7 +66,7 @@
       "cbr_num": 30,
       "cbr_den": 80,
       "cbr_align": "0xfffffe00",
-      "ledger": 40,
+      "ledger": 256,
       "ram_lo": "0xa00000000",
       "ram_hi": "0xa40000000"
     }

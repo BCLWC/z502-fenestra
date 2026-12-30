@@ -409,6 +409,10 @@
 #define Z502_PC_FILL_STOCK_0      MS_U32(0x94000017)
 #define Z502_PC_FILL_SITE_1       MS_U64(0x40e7cf58)
 #define Z502_PC_FILL_STOCK_1      MS_U32(0x97fffed0)
+#define Z502_PC_PRE_COUNT_SITE_0  MS_U64(0x40f62c40)
+#define Z502_PC_PRE_COUNT_STOCK_0 MS_U32(0x940011a3)
+#define Z502_PC_PRE_COUNT_SITE_1  MS_U64(0x40f64db8)
+#define Z502_PC_PRE_COUNT_STOCK_1 MS_U32(0x94000945)
 #define Z502_PC_REQ_M_OFF         0x18
 #define Z502_PC_REQ_Q_OFF         0x20
 #define Z502_PC_REQ_VIEW          0x28
@@ -452,12 +456,12 @@
 #define Z502_PC_CBR_NUM           30
 #define Z502_PC_CBR_DEN           80
 #define Z502_PC_CBR_ALIGN         MS_U64(0xfffffe00)
-#define Z502_PC_LEDGER            40
+#define Z502_PC_LEDGER            256
 #define Z502_PC_RAM_LO            MS_U64(0xa00000000)
 #define Z502_PC_RAM_HI            MS_U64(0xa40000000)
 #endif
 #ifndef Z502_PC_EXT_LO
-#define Z502_PC_EXT_LO            MS_U64(0x840000000)
+#define Z502_PC_EXT_LO            MS_U64(0x800000000)
 #define Z502_PC_EXT_HI            MS_U64(0x900000000)
 #define Z502_PC_EXT_ALIAS         MS_U64(0x400000000)
 #endif

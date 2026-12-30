@@ -31,9 +31,10 @@ uint64_t fx_z502_precapture_mark(uint64_t req, uint64_t x1, uint64_t x2, uint32_
 uint64_t fx_z502_precapture_keep(uint64_t e, uint64_t r, uint64_t orig_sp);
 uint64_t fx_z502_precapture_restore(uint64_t orig_sp, uint64_t r);
 uint32_t fx_z502_precapture_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, uint64_t x4, uint64_t r);
+uint32_t fx_z502_precapture_pre_count(uint32_t opt);
 void fx_z502_raw_precapture_tick(void);
 
-enum { MAX_FRAMES = 48u, NEG = MAX_FRAMES - 1u };
+enum { MAX_FRAMES = 264u, NEG = MAX_FRAMES - 1u };
 #define ARENA_BASE UINT64_C(0xa0f000000)
 #define FRAME(n) (ARENA_BASE + 0x10000u + (uint64_t)(n) * 0x2000u)
 #define REQ(n) (FRAME(n) + 0x000u)
@@ -41,31 +42,33 @@ enum { MAX_FRAMES = 48u, NEG = MAX_FRAMES - 1u };
 #define R(n) (FRAME(n) + 0x600u)
 #define E(n) (FRAME(n) + 0xe00u)
 #define S(n) (FRAME(n) + 0x1000u)
-#define SP(n) (ARENA_BASE + 0x80000u + (uint64_t)(n) * 0x20u)
-#define PAYLOAD (ARENA_BASE + 0x78000u)
-#define PVBUF(i) (ARENA_BASE + 0x74000u + (uint64_t)(i) * 0x1000u)
+#define SP(n) (ARENA_BASE + 0x230000u + (uint64_t)(n) * 0x20u)
+#define PAYLOAD (ARENA_BASE + 0x228000u)
+#define PVBUF(i) (ARENA_BASE + 0x224000u + (uint64_t)(i) * 0x1000u)
 #define OUTSIDE_VA UINT64_C(0x70000000)
-#define EXT_VA UINT64_C(0x850000000)
-#define ALIAS_VA UINT64_C(0xc50000000)
-#define UNMAPPED_VA (ARENA_BASE + 0x100000u)
+#define EXT_VA UINT64_C(0x810000000)
+#define ALIAS_VA UINT64_C(0xc10000000)
+#define UNMAPPED_VA (ARENA_BASE + 0x300000u)
 #define WH5600 ((3728u << 16) | 5600u)
 #define ACR_BOX UINT64_C(0x0e8815d000080010)
 
-static _Alignas(16) uint8_t arena[0x90000];
+static _Alignas(16) uint8_t arena[0x240000];
 static _Alignas(16) uint8_t ext_buf[0x4000];
 static _Alignas(16) uint8_t alias_buf[0x4000];
 static uint32_t hsfc_mode;
-static uint32_t route[11], route_stock[11];
+static uint32_t route[13], route_stock[13];
 static uint8_t outside[0x100];
-static const uint64_t sites[11] = {
+static const uint64_t sites[13] = {
     Z502_PC_MARK_SITE_0, Z502_PC_MARK_SITE_1, Z502_PC_MARK_SITE_2, Z502_PC_MARK_SITE_3,
     Z502_PC_MARK_SITE_4, Z502_PC_MARK_SITE_5, Z502_PC_MARK_SITE_6,
     Z502_PC_KEEP_SITE, Z502_PC_RESTORE_SITE, Z502_PC_FILL_SITE_0, Z502_PC_FILL_SITE_1,
+    Z502_PC_PRE_COUNT_SITE_0, Z502_PC_PRE_COUNT_SITE_1,
 };
-static const uint32_t route_stock_init[11] = {
+static const uint32_t route_stock_init[13] = {
     Z502_PC_MARK_STOCK_0, Z502_PC_MARK_STOCK_1, Z502_PC_MARK_STOCK_2, Z502_PC_MARK_STOCK_3,
     Z502_PC_MARK_STOCK_4, Z502_PC_MARK_STOCK_5, Z502_PC_MARK_STOCK_6,
     Z502_PC_KEEP_STOCK, Z502_PC_RESTORE_STOCK, Z502_PC_FILL_STOCK_0, Z502_PC_FILL_STOCK_1,
+    Z502_PC_PRE_COUNT_STOCK_0, Z502_PC_PRE_COUNT_STOCK_1,
 };
 
 static uint8_t *at(uint64_t va)
@@ -83,7 +86,7 @@ const volatile uint8_t *fx_test_view(uint64_t at_va, uint64_t bytes)
     if (!bytes || at_va + bytes < at_va) return 0;
     if (at_va >= ARENA_BASE && at_va + bytes <= ARENA_BASE + sizeof(arena)) return arena + (at_va - ARENA_BASE);
     if (at_va == Z502_PC_MODE_ADDR && bytes == 4u) return (const uint8_t *)&hsfc_mode;
-    for (unsigned i = 0; i < 11u; ++i)
+    for (unsigned i = 0; i < 13u; ++i)
         if (at_va == sites[i] && bytes == 4u) return (const uint8_t *)&route[i];
     if (at_va >= OUTSIDE_VA && at_va + bytes <= OUTSIDE_VA + sizeof(outside)) return outside + (at_va - OUTSIDE_VA);
     if (at_va >= EXT_VA && at_va + bytes <= EXT_VA + sizeof(ext_buf)) return ext_buf + (at_va - EXT_VA);
@@ -92,13 +95,13 @@ const volatile uint8_t *fx_test_view(uint64_t at_va, uint64_t bytes)
 }
 
 typedef struct {
-    unsigned mark_calls, keep_calls, timer_calls, fill_calls;
+    unsigned mark_calls, keep_calls, timer_calls, fill_calls, pre_count_calls;
     uint64_t mark_req, mark_x1, mark_x2;
     uint32_t mark_qual, mark_ret;
     uint64_t keep_e, keep_x1, keep_x2, keep_ret;
     uint64_t timer_sp, timer_ret;
     uint64_t fill_a[5];
-    uint32_t fill_ret;
+    uint32_t fill_ret, pre_count_opt;
 } Stock;
 static Stock stock;
 
@@ -142,6 +145,21 @@ uint32_t fx_test_stock_fill(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, 
     ++stock.fill_calls;
     stock.fill_a[0] = x0; stock.fill_a[1] = x1; stock.fill_a[2] = x2; stock.fill_a[3] = x3; stock.fill_a[4] = x4;
     return stock.fill_ret;
+}
+uint32_t fx_test_stock_pre_count(uint32_t opt)
+{
+    ++stock.pre_count_calls;
+    stock.pre_count_opt = opt;
+    if (opt == 0u || opt > 3u) return 0u;
+    static const uint32_t c30[3] = {9u, 15u, 30u};
+    static const uint32_t c120[3] = {36u, 60u, 120u};
+    static const uint32_t c60[3] = {18u, 30u, 60u};
+    static const uint32_t c15[3] = {5u, 8u, 15u};
+    if (hsfc_mode == 3u) return c30[opt - 1u];
+    if (hsfc_mode == 4u) return c120[opt - 1u];
+    if (hsfc_mode == 5u) return c60[opt - 1u];
+    if (hsfc_mode == 6u) return c15[opt - 1u];
+    return 0u;
 }
 
 static void setup_frame(unsigned n, int marked)
@@ -207,10 +225,15 @@ static FxResult set_on(uint32_t enabled)
     RawPrecaptureSet s = {enabled, 0u};
     return dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET, &s, sizeof(s));
 }
+static FxResult set_burst(uint32_t burst_mode)
+{
+    RawPrecaptureBurst b = {burst_mode, 0u};
+    return dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET_BURST, &b, sizeof(b));
+}
 static FxResult get_status(void) { return dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_STATUS, 0, 0); }
 
 static struct {
-    uint32_t enabled, mode, inflight, marks, keeps, restores, fills, rejects, mark_sites;
+    uint32_t enabled, mode, inflight, marks, keeps, restores, fills, rejects, mark_sites, burst_mode;
 } w;
 static void expect(uint32_t reason)
 {
@@ -218,8 +241,8 @@ static void expect(uint32_t reason)
     assert(status.enabled == w.enabled && status.reason == reason && status.mode == w.mode);
     assert(status.inflight == w.inflight && status.marks == w.marks && status.keeps == w.keeps);
     assert(status.restores == w.restores && status.fills == w.fills && status.rejects == w.rejects);
-    assert(status.mark_sites == w.mark_sites);
-    for (unsigned i = 0; i < 6u; ++i) assert(status.reserved[i] == 0u);
+    assert(status.mark_sites == w.mark_sites && status.burst_mode == w.burst_mode);
+    for (unsigned i = 0; i < 5u; ++i) assert(status.reserved[i] == 0u);
 }
 
 static void check_preview(unsigned n, unsigned i)
@@ -255,7 +278,7 @@ static void check_filled(unsigned n, uint64_t cbr)
 
 int main(void)
 {
-    for (unsigned i = 0; i < 11u; ++i) {
+    for (unsigned i = 0; i < 13u; ++i) {
         route_stock[i] = route_stock_init[i];
         route[i] = 0x94000000u | (i + 1u);
     }
@@ -278,16 +301,19 @@ int main(void)
     bad = (RawPrecaptureSet){1u, 0u};
     assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET, &bad, 4u) == FX_ARGUMENT);
     assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_STATUS, 0, 4u) == FX_ARGUMENT);
-    assert(dispatch(FX_RESOURCE_CALL, 7, 3u, 0, 0) == FX_ARGUMENT);
-    for (unsigned i = 0; i < 11u; ++i) {
+    assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET_BURST, 0, 0) == FX_ARGUMENT);
+    assert(dispatch(FX_RESOURCE_CALL, 7, 4u, 0, 0) == FX_ARGUMENT);
+    for (unsigned i = 0; i < 13u; ++i) {
         const uint32_t saved = route[i];
         route[i] = route_stock[i];
         assert(fx_raw_precapture_place() == RAW_PRECAPTURE_FAILED);
         assert(set_on(1u) == FX_STATE);
+        assert(set_burst(RAW_PRECAPTURE_BURST_2X) == FX_STATE);
         route[i] = saved;
         route[i] = 0u;
         assert(fx_raw_precapture_place() == RAW_PRECAPTURE_TAKEN);
         assert(set_on(1u) == FX_STATE);
+        assert(set_burst(RAW_PRECAPTURE_BURST_2X) == FX_STATE);
         route[i] = saved;
     }
     route[0] = route_stock[0];
@@ -644,14 +670,14 @@ int main(void)
     expect(RAW_PRECAPTURE_READY);
     hsfc_mode = 6u; w.mode = 6u;
 
-    /* ---- 7. tick: restored entries are reaped, kept ones are never reaped ---- */
+    /* ---- 7. tick: stale restored, admitted and kept entries are reaped; recycled M in KEPT reclaims ---- */
     setup_frame(13, 1); reset_stock(); stock.fill_ret = 1u;
     assert(mark_frame(13, 0u) == stock.mark_ret); assert(keep_frame(13) == 0u);
     w.marks++; w.inflight++; w.keeps++;
     clear_slot(13); assert(restore_frame(13) == stock.timer_ret);
     w.restores++;
     expect(RAW_PRECAPTURE_READY);
-    for (unsigned i = 0; i < 4096u; ++i) fx_z63_module_services_tick();
+    for (unsigned i = 0; i < 600u; ++i) fx_z63_module_services_tick();
     w.inflight--;
     expect(RAW_PRECAPTURE_READY);                      /* restored entry reaped by the tick */
     reset_stock(); stock.fill_ret = 1u; assert(fill_frame(13) == 1u && stock.fill_calls == 1u);
@@ -661,28 +687,56 @@ int main(void)
     setup_frame(14, 1); reset_stock(); stock.fill_ret = 1u;
     assert(mark_frame(14, 0u) == stock.mark_ret); assert(keep_frame(14) == 0u);
     w.marks++; w.inflight++; w.keeps++;
-    for (unsigned i = 0; i < 5000u; ++i) fx_z63_module_services_tick();
-    expect(RAW_PRECAPTURE_READY);                      /* a kept frame is still owed its restore */
+    for (unsigned i = 0; i < 200u; ++i) fx_z63_module_services_tick();
+    expect(RAW_PRECAPTURE_READY);                      /* kept frame still owed restore before TTL */
     clear_slot(14); assert(restore_frame(14) == stock.timer_ret); assert(fill_frame(14) == 1u);
     w.restores++; w.fills++; w.inflight--;
     expect(RAW_PRECAPTURE_READY);
+    /* Stale admitted and kept entries are both reaped at RP_STALE_TTL (600 ticks). */
+    setup_frame(15, 1); reset_stock();
+    assert(mark_frame(15, 0u) == stock.mark_ret);
+    w.marks++; w.inflight++;
+    setup_frame(16, 1); reset_stock();
+    assert(mark_frame(16, 0u) == stock.mark_ret); assert(keep_frame(16) == 0u);
+    w.marks++; w.inflight++; w.keeps++;
+    for (unsigned i = 0; i < 600u; ++i) fx_z63_module_services_tick();
+    w.inflight -= 2u;
+    expect(RAW_PRECAPTURE_READY);
+    /* Recycled M stuck in RP_KEPT: rejected within 1 tick, reclaimed cleanly after >= 2 ticks. */
+    setup_frame(17, 1); reset_stock();
+    assert(mark_frame(17, 0u) == stock.mark_ret); assert(keep_frame(17) == 0u);
+    w.marks++; w.inflight++; w.keeps++;
+    reset_stock();
+    assert(mark_frame(17, 0u) == stock.mark_ret && stock.mark_qual == 3u);
+    w.rejects++;
+    fx_z63_module_services_tick();
+    fx_z63_module_services_tick();
+    reset_stock();
+    assert(mark_frame(17, 0u) == stock.mark_ret && stock.mark_qual == 1u);
+    w.marks++;
+    assert(keep_frame(17) == 0u);
+    w.keeps++;
+    clear_slot(17); assert(restore_frame(17) == stock.timer_ret);
+    reset_stock(); stock.fill_ret = 1u; assert(fill_frame(17) == 1u);
+    w.restores++; w.fills++; w.inflight--;
+    expect(RAW_PRECAPTURE_READY);
 
-    /* ---- 8. ledger capacity: 40 kept frames, the next mark refused, then all finish after off ---- */
+    /* ---- 8. ledger capacity: 256 kept frames, the next mark refused, then all finish after off ---- */
     assert(w.inflight == 0u);
-    for (unsigned i = 0; i < 40u; ++i) {
+    for (unsigned i = 0; i < 256u; ++i) {
         setup_frame(i, 1);
         reset_stock(); stock.mark_ret = 0x2000u + i;
         assert(mark_frame(i, i % 7u) == stock.mark_ret && stock.mark_qual == 1u);
         w.marks++; w.inflight++;
     }
-    for (unsigned i = 0; i < 40u; ++i) {
+    for (unsigned i = 0; i < 256u; ++i) {
         reset_stock();
         assert(keep_frame(i) == 0u && stock.keep_calls == 0u && get64(SP(i)) == E(i));
         w.keeps++;
     }
     expect(RAW_PRECAPTURE_READY);
-    setup_frame(40, 1); reset_stock();
-    assert(mark_frame(40, 0u) == stock.mark_ret && stock.mark_qual == 3u);
+    setup_frame(256, 1); reset_stock();
+    assert(mark_frame(256, 0u) == stock.mark_ret && stock.mark_qual == 3u);
     w.rejects++;
     expect(RAW_PRECAPTURE_READY);
     reset_stock(); stock.fill_ret = 1u;
@@ -690,13 +744,13 @@ int main(void)
     check_filled(0, ((30ull * 5600u * 3728u) / 80u) & ~511ull);
     w.restores++; w.fills++; w.inflight--;
     reset_stock(); stock.fill_ret = 1u;
-    assert(mark_frame(40, 0u) == stock.mark_ret && stock.mark_qual == 1u);
+    assert(mark_frame(256, 0u) == stock.mark_ret && stock.mark_qual == 1u);
     w.marks++; w.inflight++;
-    assert(keep_frame(40) == 0u && get64(SP(40)) == E(40));
+    assert(keep_frame(256) == 0u && get64(SP(256)) == E(256));
     w.keeps++;
     expect(RAW_PRECAPTURE_READY);
     assert(set_on(0u) == FX_OK); w.enabled = 0u;
-    for (unsigned i = 1u; i <= 40u; ++i) {
+    for (unsigned i = 1u; i <= 256u; ++i) {
         reset_stock(); stock.fill_ret = 1u;
         clear_slot(i); assert(restore_frame(i) == stock.timer_ret); assert(fill_frame(i) == 1u);
         check_filled(i, ((30ull * 5600u * 3728u) / 80u) & ~511ull);
@@ -706,17 +760,17 @@ int main(void)
     assert(w.inflight == 0u);
     assert(set_on(1u) == FX_OK); w.enabled = 1u;
 
-    /* ---- 8b. bounded ledger: with 40 admitted entries a new mark is refused and none is displaced ---- */
-    for (unsigned i = 0; i < 40u; ++i) {
+    /* ---- 8b. bounded ledger: with 256 admitted entries a new mark is refused and none is displaced ---- */
+    for (unsigned i = 0; i < 256u; ++i) {
         setup_frame(i, 1);
         reset_stock(); stock.mark_ret = 0x3000u + i;
         assert(mark_frame(i, i % 7u) == stock.mark_ret && stock.mark_qual == 1u);
         w.marks++; w.inflight++;
     }
     expect(RAW_PRECAPTURE_READY);
-    setup_frame(40, 1); reset_stock(); stock.mark_ret = 0x3028u;
-    assert(mark_frame(40, 0u) == stock.mark_ret && stock.mark_qual == 3u);
-    w.rejects++;                                       /* ledger full: frame 40 stays stock, inflight stays 40 */
+    setup_frame(256, 1); reset_stock(); stock.mark_ret = 0x3100u;
+    assert(mark_frame(256, 0u) == stock.mark_ret && stock.mark_qual == 3u);
+    w.rejects++;                                       /* ledger full: frame 256 stays stock, inflight stays 256 */
     expect(RAW_PRECAPTURE_READY);
     reset_stock();
     assert(keep_frame(0) == 0u && stock.keep_calls == 0u && get64(SP(0)) == E(0));
@@ -726,23 +780,23 @@ int main(void)
     reset_stock(); stock.fill_ret = 1u; assert(fill_frame(0) == 1u);
     w.restores++; w.fills++; w.inflight--;
     expect(RAW_PRECAPTURE_READY);
-    setup_frame(40, 1); reset_stock(); stock.mark_ret = 0x3029u;
-    assert(mark_frame(40, 0u) == stock.mark_ret && stock.mark_qual == 1u);
+    setup_frame(256, 1); reset_stock(); stock.mark_ret = 0x3101u;
+    assert(mark_frame(256, 0u) == stock.mark_ret && stock.mark_qual == 1u);
     w.marks++; w.inflight++;
     reset_stock();
-    assert(keep_frame(40) == 0u && stock.keep_calls == 0u && get64(SP(40)) == E(40));
+    assert(keep_frame(256) == 0u && stock.keep_calls == 0u && get64(SP(256)) == E(256));
     w.keeps++;
     expect(RAW_PRECAPTURE_READY);
 
-    /* ---- 8c. EXPEED 7 external DDR (0x840..0x900) & cached alias (0xc40..0xd00) + 2-member group ---- */
+    /* ---- 8c. EXPEED 7 external DDR (0x800..0x900) & cached alias (0xc00..0xd00) + 2-member group ---- */
     {
-        /* Free 1 slot from the 40-entry ledger first (restore + fill frame 40). */
+        /* Free 1 slot from the 256-entry ledger first (restore + fill frame 256). */
         reset_stock(); stock.timer_ret = 0x9ac0u;
-        clear_slot(40); assert(restore_frame(40) == stock.timer_ret);
-        reset_stock(); stock.fill_ret = 1u; assert(fill_frame(40) == 1u);
+        clear_slot(256); assert(restore_frame(256) == stock.timer_ret);
+        reset_stock(); stock.fill_ret = 1u; assert(fill_frame(256) == 1u);
         w.restores++; w.fills++; w.inflight--;
 
-        /* Place m and s in cached alias (0xc50000000), payload and preview buffers in external DDR (0x850000000),
+        /* Place m and s in cached alias (0xc10000000), payload and preview buffers in external DDR (0x810000000),
          * and RAW member nibble in the 2nd slot (k=1) of a 2-member group. */
         memset(ext_buf, 0, sizeof(ext_buf));
         memset(alias_buf, 0, sizeof(alias_buf));
@@ -752,19 +806,19 @@ int main(void)
         const uint64_t ext_pv0 = EXT_VA + 0x1000u;
         const uint64_t ext_pv1 = EXT_VA + 0x2000u;
         const uint64_t ext_pv2 = EXT_VA + 0x3000u;
-        setup_frame(41, 0);
-        put64(REQ(41) + 0x18u, ext_m);
-        put64(REQ(41) + 0x20u, ext_m + Z502_PC_M_Q_OFF);
+        setup_frame(257, 0);
+        put64(REQ(257) + 0x18u, ext_m);
+        put64(REQ(257) + 0x20u, ext_m + Z502_PC_M_Q_OFF);
         uint32_t kind = Z502_PC_M_KIND_OK, qual = Z502_PC_M_QUAL_IDLE;
         memcpy(alias_buf + 0x100u, &kind, 4u);
         memcpy(alias_buf + 0x100u + Z502_PC_M_QUAL_OFF, &qual, 4u);
-        put64(R(41) + Z502_PC_R_M_OFF, ext_m);
-        put64(R(41) + Z502_PC_R_S_OFF, ext_s);
-        put32(R(41) + Z502_PC_R_CNT_OFF, 1u);
-        put32(R(41) + Z502_PC_R_REC_OFF - 4u, 2u); /* group count = 2 */
-        put32(R(41) + Z502_PC_R_REC_OFF, 0x11u);   /* k=0: JPEG */
-        put32(R(41) + Z502_PC_R_REC_OFF + 4u, 0x22u); /* k=1: RAW */
-        put64(E(41) + Z502_PC_E_PAY_OFF, ext_pay);
+        put64(R(257) + Z502_PC_R_M_OFF, ext_m);
+        put64(R(257) + Z502_PC_R_S_OFF, ext_s);
+        put32(R(257) + Z502_PC_R_CNT_OFF, 1u);
+        put32(R(257) + Z502_PC_R_REC_OFF - 4u, 2u); /* group count = 2 */
+        put32(R(257) + Z502_PC_R_REC_OFF, 0x11u);   /* k=0: JPEG */
+        put32(R(257) + Z502_PC_R_REC_OFF + 4u, 0x22u); /* k=1: RAW */
+        put64(E(257) + Z502_PC_E_PAY_OFF, ext_pay);
         const uint32_t src_off[3] = {Z502_PC_S_SRC_0, Z502_PC_S_SRC_1, Z502_PC_S_SRC_2};
         const uint64_t pv_ptr[3] = {ext_pv0, ext_pv1, ext_pv2};
         for (unsigned i = 0u; i < 3u; ++i) {
@@ -777,15 +831,15 @@ int main(void)
             memcpy(ys + 0x10u, &len, 4u);
         }
         reset_stock(); stock.mark_ret = 0x4100u;
-        assert(mark_frame(41, 2u) == 0x4100u && stock.mark_qual == 1u);
+        assert(mark_frame(257, 2u) == 0x4100u && stock.mark_qual == 1u);
         w.marks++; w.inflight++;
         reset_stock();
-        assert(keep_frame(41) == 0u && stock.keep_calls == 0u && get64(SP(41)) == E(41));
+        assert(keep_frame(257) == 0u && stock.keep_calls == 0u && get64(SP(257)) == E(257));
         w.keeps++;
         reset_stock(); stock.timer_ret = 0x9ac1u;
-        clear_slot(41); assert(restore_frame(41) == 0x9ac1u);
+        clear_slot(257); assert(restore_frame(257) == 0x9ac1u);
         reset_stock(); stock.fill_ret = 1u;
-        assert(fill_frame(41) == 1u);
+        assert(fill_frame(257) == 1u);
         uint64_t out_pay = 0u;
         memcpy(&out_pay, alias_buf + 0x1000u + Z502_PC_S_DESC_OFF + 16u, 8u);
         assert(out_pay == ext_pay);
@@ -793,9 +847,60 @@ int main(void)
         expect(RAW_PRECAPTURE_READY);
     }
 
+    /* ---- 8d. burst duration extension (RAW_PRECAPTURE_SET_BURST & pre_count) ---- */
+    {
+        RawPrecaptureBurst bad_b = {RAW_PRECAPTURE_BURST_COUNT, 0u};
+        assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET_BURST, &bad_b, sizeof(bad_b)) == FX_ARGUMENT);
+        bad_b = (RawPrecaptureBurst){RAW_PRECAPTURE_BURST_2X, 1u};
+        assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET_BURST, &bad_b, sizeof(bad_b)) == FX_ARGUMENT);
+        bad_b = (RawPrecaptureBurst){RAW_PRECAPTURE_BURST_2X, 0u};
+        assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_SET_BURST, &bad_b, 4u) == FX_ARGUMENT);
+
+        /* Stock delegates to stock_pre_count. */
+        hsfc_mode = 6u; w.mode = 6u; reset_stock();
+        assert(fx_z502_precapture_pre_count(1u) == 5u && fx_z502_precapture_pre_count(2u) == 8u &&
+               fx_z502_precapture_pre_count(3u) == 15u && stock.pre_count_calls == 3u);
+        hsfc_mode = 3u; w.mode = 3u; reset_stock();
+        assert(fx_z502_precapture_pre_count(1u) == 9u && fx_z502_precapture_pre_count(2u) == 15u &&
+               fx_z502_precapture_pre_count(3u) == 30u && stock.pre_count_calls == 3u);
+
+        /* 2x: C15 -> 8/15/30, C30 -> 15/30/45, C60/C120 untouched, opt 0/4 -> 0. */
+        assert(set_burst(RAW_PRECAPTURE_BURST_2X) == FX_OK);
+        w.burst_mode = RAW_PRECAPTURE_BURST_2X;
+        expect(RAW_PRECAPTURE_READY);
+        hsfc_mode = 6u; w.mode = 6u; reset_stock();
+        assert(fx_z502_precapture_pre_count(0u) == 0u && fx_z502_precapture_pre_count(4u) == 0u);
+        assert(fx_z502_precapture_pre_count(1u) == 8u && fx_z502_precapture_pre_count(2u) == 15u &&
+               fx_z502_precapture_pre_count(3u) == 30u && stock.pre_count_calls == 0u);
+        hsfc_mode = 3u; w.mode = 3u; reset_stock();
+        assert(fx_z502_precapture_pre_count(1u) == 15u && fx_z502_precapture_pre_count(2u) == 30u &&
+               fx_z502_precapture_pre_count(3u) == 45u && stock.pre_count_calls == 0u);
+        hsfc_mode = 5u; reset_stock();
+        assert(fx_z502_precapture_pre_count(3u) == 60u && stock.pre_count_calls == 1u);
+        hsfc_mode = 4u; reset_stock();
+        assert(fx_z502_precapture_pre_count(3u) == 120u && stock.pre_count_calls == 1u);
+
+        /* Max: C15 -> 8/15/45, C30 -> 15/30/60. */
+        assert(set_burst(RAW_PRECAPTURE_BURST_MAX) == FX_OK);
+        w.burst_mode = RAW_PRECAPTURE_BURST_MAX;
+        hsfc_mode = 6u; w.mode = 6u; expect(RAW_PRECAPTURE_READY);
+        assert(fx_z502_precapture_pre_count(1u) == 8u && fx_z502_precapture_pre_count(2u) == 15u &&
+               fx_z502_precapture_pre_count(3u) == 45u);
+        hsfc_mode = 3u; w.mode = 3u;
+        assert(fx_z502_precapture_pre_count(1u) == 15u && fx_z502_precapture_pre_count(2u) == 30u &&
+               fx_z502_precapture_pre_count(3u) == 60u);
+        hsfc_mode = 6u; w.mode = 6u;
+    }
+
     /* ---- 9. final rollback ---- */
     assert(dispatch(FX_RESOURCE_DETACH, 7, 0, 0, 0) == FX_OK);
-    w.enabled = 0u;
+    w.enabled = 0u; w.burst_mode = 0u;
+    assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_STATUS, 0, 0) == FX_STALE);
+    assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
+    expect(RAW_PRECAPTURE_READY);
+    assert(set_burst(RAW_PRECAPTURE_BURST_2X) == FX_OK);
+    fx_z63_module_services_stop_all();
+    w.enabled = 0u; w.burst_mode = 0u;
     assert(dispatch(FX_RESOURCE_CALL, 7, RAW_PRECAPTURE_STATUS, 0, 0) == FX_STALE);
     assert(dispatch(FX_RESOURCE_ATTACH, 7, 0, 0, 0) == FX_OK);
     expect(RAW_PRECAPTURE_READY);

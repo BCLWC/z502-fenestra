@@ -14,7 +14,7 @@
 
 /* The camera's own rules, which the Port fills in once. */
 typedef struct {
-    uint32_t ledger;             /* entries in the ledger, 40..64 */
+    uint32_t ledger;             /* entries in the ledger, 40..256 */
     uint32_t modes[2];           /* release modes whose stills the Port converts: C15 and C30 */
     uint32_t kind_ok;            /* word at the start of a live still request */
     uint32_t qual_raw;           /* qualifier while the stock mark runs for a RAW still */
@@ -53,6 +53,7 @@ void fx_raw_precapture_tick(void);
 /* ---- for the Port ---- */
 uint32_t fx_raw_precapture_place(void);      /* RAW_PRECAPTURE_READY, _TAKEN or _FAILED, from the route words */
 uint32_t fx_raw_precapture_mode(void);       /* the camera's release mode word now */
+uint32_t fx_raw_precapture_burst_mode(void); /* RAW_PRECAPTURE_BURST_STOCK..MAX */
 int fx_raw_precapture_wanted(uint32_t mode); /* 1: on, and a release mode this service converts */
 int fx_raw_precapture_busy(void);            /* 1: a frame in the ledger is not yet finished */
 /* 1: admit this request now; the gate sets qual_raw around the stock mark and qual_idle after it. */
