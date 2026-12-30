@@ -1110,7 +1110,7 @@ static void *photographer(void *arg) {
         const int k = (i + 1) % 3;      /* two behind */
         photo_step(p + k, back, 2, 0, h + k);
         const uint32_t which = showing(h + k);
-        assert(which != ~0u && which != 120);   /* that is for live view */
+        assert(which != ~0u && (back || which != 120));     /* that is for live view, and for photos in a row in place of the table */
         graded_photos += which != 0;
     }
     return 0;

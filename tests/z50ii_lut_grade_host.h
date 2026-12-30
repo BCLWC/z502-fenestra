@@ -400,6 +400,7 @@ static void load_live(uint32_t k) {
 static uint32_t photo_has(void) {
     static Photo p;
     Colours h = own;
+    pass(2000);
     photo_step(&p, 1, 1, 0, &h); photo_step(&p, 1, 2, 0, &h);
     return showing(&h);
 }
@@ -484,6 +485,7 @@ static void speed(Photo *p, uint32_t kind) { number_at(&p->info, 0, kind); }
 static uint32_t develop(Photo *p, uint32_t kind) {
     Colours h = own;
     speed(p, kind);
+    pass(2000);                                 /* the next one in a row: grade_bursts() */
     photo_step(p, 1, 1, 0, &h); photo_step(p, 1, 2, 0, &h);
     return showing(&h);
 }
@@ -521,6 +523,7 @@ static const void *user_record(void) {
 static int live_base(void) { return NEUTRAL(fx_z502_lut_grade_base_front_of(user_record(), (void *)1, (void *)2, (void *)3, 5, (uintptr_t)&picture_)); }
 static int photo_base(Photo *p, int back, uint32_t kind) {
     Colours h;
+    pass(2000);
     photo_step(p, back, 1, kind, &h);           /* fills in the links */
     return NEUTRAL(back ? fx_z502_lut_grade_base_back_of(user_record(), (void *)1, (void *)2, (void *)3, (uintptr_t)&p->photo)
                         : fx_z502_lut_grade_base_front_of(user_record(), (void *)1, (void *)2, (void *)3, 0, (uintptr_t)&p->photo));
@@ -664,8 +667,11 @@ static void grade_high_speed(void) {
     a = own;
     photo_step(p, 1, 1, 1, &a); photo_step(p, 1, 2, 1, &a);
     assert(!showing(&a));
+    static Photo unknown;
+    unreadable = &unknown.photo.bytes[0x590];
+    assert(has_table(&unknown));
     unreadable = &p[1].photo.bytes[0x590];
-    assert(has_table(p + 1));
+    assert(!has_table(p + 1));                  /* it is known to have the grade */
     unreadable = 0;
     caller = 0x1234; regs[0] = regs[1] = (uintptr_t)&p[1].photo;
     shoot(); keep(); encode(&good); check_negative();
@@ -674,6 +680,71 @@ static void grade_high_speed(void) {
     a = own;
     photo_step(p, 0, 1, 0, &a); photo_step(p, 0, 2, 0, &a);
     assert(!showing(&a));
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+}
+
+/* Photos in a row, also those without a mark for high speed: the first has the table, the next ones have the grade, and
+ * no photo gets both or nothing. */
+static void shot(Photo *p, uint32_t after_ms, Colours *h) {
+    *h = own;
+    speed(p, NORMAL);
+    pass(after_ms);
+    photo_step(p, 1, 1, 0, h);
+}
+static uint32_t finish(Photo *p, Colours *h) { photo_step(p, 1, 2, 0, h); return showing(h); }
+static Photo *late;
+static Colours late_h;
+static void comes(void) { shot(late, 0, &late_h); }
+static void grade_bursts(void) {
+    static Photo p[80];
+    static Colours h[80];
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+    load_live(5);
+    make(33, 1);
+    load(0);
+    for (uint32_t gap = 33; gap <= 1400; gap += 455) {
+        for (uint32_t i = 0; i < 12; ++i) {
+            shot(p + i, i ? gap : 2000, h + i);
+            assert(finish(p + i, h + i) == (i ? 5u : 0u) && has_table(p + i) == !i);
+        }
+    }
+    /* far enough from each other */
+    for (uint32_t i = 0; i < 4; ++i) { shot(p + i, 1600, h + i); assert(!finish(p + i, h + i) && has_table(p + i)); }
+    /* many on their way before the first one is encoded */
+    for (uint32_t i = 0; i < 60; ++i) shot(p + i, i ? 90 : 2000, h + i);
+    for (uint32_t i = 0; i < 60; ++i) assert(finish(p + i, h + i) == (i ? 5u : 0u));
+    for (uint32_t i = 0; i < 60; ++i) assert(has_table(p + i) == !i);
+    /* the camera asks for the same photo again: the same answer. Later the same place is another photo */
+    shot(p, 2000, h);
+    shot(p, 5, h);
+    assert(!finish(p, h) && has_table(p));
+    shot(p + 1, 100, h + 1); shot(p + 1, 5, h + 1);
+    assert(finish(p + 1, h + 1) == 5 && !has_table(p + 1));
+    shot(p + 1, 2000, h + 1);
+    assert(!finish(p + 1, h + 1) && has_table(p + 1));
+    /* one is still in the encoder, however long that takes */
+    shot(p, 2000, h);
+    assert(!finish(p, h));
+    late = p + 2;
+    pass(5000);
+    caller = places[0].site; regs[0] = (uintptr_t)&p->photo; regs[1] = 0;
+    during = comes; later = 0;
+    shoot(); keep(); encode(&good); check_negative();
+    assert(!during);
+    caller = 0; regs[0] = 0;
+    assert(finish(p + 2, &late_h) == 5 && !has_table(p + 2));
+    /* another choice between the steps and the encoder: still not the table as well */
+    shot(p, 2000, h); shot(p + 1, 90, h + 1);
+    load_live(6);
+    assert(finish(p + 1, h + 1) == 5 && !has_table(p + 1) && !finish(p, h) && has_table(p));
+    /* nothing for live view: all have the table */
+    assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK);
+    make(33, 1);
+    load(0);
+    for (uint32_t i = 0; i < 4; ++i) { shot(p + i, 90, h + i); assert(!finish(p + i, h + i) && has_table(p + i)); }
+    /* fast mode: all have the same grade */
+    load_grade(7);
+    for (uint32_t i = 0; i < 4; ++i) { shot(p + i, 90, h + i); assert(finish(p + i, h + i) == 7); }
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
 }
 
@@ -686,6 +757,7 @@ static void grades(void) {
     grade_photos();
     grade_apart();
     grade_high_speed();
+    grade_bursts();
     grade_neutral();
     /* a camera with colours of its own: they are still there below the grade */
     for (int i = 0; i < 32; ++i) { own.chroma[0][i] = 236; own.chroma[2][i] = -23; own.chroma[4][i] = 25; own.first[0][i] = 200; own.first[1][i] = 17; }
