@@ -1011,5 +1011,16 @@
     "card_seek64": "0x402e2ea8",
     "card_unlink": "0x402e2fbc",
     "tkhd_writer": "0x40cf14ec"
+  },
+  "shutter_count": {
+    "group_table_entry": "0x43ece2c8",
+    "mech_item_entry": "0x43ec85e0",
+    "total_item_entry": "0x43ec85f8",
+    "mech_ram_addr": "0xa03e79484",
+    "total_ram_addr": "0xa03e79488",
+    "get_info_site": "0x40e9190c",
+    "get_info_sig": "fe0f1ff8ff030129e0030032e1330091",
+    "capture_inc_site": "0x40f52a8c",
+    "capture_inc_sig": "b820895260f724b9e003182a9dfbfc97f703002a802089529afbfc97f7060011"
   }
 }

@@ -18,6 +18,7 @@ const FxZ63ModuleService fx_z502_rec_beep_service = {0}, fx_z63_h265_rate_servic
 const FxZ63ModuleService fx_z502_raw_precapture_service = {0}, fx_z502_af_models_service = {0};
 const FxZ63ModuleService fx_z502_gyro_service = {0};
 void fx_z502_gyro_tick(void) {}
+const FxZ63ModuleService fx_z502_shutter_count_service = {0};
 void fx_z502_wav_shutter_tick(void) {}
 void fx_lut_live_tick(void) {}
 void fx_z502_rec_beep_tick(void) {}

@@ -103,6 +103,30 @@
       cfg: "BATTERY.CFG"
     },
     {
+      id: "shutrcnt",
+      name: "shutter_count",
+      category: "system",
+      status: "tested",
+      recommended: true,
+      titleZh: "快门次数实时查询（总/机）",
+      titleEn: "Shutter Release Count (Total / Mech)",
+      descZh: "在系统菜单实时读取总快门次数（EXIF 0x00A7 同源）与机械快门次数，每 2 秒自动更新，零固件 Hook、零额外内存。",
+      descEn: "Read live total (EXIF 0x00A7) and mechanical shutter release counts in the System menu with zero firmware hooks.",
+      cfg: "SHUTRCNT.CFG"
+    },
+    {
+      id: "photofx",
+      name: "photofx",
+      category: "photo",
+      status: "tested",
+      recommended: false,
+      titleZh: "照片风格特效（黑柔/颗粒/日期/画框）",
+      titleEn: "Photo FX (Mist / Film Grain / Date / Border)",
+      descZh: "机内直出 JPEG 后期特效，支持 HDF 高光柔焦、黑柔/白柔、负片/黑白颗粒、漏光、实时 RTC 复古日期戳与胶片画框。",
+      descEn: "In-camera JPEG finishing effects: HDF glow, black/white mist, film grain, light leak, live RTC date stamp, and borders.",
+      cfg: "PHOTOFX.CFG"
+    },
+    {
       id: "uitheme",
       name: "ui_theme",
       category: "system",
@@ -274,6 +298,8 @@
     hilight:  { sessionKb: 192, serviceKb: 0 },
     orient:   { sessionKb: 192, serviceKb: 0 },
     battery:  { sessionKb: 192, serviceKb: 0 },
+    shutrcnt: { sessionKb: 192, serviceKb: 0 },   // zero-hook read-only DataService counters
+    photofx:  { sessionKb: 224, serviceKb: 64 },  // in-camera JPEG row-streaming DSP
     uitheme:  { sessionKb: 192, serviceKb: 120 }, // palette + icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
     afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging

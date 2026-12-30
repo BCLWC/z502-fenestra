@@ -809,6 +809,9 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
+        self.assertEqual(slots[23]['binding'], 'camera.motion.gyro')
+        self.assertEqual(slots[24]['binding'], 'camera.system.shutter_count')
+        self.assertEqual(slots[24]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
         self.assertEqual(len(assembled['routes']), 81)
 
@@ -1052,6 +1055,61 @@ class Z50IIPortContractTests(unittest.TestCase):
         sig = inspect.signature(bcf.build_port)
         self.assertIn('boot_report', sig.parameters)
         self.assertIs(sig.parameters['boot_report'].default, False)
+
+    def test_shutter_count_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_shutter_count_defines(spec)
+        self.assertIn('Z502_SHUTTER_MECH_ADDR=UINT64_C(0xa03e79484)', defines)
+        self.assertIn('Z502_SHUTTER_TOTAL_ADDR=UINT64_C(0xa03e79488)', defines)
+        # Negative contract check: non-adjacent RAM addresses must fail.
+        bad = copy.deepcopy(spec)
+        bad['shutter_count']['total_ram_addr'] = '0xa03e79490'
+        with self.assertRaisesRegex(ValueError, 'invalid shutter_count RAM addresses'):
+            bcf._z50ii_shutter_count_defines(bad)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_shutter_count_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                *(f'-D{d}' for d in defines),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/shutter_count.c'),
+                str(ROOT / 'tests/z50ii_shutter_count_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_shutter_count_host PASS', run.stdout)
+
+    def test_shutter_count_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_shutter_count_defines(spec, data)
+        self.assertEqual(len(defines), 2)
+        # Negative tests: flipping bytes in DataService group/item or capture incrementer must fail.
+        cfg = spec['shutter_count']
+        for key, err_re in (
+            ('group_table_entry', 'DataService group 0x49 mismatch'),
+            ('mech_item_entry', 'mech item mismatch'),
+            ('total_item_entry', 'total item mismatch'),
+            ('get_info_site', 'get_info preimage mismatch'),
+            ('capture_inc_site', 'capture_inc preimage mismatch'),
+        ):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0x01
+            with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, err_re):
+                bcf._z50ii_shutter_count_defines(spec, bytes(bad))
 
 
 if __name__ == '__main__':

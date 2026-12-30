@@ -1520,6 +1520,53 @@ def _z50ii_gyro_defines(spec, original=None):
     ]
 
 
+def _z50ii_shutter_count_defines(spec, original=None):
+    """Verify read-only DataService group 0x49 shutter counters (0x4904 mech, 0x4905 total)."""
+    cfg = spec['shutter_count']
+    expected_keys = {
+        'group_table_entry', 'mech_item_entry', 'total_item_entry',
+        'mech_ram_addr', 'total_ram_addr',
+        'get_info_site', 'get_info_sig', 'capture_inc_site', 'capture_inc_sig',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid shutter_count profile keys')
+    group_entry = int(str(cfg['group_table_entry']), 0)
+    mech_entry = int(str(cfg['mech_item_entry']), 0)
+    total_entry = int(str(cfg['total_item_entry']), 0)
+    mech_ram = int(str(cfg['mech_ram_addr']), 0)
+    total_ram = int(str(cfg['total_ram_addr']), 0)
+    get_site = int(str(cfg['get_info_site']), 0)
+    inc_site = int(str(cfg['capture_inc_site']), 0)
+    get_sig = bytes.fromhex(str(cfg['get_info_sig']))
+    inc_sig = bytes.fromhex(str(cfg['capture_inc_sig']))
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if not (lo <= mech_ram <= hi - 8) or total_ram != mech_ram + 4 or (mech_ram % 4) != 0:
+        raise ValueError(f'invalid shutter_count RAM addresses: mech={mech_ram:#x}, total={total_ram:#x}')
+    if total_entry != mech_entry + 0x18 or len(get_sig) != 16 or len(inc_sig) != 32:
+        raise ValueError('invalid shutter_count table/signature specification')
+    if original is not None:
+        g_off = group_entry - BASE
+        valid = int.from_bytes(original[g_off:g_off + 4], 'little')
+        base_idx, count = struct.unpack_from('<HH', original, g_off + 0x18)
+        if valid != 52 or base_idx != 3968 or count != 16:
+            raise ValueError(f'shutter_count DataService group 0x49 mismatch at {group_entry:#x}')
+        for label, entry_va, want_ram in (('mech', mech_entry, mech_ram), ('total', total_entry, total_ram)):
+            typ, size, ram = struct.unpack_from('<IIQ', original, entry_va - BASE)
+            if typ != 3 or size != 4 or ram != want_ram:
+                raise ValueError(
+                    f'shutter_count {label} item mismatch at {entry_va:#x}: '
+                    f'type={typ}, size={size}, ram={ram:#x} (want 3, 4, {want_ram:#x})'
+                )
+        for label, site, want in (('get_info', get_site, get_sig), ('capture_inc', inc_site, inc_sig)):
+            got = original[site - BASE:site - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'shutter_count {label} preimage mismatch at {site:#x}')
+    return [
+        f'Z502_SHUTTER_MECH_ADDR=UINT64_C({mech_ram:#x})',
+        f'Z502_SHUTTER_TOTAL_ADDR=UINT64_C({total_ram:#x})',
+    ]
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1551,6 +1598,7 @@ def _load_module_service_routes(target, original):
         _z50ii_imenu_row_defines(spec, original)
         _z50ii_battery_hud_defines(spec, original)
         _z50ii_gyro_defines(spec, original)
+        _z50ii_shutter_count_defines(spec, original)
     return out
 
 
@@ -1799,6 +1847,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_imenu_row_defines(spec, original))
         port_defines.extend(_z50ii_battery_hud_defines(spec, original))
         port_defines.extend(_z50ii_gyro_defines(spec, original))
+        port_defines.extend(_z50ii_shutter_count_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1951,6 +2000,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/gyro_z50ii.c',
         'src/platform/z63_c201/module_services/gyro_cal.c',
         'src/platform/z63_c201/module_services/gyro_embed.c',
+        'src/platform/z63_c201/module_services/shutter_count.c',
         'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
         'src/platform/z50ii_c103/z50ii_photo_finish.c',
         'src/platform/z63_c201/module_services/core/photo_finish.c',
