@@ -12,8 +12,9 @@ on:
         required: false
         type: boolean
         default: true
-  release:
-    types: [published]
+  # Note: github-pages environment restricts deployments to branch `main`,
+  # so tag-ref `release: [published]` triggers are rejected by policy.
+  # Run workflow_dispatch (or push to `main`) after publishing a release.
   push:
     branches: [main]
     paths:
@@ -76,7 +77,7 @@ jobs:
           git clone --quiet https://github.com/BCLWC/z502-plugins.git /tmp/z502-plugins-repo || rm -rf /tmp/z502-plugins-repo
 
       - name: Install LLVM toolchain for plugin builds
-        if: ${{ steps.fetch_release.outputs.zip != '' && inputs.rebuild_plugins != false }}
+        if: ${{ steps.fetch_release.outputs.zip != '' && (github.event_name != 'workflow_dispatch' || inputs.rebuild_plugins == true) }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang lld llvm
@@ -84,7 +85,7 @@ jobs:
       - name: Stage card bundle and rebuild latest plugins
         id: stage_card
         env:
-          REBUILD_PLUGINS: ${{ inputs.rebuild_plugins != false && 'true' || 'false' }}
+          REBUILD_PLUGINS: ${{ (github.event_name != 'workflow_dispatch' || inputs.rebuild_plugins == true) && 'true' || 'false' }}
         run: |
           rm -rf /tmp/staged-card
           if [ -z "${{ steps.fetch_release.outputs.zip }}" ]; then
