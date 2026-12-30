@@ -68,7 +68,7 @@ def _run_js(script_body: str, payload: dict) -> dict:
                 f"const emit = (obj) => print(JSON.stringify(obj));\n"
             )
         runner.write_text(preamble + "\n" + script_body, encoding="utf-8")
-        res = subprocess.run(cmd + [str(runner)], capture_output=True, text=True, check=True)
+        res = subprocess.run(cmd + [str(runner)], capture_output=True, text=True, encoding="utf-8", check=True)
         lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
         return json.loads(lines[-1])
 
@@ -561,7 +561,7 @@ class WebCustomizerTests(unittest.TestCase):
                     f"const emit = (o) => print(JSON.stringify(o));\n{js}",
                     encoding="utf-8",
                 )
-            proc = subprocess.run(cmd + [str(runner)], capture_output=True, text=True, check=True)
+            proc = subprocess.run(cmd + [str(runner)], capture_output=True, text=True, encoding="utf-8", check=True)
             out = json.loads([ln for ln in proc.stdout.splitlines() if ln.strip()][-1])
 
         self.assertEqual(out["tabs"], ["install", "layout", "audio", "lut", "models"])

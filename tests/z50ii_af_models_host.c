@@ -248,7 +248,7 @@ int32_t fx_test_afm_open(const char *path, uint32_t flags, uint32_t attr)
     for (uint32_t i = 0u; i < g_file_count; ++i) {
         if (g_files[i].is_dir) continue;
         char full[160];
-        snprintf(full, sizeof(full), "%s\\%s", g_files[i].dir, g_files[i].name);
+        snprintf(full, sizeof(full), "%.47s\\%.31s", g_files[i].dir, g_files[i].name);
         if (strcmp(full, path) == 0) {
             for (int fd = 0; fd < 8; ++fd) {
                 if (!g_fds[fd].used) { g_fds[fd].used = 1; g_fds[fd].idx = i; g_fds[fd].off = 0u; return fd; }

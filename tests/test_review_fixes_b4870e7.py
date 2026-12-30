@@ -875,6 +875,7 @@ int main(void) {
                 pu = pref.upper()
                 harness = f"""
 #include "port_worker.h"
+#include "port_bootpkg.h"
 #include "fenestra_services.h"
 #include <assert.h>
 #include <stdio.h>
@@ -905,6 +906,9 @@ FxResult fx_port_card_files(FxTextFiles *f, FxPortCardScope *sc) {{
     memset(sc, 0, sizeof(*sc)); sc->fd = -1;
     *f = (FxTextFiles){{sc, s_open, 0, s_read, s_close}};
     return FX_OK;
+}}
+int fx_port_bootpkg_stage_files(const char *p, uint32_t bytes, FxTextFiles *files, FxBootPkgStageCtx *ctx) {{
+    (void)p; (void)bytes; (void)files; (void)ctx; return 0;
 }}
 static uint64_t (*g_last_tables)[512];
 static uintptr_t g_img_va;

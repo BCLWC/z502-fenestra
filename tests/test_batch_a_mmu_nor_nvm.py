@@ -981,7 +981,7 @@ int main(void) {
     return 0;
 }
 """,
-            flags=('-DFX_FREESTANDING=1',),
+            flags=('-DFX_FREESTANDING=1', '-fno-builtin'),
         )
         self.assertIn('NVM_LOCK_PASSED', out)
 

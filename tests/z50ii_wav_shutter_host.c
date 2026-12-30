@@ -1,7 +1,9 @@
 /* Real Z50II slot-table wav_shutter dispatch, redirect, restore and verify ticks, with mock RAM. */
 #include <assert.h>
 #include <string.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include "services.h"
 #include "ms_addrs.h"
 #include "port_wav_shutter.h"
@@ -133,7 +135,9 @@ static void stock(void) {
 }
 
 int main(void) {
+#if !defined(_WIN32)
     alarm(5); /* a lock that spins forever fails here */
+#endif
     stock();
     for (uint32_t i = 0; i < sizeof(module_pcm); ++i) module_pcm[i] = (uint8_t)(i * 7u + 3u);
 

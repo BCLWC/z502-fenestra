@@ -422,7 +422,11 @@ int main(void) {
     def test_unified_dirent_decode_all_ports_and_shim(self) -> None:
         ensure_gcc_ready(self)
         nm_txt = (ROOT / 'src/native_modules.c').read_text(encoding='utf-8')
-        common_txt = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        common_txt = (
+            (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+            + '\n'
+            + (ROOT / 'src/platform/common/port_loader_single_open.h').read_text(encoding='utf-8')
+        )
         for label, txt in (('native_modules.c', nm_txt), ('common port_loader.c', common_txt)):
             self.assertIn('fx_port_decode_module_dirent_name(data', txt, label)
             self.assertNotIn('ch > 127u', txt, label)

@@ -1,3 +1,4 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include "z50ii_battery_hud.h"
 #include "core/power_status.h"
 #include "ms_addrs.h"

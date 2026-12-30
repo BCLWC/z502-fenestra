@@ -4,9 +4,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include "z502_fdbg.h"
 #include "fenestra_ptp.h"
+
+static unsigned char ascii_lower(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+static int test_strcasecmp(const char *a, const char *b) {
+    while (*a && *b) {
+        unsigned char ca = ascii_lower((unsigned char)*a++);
+        unsigned char cb = ascii_lower((unsigned char)*b++);
+        if (ca != cb) return (int)ca - (int)cb;
+    }
+    return (int)ascii_lower((unsigned char)*a) - (int)ascii_lower((unsigned char)*b);
+}
+static int test_strncasecmp(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char ca = ascii_lower((unsigned char)a[i]);
+        unsigned char cb = ascii_lower((unsigned char)b[i]);
+        if (ca != cb || !ca) return (int)ca - (int)cb;
+    }
+    return 0;
+}
+static const char *test_strcasestr(const char *haystack, const char *needle) {
+    size_t nlen = strlen(needle);
+    if (!nlen) return haystack;
+    for (const char *p = haystack; *p; ++p)
+        if (test_strncasecmp(p, needle, nlen) == 0) return p;
+    return NULL;
+}
 
 void *fx_memset(void *dst, int c, size_t n) { return memset(dst, c, n); }
 int fx_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
@@ -61,7 +87,7 @@ static uint32_t crc32_buf(const uint8_t *p, uint32_t n) {
 
 static int find_file(VCtx *v, const char *path) {
     for (int i = 0; i < MAX_FILES; ++i)
-        if (v->files[i].used && strcasecmp(v->files[i].path, path) == 0)
+        if (v->files[i].used && test_strcasecmp(v->files[i].path, path) == 0)
             return i;
     return -1;
 }
@@ -70,7 +96,7 @@ static int32_t v_open(void *ctx, const char *path, uint32_t flags, uint32_t attr
     (void)attr;
     VCtx *v = ctx;
     if (v->open_fd >= 0) return -1;
-    if (strncasecmp(path, "A:\\FENESTRA\\THEMES\\", 19) == 0 && !v->themes_dir_exists) return -1;
+    if (test_strncasecmp(path, "A:\\FENESTRA\\THEMES\\", 19) == 0 && !v->themes_dir_exists) return -1;
     int idx = find_file(v, path);
     if (flags == 0u) {
         if (idx < 0) return -1;
@@ -138,7 +164,7 @@ static uint32_t v_unlink(void *ctx, const char *path) {
 
 static uint32_t v_rename(void *ctx, const char *old_p, const char *new_p) {
     VCtx *v = ctx;
-    if (v->fail_rename_to_target && strcasestr(old_p, "_FDBG.TMP") != NULL) {
+    if (v->fail_rename_to_target && test_strcasestr(old_p, "_FDBG.TMP") != NULL) {
         v->fail_rename_to_target = 0;
         return 1u;
     }
@@ -165,7 +191,7 @@ static uint32_t v_dir_next(void *ctx, int32_t fd, char name_out[48], uint64_t *s
     while (v->dir_idx < MAX_FILES) {
         VFile *f = &v->files[v->dir_idx++];
         if (!f->used) continue;
-        if (strncasecmp(f->path, v->dir_prefix, pl) != 0) continue;
+        if (test_strncasecmp(f->path, v->dir_prefix, pl) != 0) continue;
         const char *rest = f->path + pl;
         if (strchr(rest, '\\')) continue;
         snprintf(name_out, 48, "%s", rest);
@@ -201,7 +227,7 @@ static void v_hot_stat(void *ctx, uint32_t *hs, uint32_t *hr, uint32_t *hu, uint
 static uint32_t v_mkdir(void *ctx, const char *path) {
     VCtx *v = ctx;
     ++v->mkdir_calls;
-    if (strcasecmp(path, "A:\\FENESTRA\\THEMES") == 0) { v->themes_dir_exists = 1; return 0u; }
+    if (test_strcasecmp(path, "A:\\FENESTRA\\THEMES") == 0) { v->themes_dir_exists = 1; return 0u; }
     return 1u;
 }
 static void v_pool_stat(void *ctx, uint32_t out[8]) {

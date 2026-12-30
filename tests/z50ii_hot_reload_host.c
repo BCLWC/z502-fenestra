@@ -4,8 +4,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include "z502_hot_reload.h"
+
+static int test_strcasecmp(const char *a, const char *b) {
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return (int)ca - (int)cb;
+    }
+    unsigned char ca = (unsigned char)*a;
+    unsigned char cb = (unsigned char)*b;
+    if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+    if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+    return (int)ca - (int)cb;
+}
 
 void *fx_memset(void *dst, int c, size_t n) { return memset(dst, c, n); }
 int fx_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
@@ -121,7 +135,7 @@ static FxResult s_inspect(void *ctx, const char *name, uint32_t size, FxDiscover
     SimCtx *c = ctx;
     ++c->inspect_calls;
     for (int i = 0; i < MAX_DISK; ++i) {
-        if (c->disk[i].used && strcasecmp(c->disk[i].name, name) == 0) {
+        if (c->disk[i].used && test_strcasecmp(c->disk[i].name, name) == 0) {
             if (c->disk[i].bad_file) return FX_INTEGRITY;
             memset(out, 0, sizeof(*out));
             snprintf(out->file, sizeof(out->file), "%s", name);

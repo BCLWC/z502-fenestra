@@ -4,7 +4,9 @@
  * rollback tests with mock RAM. */
 #include <assert.h>
 #include <string.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include "services.h"
 #include "ms_addrs.h"
 #include "port_rec_beep.h"
@@ -253,7 +255,9 @@ static FxResult preview(uint32_t kind, uint32_t reserved) {
 static void tick(unsigned n) { while (n--) fx_z63_module_services_tick(); }
 
 int main(void) {
+#if !defined(_WIN32)
     alarm(5); /* a lock that spins forever fails here */
+#endif
     for (uint32_t i = 0; i < sizeof(test_wav_a); ++i) test_wav_a[i] = (uint8_t)(i + 0x11u);
     for (uint32_t i = 0; i < sizeof(test_wav_b); ++i) test_wav_b[i] = (uint8_t)(i + 0x55u);
 

@@ -218,6 +218,7 @@ int fx_port_nvm_guard_active(void);
 
         driver_c = r"""
 #include "port_common.h"
+#include "fenestra_core_runtime.h"
 #include "fenestra_nvm_guard.h"
 #include "fenestra_nvm_virtual.h"
 #include "fenestra_memory.h"
@@ -237,6 +238,7 @@ extern uint32_t fx_card_port_nvm_read_block_post(uint32_t block_id, void *buf, u
 
 volatile uint32_t drv_guard_active = 1u;
 int fx_port_nvm_guard_active(void) { return (int)drv_guard_active; }
+const FxPortServicesV3 *fx_core_services(void) { return 0; }
 static FxNvmVirtualStore drv_nvm_store;
 FxNvmVirtualStore *fx_core_nvm_store(void) { return &drv_nvm_store; }
 
