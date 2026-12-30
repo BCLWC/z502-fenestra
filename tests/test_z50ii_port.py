@@ -77,7 +77,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             'CARD_CLOSE': 0x402e2cc0,
             'CARD_READ': 0x402e2d60,
             'CARD_WRITE': 0x402e2dcc,
-            'CARD_UNLINK': 0x402e2fbc,
+            'CARD_UNLINK': 0x402e5d2c,
             'CARD_DIR_OPEN': 0x402e5f4c,
             'CARD_DIR_NEXT': 0x402e5ffc,
             'CARD_DIR_CLOSE': 0x402e604c,
@@ -114,8 +114,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 3 + 6 + 6 + 4 + 1)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 82)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 11 + 8 + 2 + 3 + 6 + 6 + 4 + 1 + 1)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 83)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -134,7 +134,8 @@ class Z50IIPortContractTests(unittest.TestCase):
             if row['symbol'].startswith(('fx_z63_grid_', 'fx_z63_orientation_', 'fx_z63_highlight_',
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
                                          'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_',
-                                         'fx_z502_batt_', 'fx_z502_theme_', 'fx_z502_gyro_', 'fx_z502_photo_')):
+                                         'fx_z502_batt_', 'fx_z502_theme_', 'fx_z502_gyro_', 'fx_z502_photo_',
+                                         'fx_z502_iso_double_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -631,7 +632,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 82)
+        self.assertEqual(len(routes), 83)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -809,8 +810,13 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[21]['binding'], 'camera.video.rec_beep')
         self.assertEqual(slots[21]['status'], 'active')
         self.assertEqual(slots[22]['binding'], 'camera.imenu.row')
+        self.assertEqual(slots[23]['binding'], 'camera.motion.gyro')
+        self.assertEqual(slots[24]['binding'], 'camera.system.shutter_count')
+        self.assertEqual(slots[24]['status'], 'active')
+        self.assertEqual(slots[25]['binding'], 'camera.exposure.iso_double')
+        self.assertEqual(slots[25]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 82)
+        self.assertEqual(len(assembled['routes']), 83)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
@@ -1054,6 +1060,236 @@ class Z50IIPortContractTests(unittest.TestCase):
         sig = inspect.signature(bcf.build_port)
         self.assertIn('boot_report', sig.parameters)
         self.assertIs(sig.parameters['boot_report'].default, False)
+
+    def test_shutter_count_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_shutter_count_defines(spec)
+        self.assertIn('Z502_SHUTTER_MECH_ADDR=UINT64_C(0xa03e79484)', defines)
+        self.assertIn('Z502_SHUTTER_TOTAL_ADDR=UINT64_C(0xa03e79488)', defines)
+        # Negative contract check: non-adjacent RAM addresses must fail.
+        bad = copy.deepcopy(spec)
+        bad['shutter_count']['total_ram_addr'] = '0xa03e79490'
+        with self.assertRaisesRegex(ValueError, 'invalid shutter_count RAM addresses'):
+            bcf._z50ii_shutter_count_defines(bad)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_shutter_count_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                *(f'-D{d}' for d in defines),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/shutter_count.c'),
+                str(ROOT / 'tests/z50ii_shutter_count_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_shutter_count_host PASS', run.stdout)
+
+    def test_shutter_count_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_shutter_count_defines(spec, data)
+        self.assertEqual(len(defines), 2)
+        # Negative tests: flipping bytes in DataService group/item or capture incrementer must fail.
+        cfg = spec['shutter_count']
+        for key, err_re in (
+            ('group_table_entry', 'DataService group 0x49 mismatch'),
+            ('mech_item_entry', 'mech item mismatch'),
+            ('total_item_entry', 'total item mismatch'),
+            ('get_info_site', 'get_info preimage mismatch'),
+            ('capture_inc_site', 'capture_inc preimage mismatch'),
+        ):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0x01
+            with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, err_re):
+                bcf._z50ii_shutter_count_defines(spec, bytes(bad))
+
+    def test_iso_double_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_iso_double_defines(spec)
+        self.assertIn('Z502_ISO_DBL_SITE=UINT64_C(0x40d33d30)', defines)
+        self.assertIn('Z502_ISO_DBL_OPTIONS_TBL=UINT64_C(0xa02825124)', defines)
+        bad = copy.deepcopy(spec)
+        bad['iso_double']['dequeue_before'] = '0xdeadbeef'
+        with self.assertRaisesRegex(ValueError, 'dequeue_before mismatch'):
+            bcf._z50ii_iso_double_defines(bad)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_iso_double_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                *(f'-D{d}' for d in defines),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/iso_double.c'),
+                str(ROOT / 'tests/z50ii_iso_double_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_iso_double_host PASS', run.stdout)
+
+    def test_iso_double_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_iso_double_defines(spec, data)
+        self.assertEqual(len(defines), 8)
+        cfg = spec['iso_double']
+        for key in ('dequeue_site', 'stock_dequeue', 'stock_get', 'stock_write', 'stock_iso_allowed', 'options_fn'):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0x01
+            with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, f'{key} preimage mismatch'):
+                bcf._z50ii_iso_double_defines(spec, bytes(bad))
+
+    def test_safe_format_direct_prfile2_and_sync_unmount_contract(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is not None:
+            _, data = load('z50ii-c103', fw_path)
+            cf = icf.inspect_card_format('z50ii-c103', data)
+            self.assertEqual(cf['unlink'], 0x402e5d2c)
+            self.assertEqual(cf['sync'], 0x402e58c0)
+            self.assertEqual(cf['unmount'], 0x402e5788)
+            # Verify unlink/sync/unmount lock direct PrFILE2 mutex (0x40d30cdc) and NEVER call IPC 0x402e2aa0.
+            for key in ('unlink', 'sync', 'unmount'):
+                va = cf[key]
+                self.assertTrue(icf._calls_target(data, va, 0x40d30cdc, window=0x40), key)
+                self.assertFalse(icf._calls_target(data, va, 0x402e2aa0, window=0x48), key)
+            # Negative check: corrupting unlink preimage must fail.
+            bad = bytearray(data)
+            bad[cf['unlink'] - BASE] ^= 0x01
+            with self.assertRaises(ValueError):
+                icf.inspect_card_format('z50ii-c103', bytes(bad))
+
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('No host C compiler available')
+        # Verify exFAT LFN-first preference over synthetic truncated 8.3 SFN,
+        # and FAT32 CJK LFN fallback to ~1 SFN.
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char g_unlinked[4][256];
+static int g_unlink_n = 0;
+static int g_dir_idx = 0;
+
+static void *t_alloc(uint32_t n, uint32_t f) { (void)f; return malloc(n); }
+static void t_free(void *p) { free(p); }
+static uint32_t t_dir_open(const char *p, int32_t *fd) {
+    if (strcmp(p, "A:\\FENESTRA") == 0) { *fd = 1; return 0u; }
+    if (strcmp(p, "A:\\DCIM") == 0) { *fd = 2; g_dir_idx = 0; return 0u; }
+    return 0x80000010u;
+}
+static uint32_t t_dir_next(int32_t fd, void *e) {
+    uint8_t *raw = (uint8_t *)e;
+    memset(raw, 0, 0x220u);
+    if (fd != 2 || g_unlink_n >= 2) return 0x80000030u;
+    if (g_dir_idx == 0) {
+        /* exFAT >=13-char entry: fake truncated SFN "DSC_0001.GCS" + real LFN "DSC_0001.GCSV" */
+        memcpy(raw, "DSC_0001.GCS", 12u);
+        const char *lfn = "DSC_0001.GCSV";
+        for (size_t i = 0; lfn[i]; ++i) raw[14u + i * 2u] = (uint8_t)lfn[i];
+        raw[0x20e] = 0x20u;
+        ++g_dir_idx;
+        return 0u;
+    }
+    if (g_dir_idx == 1) {
+        /* FAT32 CJK LFN (>0xFF) + real ASCII ~1 SFN: must fall back to SFN */
+        memcpy(raw, "TEST~1.JPG", 10u);
+        raw[14u] = 0x2du; raw[15u] = 0x4eu; /* U+4E2D */
+        raw[0x20e] = 0x20u;
+        ++g_dir_idx;
+        return 0u;
+    }
+    return 0x80000030u;
+}
+static uint32_t t_dir_close(int32_t fd) { (void)fd; return 0u; }
+static uint32_t t_unlink(const char *p) {
+    if (g_unlink_n < 4) strncpy(g_unlinked[g_unlink_n], p, 255u);
+    ++g_unlink_n;
+    return 0u;
+}
+static uint32_t t_rmdir(const char *p) { (void)p; return 0u; }
+static uint32_t t_mkdir(const char *p) { (void)p; return 0u; }
+static uint32_t t_setattr(const char *p, uint32_t a) { (void)p; (void)a; return 0u; }
+int fx_port_safe_format_enabled(void) { return 1; }
+char fx_port_active_drive(void) { return 'A'; }
+
+#include "port_safe_format_glue.c"
+
+int main(void) {
+    uint32_t st = 0xdeadbeefu;
+    assert(fx_card_port_safe_format("A:", &st) == 1);
+    assert(st == 0u);
+    assert(g_unlink_n == 2);
+    assert(strcmp(g_unlinked[0], "A:\\DCIM\\DSC_0001.GCSV") == 0);
+    assert(strcmp(g_unlinked[1], "A:\\DCIM\\TEST~1.JPG") == 0);
+    printf("z50ii_safe_format_exfat_lfn PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / 'card_port_generated_data.h').write_text(
+                '#define FX_PORT_SF_ALLOC t_alloc\n'
+                '#define FX_PORT_SF_RELEASE t_free\n'
+                '#define FX_PORT_SF_DIR_OPEN t_dir_open\n'
+                '#define FX_PORT_SF_DIR_NEXT t_dir_next\n'
+                '#define FX_PORT_SF_DIR_CLOSE t_dir_close\n'
+                '#define FX_PORT_SF_UNLINK t_unlink\n'
+                '#define FX_PORT_SF_RMDIR t_rmdir\n'
+                '#define FX_PORT_SF_MKDIR t_mkdir\n'
+                '#define FX_PORT_SF_SETATTR t_setattr\n'
+                '#define FX_PORT_SF_MEDIA_DIRS { "A:\\\\DCIM", "A:\\\\MISC" }\n'
+                "#define FX_PORT_SF_BOOT_DRIVE 'A'\n",
+                encoding='ascii',
+            )
+            (td_path / 'fenestra_port_card_shim.h').write_text(
+                'extern char fx_port_active_drive(void);\n',
+                encoding='ascii',
+            )
+            src = td_path / 'sf_test.c'
+            exe = td_path / 'sf_test'
+            src.write_text(harness, encoding='utf-8')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-I', str(td_path),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/common'),
+                str(ROOT / 'src/card_safe_format.c'),
+                str(ROOT / 'src/memory.c'),
+                str(src), '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_safe_format_exfat_lfn PASS', run.stdout)
 
 
 if __name__ == '__main__':

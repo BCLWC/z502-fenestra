@@ -1527,6 +1527,111 @@ def _z50ii_gyro_defines(spec, original=None):
     ]
 
 
+def _z50ii_shutter_count_defines(spec, original=None):
+    """Verify read-only DataService group 0x49 shutter counters (0x4904 mech, 0x4905 total)."""
+    cfg = spec['shutter_count']
+    expected_keys = {
+        'group_table_entry', 'mech_item_entry', 'total_item_entry',
+        'mech_ram_addr', 'total_ram_addr',
+        'get_info_site', 'get_info_sig', 'capture_inc_site', 'capture_inc_sig',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid shutter_count profile keys')
+    group_entry = int(str(cfg['group_table_entry']), 0)
+    mech_entry = int(str(cfg['mech_item_entry']), 0)
+    total_entry = int(str(cfg['total_item_entry']), 0)
+    mech_ram = int(str(cfg['mech_ram_addr']), 0)
+    total_ram = int(str(cfg['total_ram_addr']), 0)
+    get_site = int(str(cfg['get_info_site']), 0)
+    inc_site = int(str(cfg['capture_inc_site']), 0)
+    get_sig = bytes.fromhex(str(cfg['get_info_sig']))
+    inc_sig = bytes.fromhex(str(cfg['capture_inc_sig']))
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if not (lo <= mech_ram <= hi - 8) or total_ram != mech_ram + 4 or (mech_ram % 4) != 0:
+        raise ValueError(f'invalid shutter_count RAM addresses: mech={mech_ram:#x}, total={total_ram:#x}')
+    if total_entry != mech_entry + 0x18 or len(get_sig) != 16 or len(inc_sig) != 32:
+        raise ValueError('invalid shutter_count table/signature specification')
+    if original is not None:
+        g_off = group_entry - BASE
+        valid = int.from_bytes(original[g_off:g_off + 4], 'little')
+        base_idx, count = struct.unpack_from('<HH', original, g_off + 0x18)
+        if valid != 52 or base_idx != 3968 or count != 16:
+            raise ValueError(f'shutter_count DataService group 0x49 mismatch at {group_entry:#x}')
+        for label, entry_va, want_ram in (('mech', mech_entry, mech_ram), ('total', total_entry, total_ram)):
+            typ, size, ram = struct.unpack_from('<IIQ', original, entry_va - BASE)
+            if typ != 3 or size != 4 or ram != want_ram:
+                raise ValueError(
+                    f'shutter_count {label} item mismatch at {entry_va:#x}: '
+                    f'type={typ}, size={size}, ram={ram:#x} (want 3, 4, {want_ram:#x})'
+                )
+        for label, site, want in (('get_info', get_site, get_sig), ('capture_inc', inc_site, inc_sig)):
+            got = original[site - BASE:site - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'shutter_count {label} preimage mismatch at {site:#x}')
+    return [
+        f'Z502_SHUTTER_MECH_ADDR=UINT64_C({mech_ram:#x})',
+        f'Z502_SHUTTER_TOTAL_ADDR=UINT64_C({total_ram:#x})',
+    ]
+
+
+def _z50ii_iso_double_defines(spec, original=None):
+    """Verify Z50II Slot 25 ISO double-press Auto ISO hook and stock symbols."""
+    cfg = spec['iso_double']
+    expected_keys = {
+        'dequeue_site', 'dequeue_before', 'dequeue_sig',
+        'stock_dequeue', 'stock_dequeue_sig',
+        'stock_get', 'stock_get_sig',
+        'stock_write', 'stock_write_sig',
+        'stock_iso_allowed', 'stock_iso_allowed_sig',
+        'options_fn', 'options_fn_sig',
+        'options_table', 'shooting_screen',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid iso_double profile keys')
+    site = int(str(cfg['dequeue_site']), 0)
+    before = int(str(cfg['dequeue_before']), 0)
+    stock_deq = int(str(cfg['stock_dequeue']), 0)
+    stock_get = int(str(cfg['stock_get']), 0)
+    stock_write = int(str(cfg['stock_write']), 0)
+    stock_allow = int(str(cfg['stock_iso_allowed']), 0)
+    options_fn = int(str(cfg['options_fn']), 0)
+    options_tbl = int(str(cfg['options_table']), 0)
+    screen_addr = int(str(cfg['shooting_screen']), 0)
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if not (lo <= options_tbl <= hi - 32) or (options_tbl % 4) != 0:
+        raise ValueError(f'invalid iso_double options_table {options_tbl:#x}')
+    if not (lo <= screen_addr < hi):
+        raise ValueError(f'invalid iso_double shooting_screen {screen_addr:#x}')
+    sigs = (
+        ('dequeue_site', site, bytes.fromhex(str(cfg['dequeue_sig']))),
+        ('stock_dequeue', stock_deq, bytes.fromhex(str(cfg['stock_dequeue_sig']))),
+        ('stock_get', stock_get, bytes.fromhex(str(cfg['stock_get_sig']))),
+        ('stock_write', stock_write, bytes.fromhex(str(cfg['stock_write_sig']))),
+        ('stock_iso_allowed', stock_allow, bytes.fromhex(str(cfg['stock_iso_allowed_sig']))),
+        ('options_fn', options_fn, bytes.fromhex(str(cfg['options_fn_sig']))),
+    )
+    for label, addr, sig in sigs:
+        if (addr % 4) != 0 or len(sig) < 8 or (len(sig) % 4) != 0:
+            raise ValueError(f'invalid iso_double signature spec for {label}')
+    if int.from_bytes(sigs[0][2][:4], 'little') != before:
+        raise ValueError('iso_double dequeue_before mismatch with dequeue_sig')
+    if original is not None:
+        for label, addr, want in sigs:
+            got = original[addr - BASE:addr - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'iso_double {label} preimage mismatch at {addr:#x}')
+    return [
+        f'Z502_ISO_DBL_SITE=UINT64_C({site:#x})',
+        f'Z502_ISO_DBL_BEFORE=UINT32_C({before:#x})',
+        f'Z502_ISO_DBL_STOCK_DEQ=UINT64_C({stock_deq:#x})',
+        f'Z502_ISO_DBL_STOCK_GET=UINT64_C({stock_get:#x})',
+        f'Z502_ISO_DBL_STOCK_WRITE=UINT64_C({stock_write:#x})',
+        f'Z502_ISO_DBL_STOCK_ALLOW=UINT64_C({stock_allow:#x})',
+        f'Z502_ISO_DBL_OPTIONS_TBL=UINT64_C({options_tbl:#x})',
+        f'Z502_ISO_DBL_SCREEN=UINT64_C({screen_addr:#x})',
+    ]
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1558,6 +1663,8 @@ def _load_module_service_routes(target, original):
         _z50ii_imenu_row_defines(spec, original)
         _z50ii_battery_hud_defines(spec, original)
         _z50ii_gyro_defines(spec, original)
+        _z50ii_shutter_count_defines(spec, original)
+        _z50ii_iso_double_defines(spec, original)
     return out
 
 
@@ -1638,10 +1745,12 @@ def _write_card_port_data_header(out, plan, info, *, application_identity=None):
         f'#define FX_PORT_SF_DIR_OPEN UINT64_C({port_cfg["CARD_DIR_OPEN"]:#x})',
         f'#define FX_PORT_SF_DIR_NEXT UINT64_C({port_cfg["CARD_DIR_NEXT"]:#x})',
         f'#define FX_PORT_SF_DIR_CLOSE UINT64_C({port_cfg["CARD_DIR_CLOSE"]:#x})',
-        f'#define FX_PORT_SF_UNLINK UINT64_C({port_cfg["CARD_UNLINK"]:#x})',
+        f'#define FX_PORT_SF_UNLINK UINT64_C({card_fmt.get("unlink", port_cfg["CARD_UNLINK"]):#x})',
         f'#define FX_PORT_SF_RMDIR UINT64_C({card_fmt["rmdir"]:#x})',
         f'#define FX_PORT_SF_MKDIR UINT64_C({card_fmt["mkdir"]:#x})',
         f'#define FX_PORT_SF_SETATTR UINT64_C({card_fmt["setattr"]:#x})',
+        f'#define FX_PORT_SF_SYNC UINT64_C({card_fmt.get("sync", 0):#x})',
+        f'#define FX_PORT_SF_UNMOUNT UINT64_C({card_fmt.get("unmount", 0):#x})',
         f'#define FX_PORT_SF_MEDIA_DIRS {{{media_literals}}}',
         f"#define FX_PORT_SF_BOOT_DRIVE '{boot_drive}'",
         f'#define FX_PORT_NVM_MASKS {{{nvm_masks}}}',
@@ -1806,6 +1915,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_imenu_row_defines(spec, original))
         port_defines.extend(_z50ii_battery_hud_defines(spec, original))
         port_defines.extend(_z50ii_gyro_defines(spec, original))
+        port_defines.extend(_z50ii_shutter_count_defines(spec, original))
+        port_defines.extend(_z50ii_iso_double_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -1958,6 +2069,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/gyro_z50ii.c',
         'src/platform/z63_c201/module_services/gyro_cal.c',
         'src/platform/z63_c201/module_services/gyro_embed.c',
+        'src/platform/z63_c201/module_services/shutter_count.c',
+        'src/platform/z63_c201/module_services/iso_double.c',
         'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
         'src/platform/z50ii_c103/z50ii_photo_finish.c',
         'src/platform/z63_c201/module_services/core/photo_finish.c',

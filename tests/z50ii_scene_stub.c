@@ -7,4 +7,6 @@ void fx_z502_imenu_row_tick(void) {}
 const FxZ63ModuleService fx_z502_gyro_service = {0};
 void fx_z502_gyro_tick(void);
 void fx_z502_gyro_tick(void) {}
+const FxZ63ModuleService fx_z502_shutter_count_service = {0};
+const FxZ63ModuleService fx_z502_iso_double_service = {0};
 void fx_z63_display_scene_stop_all(void) {}

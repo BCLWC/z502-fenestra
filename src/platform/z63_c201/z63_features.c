@@ -83,6 +83,8 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
         {"camera.video.rec_beep", 2u, FX_Z502_MS_REC_BEEP},
         {"camera.imenu.row", 1u, FX_Z502_MS_IMENU_ROW},
         {"camera.motion.gyro", 1u, FX_Z502_MS_GYRO},
+        {"camera.system.shutter_count", 1u, FX_Z502_MS_SHUTTER_COUNT},
+        {"camera.exposure.iso_double", 1u, FX_Z502_MS_ISO_DOUBLE},
 #else
         {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
 #endif
@@ -165,7 +167,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 25u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 32u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }

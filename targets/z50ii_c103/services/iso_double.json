@@ -1,0 +1,32 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "iso_double",
+  "routes": [
+    {
+      "site": "0x40d33d30",
+      "before": "0x9400753e",
+      "link": true,
+      "symbol": "fx_z502_iso_double_dequeue"
+    }
+  ],
+  "section": {
+    "iso_double": {
+      "dequeue_site": "0x40d33d30",
+      "dequeue_before": "0x9400753e",
+      "dequeue_sig": "3e7500941f080071e0590054e14b40b9",
+      "stock_dequeue": "0x40d51228",
+      "stock_dequeue_sig": "fe0f1ff8085d93d24850a0f24801c0f2",
+      "stock_get": "0x40d54a3c",
+      "stock_get_sig": "01fc94d2e152a8f20100c0f20100e0f2",
+      "stock_write": "0x40d549e4",
+      "stock_write_sig": "f1590d14c75a0d14",
+      "stock_iso_allowed": "0x40d4f7a0",
+      "stock_iso_allowed_sig": "08dc9ed2a866a0f24801c0f20800e0f2",
+      "options_fn": "0x40d507fc",
+      "options_fn_sig": "600000b4e8031f32080000b980248ad2",
+      "options_table": "0xa02825124",
+      "shooting_screen": "0xa03400044"
+    }
+  }
+}

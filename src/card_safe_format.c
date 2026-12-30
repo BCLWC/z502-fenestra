@@ -84,14 +84,44 @@ static int is_slot0_drive(const char *drive, char boot_drive) {
 }
 
 static int extract_entry_name(const uint8_t raw[0x220], char out[FX_SAFE_FORMAT_NAME_MAX]) {
-    /* 1. Prefer valid 8.3 SFN when present (deletes arbitrary FAT32 CJK/emoji/long names). */
+    /* 1. Prefer UTF-16LE LFN (up to 255 code units at raw[14..524)) when all
+     * code units are narrow PrFILE2-safe (0x20..0xFF, excluding DEL and slashes).
+     * On Nikon exFAT (Z50II C1.03 0x408b9de0 -> 0x408cb770), dir_next synthesizes
+     * a truncated non-existent 8.3 string in raw[0..12] for >=13-char filenames
+     * (e.g. DSC_0001.GCSV -> DSC_0001.GCS, ._DSC_0001.JPG -> ._DSC_00.JPG), so
+     * decoding LFN first avoids ENOENT on exFAT while preserving exact names. */
+    size_t u16_len = 0u;
+    int lfn_ok = 1;
+    while (u16_len < 255u) {
+        uint16_t ch = (uint16_t)((uint16_t)raw[14u + u16_len * 2u] |
+                                 ((uint16_t)raw[15u + u16_len * 2u] << 8u));
+        if (!ch) break;
+        if (ch < 0x20u || ch == 0x7fu || ch == '\\' || ch == '/' || ch > 0xffu) {
+            lfn_ok = 0;
+            break;
+        }
+        ++u16_len;
+    }
+    if (lfn_ok && u16_len > 0u) {
+        uint16_t tail = (uint16_t)((uint16_t)raw[14u + u16_len * 2u] |
+                                   ((uint16_t)raw[15u + u16_len * 2u] << 8u));
+        if (tail == 0u) {
+            for (size_t i = 0u; i < u16_len; ++i) {
+                out[i] = (char)raw[14u + i * 2u];
+            }
+            out[u16_len] = '\0';
+            return 1;
+        }
+    }
+    /* 2. Fall back to valid ASCII 8.3 SFN when LFN is absent or contains >0xFF
+     * code units (deletes arbitrary FAT32 CJK/emoji/long names via ~1 SFN). */
     if (raw[0] != 0u) {
         size_t n = 0u;
         int sfn_ok = 1;
         while (n < 12u && raw[n]) {
             uint8_t c = raw[n];
-            /* Keep SFN strictly ASCII so OEM codepage bytes (>=0x80) fall back
-             * to the unambiguous Unicode UTF-16LE LFN at raw[14..524). */
+            /* Keep SFN strictly ASCII so OEM codepage bytes (>=0x80) never
+             * mis-decode. */
             if (c < 0x20u || c >= 0x7fu || c == '\\' || c == '/') {
                 sfn_ok = 0;
                 break;
@@ -103,28 +133,7 @@ static int extract_entry_name(const uint8_t raw[0x220], char out[FX_SAFE_FORMAT_
             return 1;
         }
     }
-    /* 2. Decode UTF-16LE LFN (up to 255 code units at raw[14..524)).
-     * On Nikon PrFILE2 (SL-03 disassembly, narrow API), unlink/rmdir zero-extend
-     * bytes 0x80..0xFF as Latin-1 (U+0080..U+00FF); emit single-byte Latin-1
-     * when all code units <= 0xFF and fail closed (return 0) on any > 0xFF code
-     * unit (including CJK/emoji/surrogates) until a wide PrFILE2 API is bound. */
-    size_t u16_len = 0u;
-    while (u16_len < 255u) {
-        uint16_t ch = (uint16_t)((uint16_t)raw[14u + u16_len * 2u] |
-                                 ((uint16_t)raw[15u + u16_len * 2u] << 8u));
-        if (!ch) break;
-        if (ch < 0x20u || ch == 0x7fu || ch == '\\' || ch == '/' || ch > 0xffu) return 0;
-        ++u16_len;
-    }
-    if (!u16_len) return 0;
-    uint16_t tail = (uint16_t)((uint16_t)raw[14u + u16_len * 2u] |
-                               ((uint16_t)raw[15u + u16_len * 2u] << 8u));
-    if (tail != 0u) return 0;
-    for (size_t i = 0u; i < u16_len; ++i) {
-        out[i] = (char)raw[14u + i * 2u];
-    }
-    out[u16_len] = '\0';
-    return 1;
+    return 0;
 }
 
 static int join_path(char out[FX_SAFE_FORMAT_PATH_MAX], const char *dir, const char *name) {

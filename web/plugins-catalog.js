@@ -103,6 +103,42 @@
       cfg: "BATTERY.CFG"
     },
     {
+      id: "shutrcnt",
+      name: "shutter_count",
+      category: "system",
+      status: "tested",
+      recommended: true,
+      titleZh: "快门次数实时查询（总/机）",
+      titleEn: "Shutter Release Count (Total / Mech)",
+      descZh: "在系统菜单实时读取总快门次数（EXIF 0x00A7 同源）与机械快门次数，每 2 秒自动更新，零固件 Hook、零额外内存。",
+      descEn: "Read live total (EXIF 0x00A7) and mechanical shutter release counts in the System menu with zero firmware hooks.",
+      cfg: "SHUTRCNT.CFG"
+    },
+    {
+      id: "photofx",
+      name: "photofx",
+      category: "photo",
+      status: "tested",
+      recommended: false,
+      titleZh: "照片特效 PhotoFX（Zf 颗粒/黑柔 HDF/日期）",
+      titleEn: "PhotoFX (Zf Film Grain / Black Mist & HDF / Date)",
+      descZh: "机内直出 JPEG 后期特效 v0.3.0：真尼康 Zf 银盐扭曲环面颗粒（3 大小 × 6 强度）、纯 Y 32 行极速 16×16 黑柔/HDF 高光柔焦、姿态感知实时 RTC 石英日期水印。",
+      descEn: "In-camera JPEG finishing v0.3.0: Nikon Zf twisted-torus silver-halide grain (3 sizes x 6 levels), fast Y-only 16x16 Black Mist / HDF highlight diffusion, and posture-aware RTC quartz date stamp.",
+      cfg: "PHOTOFX.CFG"
+    },
+    {
+      id: "isoauto",
+      name: "iso_double",
+      category: "photo",
+      status: "tested",
+      recommended: true,
+      titleZh: "双击 ISO 切换自动 ISO",
+      titleEn: "Double-Press ISO for Auto ISO",
+      descZh: "在拍摄取景界面快速双击机身 ISO 按键，一键开关自动 ISO（支持照片 P/S/A/M 与视频 M 档；长按或配合拨盘保持原厂逻辑）。",
+      descEn: "Quickly double-press the body ISO button on the shooting screen to toggle Auto ISO on/off (Photo P/S/A/M and Movie M; holding ISO + dial stays stock).",
+      cfg: "ISOAUTO.CFG"
+    },
+    {
       id: "uitheme",
       name: "ui_theme",
       category: "system",
@@ -274,6 +310,8 @@
     hilight:  { sessionKb: 192, serviceKb: 0 },
     orient:   { sessionKb: 192, serviceKb: 0 },
     battery:  { sessionKb: 192, serviceKb: 0 },
+    shutrcnt: { sessionKb: 192, serviceKb: 0 },   // zero-hook read-only DataService counters
+    photofx:  { sessionKb: 640, serviceKb: 0 },   // 486 KiB EL0 image (Zf 512x256 torus + 16x16 u8 grid + 32-row Y strip)
     uitheme:  { sessionKb: 192, serviceKb: 120 }, // palette + icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
     afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging

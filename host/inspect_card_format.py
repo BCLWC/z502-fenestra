@@ -34,7 +34,7 @@ def inspect_card_format(target: str, original: bytes) -> dict:
     if target not in SPECS:
         raise ValueError(f'no safe-format spec for target {target!r}')
     spec = dict(SPECS[target])
-    checks = (
+    checks = [
         ('format_site', 'format_before', 4),
         ('format_site', 'format_sig', 16),
         ('format_mbr_site', 'format_mbr_before', 4),
@@ -42,7 +42,10 @@ def inspect_card_format(target: str, original: bytes) -> dict:
         ('mkdir', 'mkdir_before', 16),
         ('rmdir', 'rmdir_before', 16),
         ('setattr', 'setattr_before', 16),
-    )
+    ]
+    for opt_key in ('unlink', 'sync', 'unmount'):
+        if opt_key in spec:
+            checks.append((opt_key, f'{opt_key}_before', 16))
     for addr_key, hex_key, size in checks:
         addr = spec[addr_key]
         want = bytes.fromhex(spec[hex_key])
@@ -52,6 +55,19 @@ def inspect_card_format(target: str, original: bytes) -> dict:
                 f'{target} safe-format preimage mismatch at {addr_key} ({addr:#x}): '
                 f'got {got.hex()}, expected {want.hex()}'
             )
+    for opt_key in ('unlink', 'sync', 'unmount'):
+        if opt_key in spec:
+            addr = spec[opt_key]
+            prev_word = struct.unpack_from('<I', original, addr - 4 - BASE)[0]
+            if prev_word != 0xD65F03C0:
+                raise ValueError(
+                    f'{target} {opt_key} ({addr:#x}) is not preceded by RET (got {prev_word:#010x})'
+                )
+            first_word = struct.unpack_from('<I', original, addr - BASE)[0]
+            if first_word == 0xD10503FF:  # sub sp, sp, #0x140 (File Service IPC client wrapper)
+                raise ValueError(
+                    f'{target} {opt_key} ({addr:#x}) points to an IPC client wrapper, not direct PrFILE2'
+                )
     resolve = spec['drive_resolve']
     for addr_key in ('format_site', 'format_mbr_site'):
         if not _calls_target(original, spec[addr_key], resolve):

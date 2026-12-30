@@ -207,6 +207,24 @@
       "header": "port_gyro.h",
       "status": "active",
       "spec": "targets/z50ii_c103/services/gyro.json"
+    },
+    {
+      "slot": 24,
+      "binding": "camera.system.shutter_count",
+      "version": 1,
+      "symbol": "fx_z502_shutter_count_service",
+      "header": "port_shutter_count.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/shutter_count.json"
+    },
+    {
+      "slot": 25,
+      "binding": "camera.exposure.iso_double",
+      "version": 1,
+      "symbol": "fx_z502_iso_double_service",
+      "header": "port_iso_double.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/iso_double.json"
     }
   ]
 }
