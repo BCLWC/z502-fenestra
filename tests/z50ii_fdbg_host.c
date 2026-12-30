@@ -287,7 +287,7 @@ static void seed(VCtx *v, const char *path, const uint8_t *data, uint32_t n) {
 }
 
 int main(void) {
-    VCtx v;
+    static VCtx v;
     memset(&v, 0, sizeof(v));
     v.open_fd = -1;
     v.open_idx = -1;

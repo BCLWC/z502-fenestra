@@ -1078,7 +1078,7 @@ class WslSanitizerTests(unittest.TestCase):
             mut2 = folder / 'nvm_virtual_mut2.c'
             old_le = 'static void lock_enter(FxNvmVirtualStore *s) {\n    while (atomic_exchange_explicit(&s->lock, 1u, memory_order_acquire))\n        lock_wait();\n}'
             self.assertIn(old_le, vtxt)
-            mut2.write_text(vtxt.replace(old_le, 'static void lock_enter(FxNvmVirtualStore *s) { (void)s; }', 1),
+            mut2.write_text(vtxt.replace(old_le, 'static void lock_enter(FxNvmVirtualStore *s) { (void)s; (void)lock_wait; }', 1),
                             encoding='utf-8', newline='\n')
             rm2 = _compile_run_wsl(folder, 'nvm_mut2', [mut2, *srcs[1:]], harness, 'tsan')
             self.assertNotEqual(rm2.returncode, 0, 'NVM unlocked-cache mutant unexpectedly passed TSan!')
