@@ -7,6 +7,7 @@
 #include "lut_live.h"
 #include "lut_log.h"
 #include "module_memory.h"
+#include "boot_report.h"
 
 /* params + 8 of the encoder points at this. All DMA addresses. */
 typedef struct {
@@ -80,6 +81,15 @@ static uint32_t clock_ms(void)
     return rate ? (uint32_t)(fw_ticks() / rate) : 0u;
 }
 
+/* the photos in the encoder, and when the last one was done, for others that keep away from the card meanwhile */
+static _Atomic uint32_t photos, photo_at;
+uint32_t fx_z502_photo_ms(void)
+{
+    if (atomic_load(&photos)) return 1u;
+    const uint32_t at = atomic_load(&photo_at), ago = clock_ms() - at;
+    return !at ? 0u : ago ? ago : 1u;
+}
+
 typedef struct { uint32_t site, stock; } Place;
 static uint32_t routed(const Place *p, uint32_t n)
 {
@@ -144,6 +154,12 @@ static uint32_t path_of(uint32_t caller)
     return COLOR_LUT_PATH_OTHER;
 }
 
+static uint32_t coloured(uint32_t result)
+{
+    fx_z502_boot_report_photo(result == COLOR_LUT_SKIP_LOCKED ? PHOTO_LOCKED : PHOTO_COLOURED);
+    return result;
+}
+
 /* The same, with a clock. What the log says about the picture is only read. */
 static uint64_t logged(uint32_t engine, void *params, uint32_t path, int has)
 {
@@ -154,7 +170,7 @@ static uint64_t logged(uint32_t engine, void *params, uint32_t path, int has)
     if (source(params, &s)) { e.size = size_of(&s); e.format = format_of(&s); e.buffer = (uint32_t)s.y; }
     e.mode = has ? COLOR_LUT_MODE_GRADE : fx_color_lut_wanted() ? COLOR_LUT_MODE_TABLE : fx_lut_grade_now() ? COLOR_LUT_MODE_GRADE : COLOR_LUT_MODE_OFF;
     uint32_t from = fx_color_lut_us();
-    e.result = (uint8_t)(e.mode == COLOR_LUT_MODE_TABLE ? picture(params) : COLOR_LUT_RESULT_PLAIN);
+    e.result = (uint8_t)(e.mode == COLOR_LUT_MODE_TABLE ? coloured(picture(params)) : COLOR_LUT_RESULT_PLAIN);
     uint32_t to = fx_color_lut_us();
     if (e.mode == COLOR_LUT_MODE_TABLE) e.lut_us = to - from;
     from = to;
@@ -175,9 +191,15 @@ uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t 
     const uint32_t path = path_of(CALLER());
     const uint64_t photo = path == COLOR_LUT_PATH_OTHER ? 0u : path == COLOR_LUT_PATH_MEDIUM || path == COLOR_LUT_PATH_SMALL ? x21 : x19;
     const int log = fx_lut_log_on(), has = (log || fx_color_lut_wanted()) && fx_lut_grade_has(photo);
-    if (log) return logged(engine, params, path, has);
-    if (!has && fx_color_lut_wanted()) (void)picture(params);
-    return encode(engine, params);
+    atomic_fetch_add(&photos, 1u);
+    fx_z502_boot_report_photo(PHOTO_IN);
+    if (!log && !has && fx_color_lut_wanted()) (void)coloured(picture(params));
+    const uint64_t r = log ? logged(engine, params, path, has) : encode(engine, params);
+    const uint32_t done = clock_ms();
+    atomic_store(&photo_at, done ? done : 1u);
+    atomic_fetch_sub(&photos, 1u);
+    fx_z502_boot_report_photo(PHOTO_OUT);
+    return r;
 }
 
 /* Takes the place of the encoder at the routes of color_lut.json. */

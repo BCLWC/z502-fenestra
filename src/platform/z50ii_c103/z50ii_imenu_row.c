@@ -2,7 +2,10 @@
  *
  * Tasks: the firmware's application task (keys, and its drawing of the i menu), its display task (a layer buffer is
  * shown), the Port's worker (tick) and the module's (call). The first never waits, the second at most a
- * few milliseconds. Whoever finds the lock taken leaves the picture to the next tick. Without a list, and in every other menu, all calls go straight to the firmware. */
+ * few milliseconds. Whoever finds the lock taken leaves the picture to the next tick. Without a list, and in every other menu, all calls go straight to the firmware.
+ *
+ * The Picture Control button works on the same items if the module asks for it, on the shooting screen of photos only:
+ * a press is the next item, a long one is item 0 and back. The row then shows for a moment what is chosen. */
 #include "fenestra_platform.h"
 #include "fenestra_services.h"
 #include "fenestra_memory.h"
@@ -17,6 +20,11 @@
 enum { BUFFERS = 6u, SETTLE_MS = 150u, DOTS_MS = 400u, OLD = 2u, SPINS = 200000u, WAIT_MS = 4u /* one drawing */ };
 enum { KEY_RIGHT = 2u, KEY_LEFT, KEY_UP, KEY_DOWN, KEY_UP_RIGHT, KEY_UP_LEFT, KEY_DOWN_RIGHT, KEY_DOWN_LEFT,
        KEY_OK = 0x1cu, SUB_RIGHT = 0x36u, SUB_LEFT, SUB_UP, SUB_DOWN, DIAL_FIRST = 0x48u, DIAL_LAST = 0x4bu };
+/* The Picture Control button in the second word of keys, and the shutter button (pressed fully, all three of them) in the
+ * first. A word of an event: now, before, changed, pressed, released. */
+enum { KEY_PICTURE = 0x800u, KEYS_RELEASE = 0x54u, EVENT_WORDS = 5u, EVENT_FIRST = 2u, EVENT_SECOND = 7u,
+       HOLD_MS = 600u, POP_MS = 1800u };
+enum { UP, DOWN, DONE };                        /* DONE: down, and nothing more happens until it is up */
 /* what the firmware's own key functions give back: draw again; and pass the key on, for its sound */
 enum { DRAW = 0x100u, DRAW_AND_KEY = 0x101u, COLUMNS = 6u, CELLS = 12u };
 
@@ -25,6 +33,8 @@ static char names[FX_IMENU_ROW_MAX][FX_IMENU_ROW_NAME], label[FX_IMENU_ROW_LABEL
 static uint32_t loading_list;                                                           /* items so far, under the lock */
 static _Atomic uint32_t lock, total, item, last_on, focus, busy, entered, wanted, steps;
 static _Atomic uint64_t stepped, busy_since;        /* ticks: the last change of the item; 0: not busy */
+static _Atomic uint32_t button_used, button;        /* the module wants the button; UP, DOWN or DONE */
+static _Atomic uint64_t button_at, popped;          /* ticks: when it went down; when it last chose something, 0: never */
 
 static struct { DsLayer layer; RowScene scene; } buffers[BUFFERS];      /* where the row is, all under the lock */
 static RowScene shown, old[OLD];
@@ -47,12 +57,10 @@ static int wait_lock(void)
 }
 static void unlock(void) { atomic_store_explicit(&lock, 0u, memory_order_release); }
 
-/* The two rows of the photo i menu are on the screen, with nothing above them. *page: what is on top */
-static int grid_here(uint32_t *page)
+/* the pages that lie on each other, 0: not known. *page: the one on top */
+static uint32_t pages_here(uint32_t *page)
 {
     *page = 0u;
-    if (FW_AT(uint32_t, Z502_IMENU_STATE) != 0u || FW_AT(uint32_t, Z502_IMENU_STATE + 4u) != Z502_IMENU_SCREEN ||
-        FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u) return 0;
     const uint64_t stack = FW_AT(uint64_t, Z502_IMENU_PAGE_STACK);
     const volatile uint8_t *p = fw_view(stack, 24u);
     if (!p) return 0;
@@ -63,8 +71,29 @@ static int grid_here(uint32_t *page)
     p = fw_view(list + (count - 1u) * 8u, 8u);
     if (!p) return 0;
     p = fw_view(*(const volatile uint64_t *)(const volatile void *)p, 4u);
-    if (p) *page = *(const volatile uint32_t *)(const volatile void *)p >> 16;
-    return *page == Z502_IMENU_PAGE || *page == Z502_IMENU_PAGE_LCD;      /* in the viewfinder, on the rear screen */
+    if (!p) return 0;
+    *page = *(const volatile uint32_t *)(const volatile void *)p >> 16;
+    return count;
+}
+/* The two rows of the photo i menu are on the screen, with nothing above them. */
+static int grid_here(uint32_t *page)
+{
+    *page = 0u;
+    if (FW_AT(uint32_t, Z502_IMENU_STATE) != 0u || FW_AT(uint32_t, Z502_IMENU_STATE + 4u) != Z502_IMENU_SCREEN ||
+        FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u) return 0;
+    return pages_here(page) && (*page == Z502_IMENU_PAGE || *page == Z502_IMENU_PAGE_LCD);      /* in the viewfinder, on the rear screen */
+}
+/* The shooting screen of photos, without a menu or anything else above it. Not while the screen is off. */
+static int live_here(void)
+{
+    uint32_t page;
+    return FW_AT(uint32_t, Z502_IMENU_MODE) == 0u && FW_AT(uint8_t, Z502_IMENU_MOVIE) == 0u &&
+           FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) == 1u && pages_here(&page) == 1u;
+}
+static int popping(void)
+{
+    const uint64_t at = atomic_load(&popped);
+    return at && (fw_ticks() - at) * 1000u / fw_rate() < POP_MS;
 }
 static int grid_open(void)
 {
@@ -82,17 +111,21 @@ static void copy_text(char *to, uint32_t room, const char *from)
     while (n + 1u < room && from[n]) { to[n] = from[n]; ++n; }
     memset(to + n, 0, room - n);
 }
-static void scene_now(RowScene *s)
+/* 1: in the i menu */
+static int scene_now(RowScene *s)
 {
     memset(s, 0, sizeof *s);
     const uint32_t n = atomic_load(&total), i = atomic_load(&item);
-    if (!n || i >= n || !grid_open()) return;
+    if (!n || i >= n) return 0;
+    const int grid = grid_open();
+    if (!grid && !(popping() && live_here())) return 0;
     s->shown = 1u;
     s->focus = atomic_load(&focus) ? 1u : 0u;
     copy_text(s->label, sizeof s->label, label);
     copy_text(s->name, sizeof s->name, names[i]);
     const uint64_t since = atomic_load(&busy_since);
     s->busy = atomic_load(&busy) && since && (fw_ticks() - since) * 1000u / fw_rate() >= DOTS_MS ? 1u : 0u;
+    return grid;
 }
 /* the camera may have copied a buffer that still had an earlier picture of the row */
 static void redraw(const DsLayer *l, const RowScene *from, const RowScene *to)
@@ -117,11 +150,11 @@ static void refresh(uint64_t unit, int finished)
 {
     RowScene s;
     DsLayer l;
-    scene_now(&s);
+    const int grid = scene_now(&s);
     const int known = (s.shown || atomic_load(&painted)) && fx_z502_imenu_layer(unit, &l);
     if (s.shown) {
         if (!known) return;
-        if (!row_menu_here(&l)) memset(&s, 0, sizeof s);
+        if (grid && !row_menu_here(&l)) memset(&s, 0, sizeof s);
     }
     if (memcmp(&s, &shown, sizeof s)) {
         if (shown.shown) { old[old_at] = shown; old_at = (old_at + 1u) % OLD; }
@@ -151,8 +184,10 @@ void fx_z502_imenu_row_layer(uint64_t unit)
     else atomic_store(&again, 1u);
     fx_z502_boot_report_span(SPAN_LAYER, from);
 }
+static void button_held(void);
 void fx_z502_imenu_row_tick(void)
 {
+    button_held();
     if (!atomic_load(&total) && !atomic_load(&painted)) return;
     const uint64_t from = fx_z502_boot_report_now();
     if (try_lock()) {
@@ -233,6 +268,47 @@ uint32_t fx_z502_imenu_key(uint32_t state, uint32_t key, uint16_t *result)
     return STOCK(Z502_IMENU_KEY_FN, uint32_t (*)(uint32_t, uint32_t, uint16_t *))(state, key, result);
 }
 
+/* ---- the Picture Control button ---- */
+static void chosen_by_button(void)
+{
+    if (atomic_load(&total) < 2u) return;           /* the list has gone while the button was down */
+    atomic_fetch_add(&steps, 1u);
+    atomic_store(&popped, fw_ticks());
+}
+/* the Port's worker: held long enough, and it does not have to be let go for it */
+static void button_held(void)
+{
+    uint32_t is = DOWN;
+    if (atomic_load(&button) != DOWN || (fw_ticks() - atomic_load(&button_at)) * 1000u / fw_rate() < HOLD_MS) return;
+    if (!atomic_compare_exchange_strong(&button, &is, DONE)) return;
+    toggle();
+    chosen_by_button();
+}
+/* In place of the firmware's first call with a new event of the keys, the words of what is pressed now in a, b and c.
+ * Each event is put together anew and what was pressed before is kept elsewhere, so the button is taken out right here,
+ * before anything of the firmware's looks at it: from its press to its release, all or nothing. */
+void fx_z502_imenu_event(uint32_t kind, uint32_t a, uint32_t b, uint32_t c);
+void fx_z502_imenu_event(uint32_t kind, uint32_t a, uint32_t b, uint32_t c)
+{
+    volatile uint32_t *const e = (volatile uint32_t *)(uintptr_t)&FW_AT(uint32_t, Z502_IMENU_EVENT);
+    if (e[EVENT_FIRST] == a && e[EVENT_SECOND] == b) {
+        if (atomic_load(&button) == UP && b & KEY_PICTURE && e[EVENT_SECOND + 3u] & KEY_PICTURE &&
+            atomic_load(&button_used) && atomic_load(&total) > 1u && fx_z63_port_master_on() && live_here()) {
+            atomic_store(&button_at, fw_ticks());
+            atomic_store(&button, a & KEYS_RELEASE ? DONE : DOWN);      /* not while pictures are being taken */
+        }
+        if (atomic_load(&button) != UP) {
+            if (!(b & KEY_PICTURE) && atomic_exchange(&button, UP) == DOWN) {
+                step(1);
+                chosen_by_button();
+            }
+            for (uint32_t i = 0u; i < EVENT_WORDS; ++i) e[EVENT_SECOND + i] &= ~(uint32_t)KEY_PICTURE;
+            b &= ~(uint32_t)KEY_PICTURE;
+        }
+    }
+    STOCK(Z502_IMENU_EVENT_FN, void (*)(uint32_t, uint32_t, uint32_t, uint32_t))(kind, a, b, c);
+}
+
 /* a widget of the running screen from its record, whose first word is the number */
 static void *widget(uint64_t record)
 {
@@ -276,6 +352,8 @@ static void forget(void)
     atomic_store(&busy, 0u);
     atomic_store(&wanted, 0u);
     atomic_store(&entered, 0u);
+    atomic_store(&button_used, 0u);                 /* if it is down, its release is still ours */
+    atomic_store(&popped, 0u);
     if (!try_lock()) return;                        /* the next tick takes the picture away */
     loading_list = 0u;
     refresh(0u, 0);
@@ -333,7 +411,7 @@ static FxResult ask(const FxServiceRequest *q, FxServiceReply *a)
     if (atomic_load(&focus)) out.flags |= FX_IMENU_ROW_FOCUS;
     if (atomic_load(&wanted)) {
         const uint64_t at = atomic_load(&stepped);
-        if (!at || !(out.flags & FX_IMENU_ROW_FOCUS) || (fw_ticks() - at) * 1000u / fw_rate() >= SETTLE_MS) {
+        if (!at || !(out.flags & FX_IMENU_ROW_FOCUS || popping()) || (fw_ticks() - at) * 1000u / fw_rate() >= SETTLE_MS) {
             atomic_store(&wanted, 0u);              /* first: a key from now on is asked for again */
             const uint32_t i = atomic_load(&item);
             if (i < n) { out.flags |= FX_IMENU_ROW_CHOSEN; out.item = (uint16_t)i; }
@@ -353,6 +431,16 @@ static FxResult ask(const FxServiceRequest *q, FxServiceReply *a)
     a->bytes = sizeof out;
     return FX_OK;
 }
+static FxResult use_button(const FxServiceRequest *q)
+{
+    FxImenuRowButton v;
+    if (q->bytes != sizeof v) return FX_ARGUMENT;
+    memcpy(&v, q->data, sizeof v);
+    if (v.use > 1u) return FX_BOUNDS;
+    if (fw_route(Z502_IMENU_EVENT_SITE, Z502_IMENU_EVENT_STOCK) != FW_ROUTE_READY) return FX_CAPABILITY;
+    atomic_store(&button_used, v.use);
+    return FX_OK;
+}
 static FxResult call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     (void)owner;
@@ -361,6 +449,7 @@ static FxResult call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest
         fw_route(Z63_LAYER_SWITCH_SITE, Z63_LAYER_SWITCH_STOCK) != FW_ROUTE_READY) return FX_CAPABILITY;
     if (op == FX_IMENU_ROW_LIST) return take_list(q);
     if (op == FX_IMENU_ROW_ASK) { fx_z502_boot_report_asked(); return ask(q, a); }
+    if (op == FX_IMENU_ROW_BUTTON) return use_button(q);
     if (op != FX_IMENU_ROW_HIDE || q->bytes) return FX_ARGUMENT;
     forget();
     return FX_OK;

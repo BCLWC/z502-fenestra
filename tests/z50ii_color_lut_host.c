@@ -125,9 +125,9 @@ uint64_t fx_test_show(uint32_t screen, void *post) {
 }
 
 static _Atomic int blocks, heap_left = 99;
-static _Atomic uint32_t largest_block = UINT32_MAX;
+static _Atomic uint32_t largest_block = UINT32_MAX, refused_block;
 void *fx_color_lut_take(uint32_t bytes) {
-    if (heap_left <= blocks || bytes > largest_block) return 0;
+    if (heap_left <= blocks || bytes > largest_block || bytes == refused_block) return 0;
     ++blocks;
     return malloc(bytes);
 }
@@ -287,6 +287,10 @@ static void check_negative(void) {
     assert(!memcmp(plane_y + STRIDE * H, old_y + STRIDE * H, 64) && !memcmp(plane_uv + STRIDE * H, old_uv + STRIDE * H, 64));
 }
 #ifndef LUT_THREADS
+static void few_colours(void) {
+    shoot();                                    /* what is outside of it */
+    for (uint32_t r = 0; r < H; ++r) for (uint32_t x = 0; x < W; ++x) { plane_y[r * STRIDE + x] = (uint8_t)(90 + r / 8); plane_uv[r * STRIDE + x] = x & 1 ? 120 : 140; }
+}
 static FxResult chunks(void) {
     FxResult r = FX_OK;
     for (uint32_t at = 0; at < wire_bytes && r == FX_OK; at += COLOR_LUT_CHUNK_MAX)
@@ -347,6 +351,7 @@ static void protocol(void) {
     assert(begin(0) == FX_OK && chunks() == FX_INTEGRITY && !blocks);
 }
 
+enum { FINE = sizeof(LutFine), BOTH = FINE + (1 << 19) };
 static void pictures(void) {
     /* off: not even looked at */
     unreadable = &good;
@@ -356,7 +361,7 @@ static void pictures(void) {
     make(33, 1);
     load(0);
     assert(st.active_grid == 33 && st.active_crc32 == crc() && st.generation == 1 && !st.staged);
-    assert(st.cache_bytes == 1u << 20 && blocks == 2);
+    assert(st.cache_bytes == FINE && blocks == 2);  /* the table and the same for pictures: a big one has no cache */
     shoot(); keep(); encode(&good);
     check_negative();
     assert(query() == FX_OK && st.applied == 1 && st.last_format == 1 && st.last_size == (W | H << 16) && st.last_us == 1000);
@@ -423,7 +428,7 @@ static void pictures(void) {
     shoot(); keep(); encode(&good);
     check_negative();
     load(0);
-    assert(st.active_grid == 17 && blocks == 2);
+    assert(st.active_grid == 17 && st.cache_bytes == BOTH && blocks == 3);
     shoot(); keep(); encode(&good);
     for (uint32_t i = 0; i < sizeof(plane_y); ++i) assert(abs(plane_y[i] - old_y[i]) <= 1 && abs(plane_uv[i] - old_uv[i]) <= 1);
 
@@ -453,37 +458,117 @@ static void pictures(void) {
     }
     assert(query() == FX_OK && st.applied == applied + 2 && st.repeated == repeated + 2);
 
-    /* no room for the cache: the same picture, only slower */
     assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !st.active_grid && !st.active_crc32 && !blocks);
     shoot(); keep(); encode(&good);
     assert(same());
-    largest_block = 1u << 19;
+
+    /* a small table: pictures of many colours do not use the cache, those of few do */
+    make(13, 1);
+    load(0);
+    assert(st.cache_bytes == BOTH && blocks == 3);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    few_colours(); keep(); encode(&good);
+    check_negative();
+    /* the next one finds room next to it, and nothing is given back meanwhile */
+    heap_left = 4;
+    assert(begin(0) == FX_OK && query() == FX_OK && st.cache_bytes == BOTH && blocks == 4);
+    assert(chunks() == FX_OK && commit() == FX_OK && query() == FX_OK && st.cache_bytes == BOTH && blocks == 3);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    /* room for nothing more: the cache gives way to the next table and comes back with it */
+    heap_left = 3;
+    assert(begin(0) == FX_OK && query() == FX_OK && st.cache_bytes == FINE && st.active_grid == 13 && blocks == 3);
+    few_colours(); keep(); encode(&good);
+    check_negative();                           /* still the table in use, without its cache */
+    assert(chunks() == FX_OK && commit() == FX_OK && query() == FX_OK && st.cache_bytes == BOTH && blocks == 3);
+    few_colours(); keep(); encode(&good);
+    check_negative();
+    /* not even that is enough: the table in use stays, and works */
+    heap_left = 2;
+    assert(begin(0) == FX_BUDGET && query() == FX_OK && st.active_grid == 13 && blocks == 2);
+    shoot(); keep(); encode(&good);
+    check_negative();
+    /* a bigger table after one that was not finished: it does not go into the room of the small one */
+    heap_left = 99;
+    assert(begin(0) == FX_OK && chunk(0, 636) == FX_OK);
     make(33, 1);
     load(0);
-    assert(!st.cache_bytes && blocks == 1);
-    encode(&good);
-    check_negative();
-    largest_block = UINT32_MAX;
-
-    /* room for one table and the cache only: the cache gives way to the next table and comes back with it */
-    load(0);
-    assert(st.cache_bytes && blocks == 2);
-    heap_left = 2;
-    assert(begin(0) == FX_OK && query() == FX_OK && !st.cache_bytes && st.active_grid == 33 && blocks == 2);
-    shoot(); keep(); encode(&good);
-    check_negative();                           /* still the table in use, without its cache */
-    assert(chunks() == FX_OK && commit() == FX_OK && query() == FX_OK && st.cache_bytes && blocks == 2);
+    assert(st.active_grid == 33 && st.cache_bytes == FINE && blocks == 2);
     shoot(); keep(); encode(&good);
     check_negative();
-    /* not even that is enough: the table in use stays */
-    heap_left = 1;
-    assert(begin(0) == FX_BUDGET && query() == FX_OK && st.active_grid == 33 && blocks == 1);
-    shoot(); keep(); encode(&good);
-    check_negative();
+    /* no room for the prepared table: the same colours, only slower, with the cache or without */
+    for (uint32_t with = 0; with < 2; ++with) for (uint32_t few = 0; few < 2; ++few) {
+        assert(call(COLOR_LUT_RESTORE, 0, 0) == FX_OK && !blocks);
+        make(13, 1);
+        heap_left = with ? 99 : 1;
+        largest_block = with ? 1u << 19 : UINT32_MAX;
+        refused_block = with ? (uint32_t)sizeof(LutFine) : 0u;
+        load(0);
+        assert(st.cache_bytes == with << 19 && blocks == 1 + (int)with);
+        if (few) few_colours(); else shoot();
+        keep(); encode(&good);
+        check_negative();
+    }
+    refused_block = 0;
     largest_block = UINT32_MAX;
     heap_left = 99;
+    make(33, 1);
     load(0);
-    assert(st.cache_bytes && blocks == 2);
+    assert(blocks == 2);
+}
+
+static void table_of(LutTable *t) {
+    t->grid = wire_grid;
+    for (uint32_t i = 0; i < wire_grid * wire_grid * wire_grid; ++i)
+        for (int k = 0; k < 3; ++k) t->node[i].v[k] = (int16_t)(wire[6 * i + 2 * k] | wire[6 * i + 2 * k + 1] << 8);
+}
+static uint8_t level(double v) { return (uint8_t)(v > 255 ? 255 : v); }
+/* The prepared table against the exact one, for a table that bends everything, and at the ends of the scale. */
+static void prepared(void) {
+    static LutTable t;
+    static LutFine fine;
+    static const uint32_t grids[] = {2, 13, 17, 33};
+    for (uint32_t n = 0; n < 4; ++n) for (int kind = 0; kind < 3; ++kind) {
+        make(grids[n], kind);
+        table_of(&t);
+        lut_fine_build(&fine, &t);
+        for (uint32_t swap = 0; swap < 2; ++swap) for (uint32_t v = 0; v < 4096; ++v) {
+            /* all levels of Y on greys, then colours that a picture can have */
+            uint8_t y[2], uv[2];
+            if (v < 256) { y[0] = (uint8_t)v; y[1] = (uint8_t)(255 - v); uv[0] = uv[1] = 128; }
+            else {
+                const uint32_t rgb = v * 2654435761u >> 8, R = rgb & 255, G = rgb >> 8 & 255, B = rgb >> 16 & 255;
+                const double l = 0.299 * R + 0.587 * G + 0.114 * B;
+                y[0] = (uint8_t)(l + 0.5);
+                y[1] = (uint8_t)(y[0] ^ (v & 15u));
+                uv[swap] = level((B - l) / 1.772 + 128.5);
+                uv[1u - swap] = level((R - l) / 1.402 + 128.5);
+            }
+            uint8_t a[2] = {y[0], y[1]}, ac[2] = {uv[0], uv[1]}, b[2] = {y[0], y[1]}, bc[2] = {uv[0], uv[1]};
+            LutFrame fa = {.y = a, .uv = ac, .y_stride = 2, .uv_stride = 2, .width = 2, .height = 1, .flags = swap ? LUT_FRAME_CRCB : 0}, fb = fa;
+            fb.y = b;
+            fb.uv = bc;
+            assert(lut_apply_rows(&t, 0, &fa, 0, 1) == LUT_OK && lut_fine_rows(&fine, &fb, 0, 1) == LUT_OK);
+            const int most = v < 256 ? 1 : 4;
+            for (int k = 0; k < 2; ++k) assert(abs(a[k] - b[k]) <= most && abs(ac[k] - bc[k]) <= most);
+            if (!v || v == 255) assert(!memcmp(a, b, 2) && !memcmp(ac, bc, 2));        /* black and white */
+        }
+    }
+    uint8_t y[8] = {0}, uv[8] = {0};
+    LutFrame f = {.y = y, .uv = uv, .y_stride = 4, .uv_stride = 4, .width = 4, .height = 2, .flags = LUT_FRAME_420};
+    assert(lut_fine_rows(&fine, &f, 0, 2) == LUT_E_ARG);
+    f.flags = 0;
+    assert(lut_fine_rows(0, &f, 0, 2) == LUT_E_ARG && lut_fine_rows(&fine, &f, 0, 3) == LUT_E_ARG && lut_fine_rows(&fine, &f, 2, 1) == LUT_E_ARG);
+    f.width = 3;
+    assert(lut_fine_rows(&fine, &f, 0, 2) == LUT_E_ARG && !lut_frame_is_plain(&f));
+    /* few colours and many */
+    f = (LutFrame){.y = plane_y, .uv = plane_uv, .y_stride = STRIDE, .uv_stride = STRIDE, .width = W, .height = H};
+    shoot();
+    assert(!lut_frame_is_plain(&f));
+    few_colours();
+    assert(lut_frame_is_plain(&f));
+    shoot();
 }
 
 /* A picture that is encoded again much later, after others in other buffers, still has its one table. */
@@ -554,11 +639,6 @@ static void check_view(const LutTable *t, const Post *p) {
     }
     assert(!memcmp(view_y, was_y, sizeof(was_y)) && !memcmp(view_uv, was_uv, sizeof(was_uv)));
 }
-static void table_of(LutTable *t) {
-    t->grid = wire_grid;
-    for (uint32_t i = 0; i < wire_grid * wire_grid * wire_grid; ++i)
-        for (int k = 0; k < 3; ++k) t->node[i].v[k] = (int16_t)(wire[6 * i + 2 * k] | wire[6 * i + 2 * k + 1] << 8);
-}
 static FxResult during_result;
 static void begin_now(void) { during_result = begin(0); }
 static void rest(void) { pass(300); fx_lut_live_tick(); assert(!fx_lut_live_leaving()); }
@@ -586,7 +666,7 @@ static void live_view(void) {
     scenery();
     /* without a table there is nothing to show */
     assert(view(1) == FX_STATE && !blocks && view(0) == FX_OK && !vs.on && !look_at(2, &scene));
-    make(17, 1);
+    make(33, 1);
     table_of(&t);
     load(0);
     assert(!look_at(2, &scene));
@@ -675,7 +755,7 @@ static void live_view(void) {
     assert(look_at(2, &scene) && view(1) == FX_OK && vs.skip == COLOR_LUT_SKIP_NONE);
 
     /* another table: the camera's own colours until it is ready here too, never the old table */
-    make(9, 2);
+    make(33, 2);
     table_of(&t);
     load(0);
     assert(!look_at(2, &scene) && view(1) == FX_OK && vs.built == 256);
@@ -980,6 +1060,7 @@ int main(void) {
     assert(dispatch(FX_RESOURCE_ATTACH, 8, 0, 0, 0) == FX_BUSY && dispatch(FX_RESOURCE_CALL, 8, COLOR_LUT_QUERY, 0, 0) == FX_STALE);
     protocol();
     pictures();
+    prepared();
     burst();
     live_view();
     rollback();
@@ -1029,7 +1110,7 @@ static void *photographer(void *arg) {
         const int k = (i + 1) % 3;      /* two behind */
         photo_step(p + k, back, 2, 0, h + k);
         const uint32_t which = showing(h + k);
-        assert(which != ~0u && which != 120);   /* that is for live view */
+        assert(which != ~0u && (back || which != 120));     /* that is for live view, and for photos in a row in place of the table */
         graded_photos += which != 0;
     }
     return 0;
