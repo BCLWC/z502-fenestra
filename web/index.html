@@ -3,28 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Z50II Fenestra 插件自选打包器 / Card Customizer</title>
+  <title>Z50II Fenestra 插件自选打包器 · WAV 音频工坊</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d12'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%23f6c431' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23f6c431'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <nav class="topbar" aria-label="Primary Navigation">
+    <div class="topbar-inner">
+      <div class="topbar-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">Z50II · Fenestra</span>
+        <span class="badge badge-cat topbar-mode" id="build-mode-badge">纯前端本地打包</span>
+      </div>
+      <div class="topbar-nav">
+        <a class="nav-pill" href="#source-panel">插件打包</a>
+        <a class="nav-pill" id="hero-audio-link" href="#audio-panel">WAV 音频工坊</a>
+        <a class="nav-pill" id="hero-usb-link" href="#usb-panel" data-i18n="usbLink">USB 直连相机</a>
+        <a class="nav-pill" id="hero-guide-link" href="#guide-panel" data-i18n="guideLink">完整安装教程</a>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
+        <a class="btn btn-ghost btn-sm topbar-ext" id="hero-loader-link" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderReleasesLink">Loader 下载</a>
+        <a class="btn btn-ghost btn-sm topbar-ext" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
+      </div>
+    </div>
+  </nav>
+
   <main class="container">
     <header class="hero">
-      <div>
+      <div class="hero-copy">
         <div class="brand-row">
           <span class="camera-pill"><span class="dot"></span>Nikon Z50II · C 1.03</span>
-          <span class="badge badge-cat" id="build-mode-badge">纯前端本地打包</span>
+          <span class="hero-tag">Core 1 Dual-Core</span>
+          <span class="hero-tag">FXBPKG02 On-Demand</span>
+          <span class="hero-tag">48 kHz WAV Studio</span>
+          <span class="hero-tag">WebUSB Direct</span>
         </div>
         <h1 data-i18n="title">Z50II Fenestra 插件自选打包器</h1>
         <p class="hero-sub" data-i18n="subtitle">
           像点菜一样勾选你需要的功能，浏览器本地自动重算并生成专属 BOOTPKG.BIN 与完整 SD 卡文件包，不上传任何文件。
         </p>
-      </div>
-      <div class="hero-actions">
-        <button class="btn btn-ghost btn-sm" id="lang-toggle" type="button">EN / 中文</button>
-        <a class="btn btn-ghost btn-sm" id="hero-usb-link" href="#usb-panel" data-i18n="usbLink">USB 直连相机</a>
-        <a class="btn btn-ghost btn-sm" id="hero-guide-link" href="#guide-panel" data-i18n="guideLink">完整安装教程</a>
-        <a class="btn btn-ghost btn-sm" id="hero-loader-link" href="https://github.com/BCLWC/z502-loader/releases" target="_blank" rel="noopener noreferrer" data-i18n="loaderReleasesLink">Loader 下载</a>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/BCLWC/z502-fenestra/releases" target="_blank" rel="noopener noreferrer" data-i18n="releasesLink">官方 Releases</a>
       </div>
     </header>
 
@@ -154,15 +172,18 @@
           </label>
         </div>
         <div class="opt-box" id="asset-snd-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="opt-box-head">
             <strong data-i18n="assetSndTitle">自定义快门声 / 提示音（SND/）</strong>
-            <button class="btn btn-sm" id="add-snd-btn" type="button" data-i18n="addWav">+ 添加 .WAV</button>
+            <div class="opt-box-actions">
+              <button class="btn btn-secondary btn-sm" id="open-audio-studio-btn" type="button">音频工坊 →</button>
+              <button class="btn btn-sm" id="add-snd-btn" type="button" data-i18n="addWav">+ 添加 .WAV</button>
+            </div>
             <input class="hidden" id="snd-input" type="file" accept=".wav,.WAV,.txt,.TXT" multiple>
           </div>
           <div class="asset-list" id="snd-list"></div>
         </div>
         <div class="opt-box hidden" id="asset-lut-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="opt-box-head">
             <strong data-i18n="assetLutTitle">3D LUT 文件（LUTS/）</strong>
             <button class="btn btn-sm" id="add-lut-btn" type="button" data-i18n="addCube">+ 添加 .CUBE</button>
             <input class="hidden" id="lut-input" type="file" accept=".cube,.CUBE" multiple>
@@ -170,7 +191,7 @@
           <div class="asset-list" id="lut-list"></div>
         </div>
         <div class="opt-box hidden" id="asset-theme-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="opt-box-head">
             <strong data-i18n="assetThemeTitle">界面主题文件（THEMES/）</strong>
             <button class="btn btn-sm" id="add-theme-btn" type="button" data-i18n="addFth">+ 添加 .FTH</button>
             <input class="hidden" id="theme-input" type="file" accept=".fth,.FTH" multiple>
@@ -180,6 +201,124 @@
       </div>
 
       <pre class="tree-box hidden" id="tree-preview"></pre>
+    </section>
+
+    <!-- Dedicated Z50II WAV Audio Studio -->
+    <section class="panel audio-panel" id="audio-panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">
+            <span class="step-badge step-badge-audio">WAV</span>
+            <span id="audio-panel-title">WAV 音频工坊</span>
+          </h2>
+          <p class="usb-panel-sub" id="audio-panel-sub">本地把 MP3 / WAV / M4A / FLAC / OGG 转成 Z50II 原生 48 kHz · 16-bit PCM · 44 字节标准 WAV，实时给出时长、静音与响度建议。</p>
+        </div>
+        <div class="audio-target-wrap">
+          <div class="audio-seg" role="tablist" aria-label="Audio target">
+            <button class="audio-seg-btn active" type="button" data-audio-target="shutter">自定义快门声</button>
+            <button class="audio-seg-btn" type="button" data-audio-target="recstart">录像开始音</button>
+            <button class="audio-seg-btn" type="button" data-audio-target="recstop">录像停止音</button>
+          </div>
+          <span class="audio-target-hint" id="audio-target-hint">推荐 0.10 – 0.35 s · 英文命名 · 放入 SND/</span>
+        </div>
+      </div>
+
+      <div class="audio-grid">
+        <!-- Left: Dropzone, Waveform, Trim & DSP -->
+        <div class="audio-studio-main">
+          <div class="audio-dropzone" id="audio-dropzone">
+            <div class="dropzone-copy">
+              <strong id="audio-drop-title">拖入任意音频文件，或点击下方示例即刻体验</strong>
+              <p id="audio-drop-hint">支持 WAV / MP3 / M4A / AAC / FLAC / OGG · 全程浏览器本地处理，零上传</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="audio-pick-btn" type="button">选择音频文件</button>
+            <input class="hidden" id="audio-file-input" type="file" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,.webm,audio/*">
+          </div>
+
+          <div class="audio-presets-bar">
+            <span class="audio-presets-label" id="audio-presets-label">内置示例</span>
+            <div class="audio-presets-row" id="audio-presets-row"></div>
+          </div>
+
+          <div class="audio-wave-box">
+            <div class="audio-wave-meta">
+              <span class="audio-src-meta" id="audio-source-meta"></span>
+              <span class="badge badge-cat" id="audio-dur-pill">--</span>
+            </div>
+            <canvas class="audio-wave-canvas" id="audio-wave-canvas"></canvas>
+            <div class="audio-wave-foot">
+              <span class="audio-sel-meta" id="audio-sel-meta">未载入音频</span>
+              <span class="audio-band-hint" id="audio-band-hint">绿区：黄金推荐时长 · 仅保留选区内音频</span>
+            </div>
+          </div>
+
+          <div class="audio-toolbar">
+            <div class="audio-btn-group">
+              <button class="btn btn-sm" id="audio-autotrim-btn" type="button" disabled>自动裁静音</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-audio-trim="0.2">0.20s</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-audio-trim="0.35">0.35s</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-audio-trim="1.024">1.02s</button>
+            </div>
+            <div class="audio-btn-group">
+              <button class="btn btn-secondary btn-sm" id="audio-play-out-btn" type="button" disabled>试听成品</button>
+              <button class="btn btn-ghost btn-sm" id="audio-play-raw-btn" type="button" disabled>原声对比</button>
+              <button class="btn btn-ghost btn-sm" id="audio-stop-btn" type="button" disabled>停止</button>
+            </div>
+          </div>
+
+          <div class="audio-dsp-bar">
+            <label class="audio-check">
+              <input type="checkbox" id="audio-opt-norm" checked>
+              <span id="audio-norm-label">归一化 -1 dBFS</span>
+            </label>
+            <label class="audio-check">
+              <input type="checkbox" id="audio-opt-fade" checked>
+              <span id="audio-fade-label">防爆音淡入淡出</span>
+            </label>
+            <div class="audio-ch-toggle">
+              <button class="tab-btn active" type="button" data-audio-ch="2" id="audio-ch-stereo-label">立体声</button>
+              <button class="tab-btn" type="button" data-audio-ch="1" id="audio-ch-mono-label">单声道</button>
+            </div>
+            <div class="audio-gain-wrap">
+              <span id="audio-gain-label">增益</span>
+              <input class="audio-range" id="audio-gain" type="range" min="-12" max="12" step="0.5" value="0">
+              <span class="audio-gain-val" id="audio-gain-val">0.0 dB</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Smart Advisor -->
+        <aside class="audio-studio-side">
+          <div class="audio-card audio-advice-card" id="audio-advice-box">
+            <div class="audio-card-head">
+              <strong id="audio-advice-title">智能建议</strong>
+              <span class="badge badge-cat" id="audio-advice-badge">需先载入音频</span>
+            </div>
+            <div class="audio-advice-list" id="audio-advice-list"></div>
+          </div>
+        </aside>
+
+        <!-- Full-width Export Strip -->
+        <div class="audio-card audio-export-card">
+          <div class="audio-export-left">
+            <label class="audio-field-label" for="audio-filename-input" id="audio-filename-label">导出路径与文件名</label>
+            <div class="audio-name-group">
+              <span class="audio-name-prefix">SND/</span>
+              <input class="audio-name-input" id="audio-filename-input" type="text" value="SHUTTER_CUSTOM.WAV" spellcheck="false" autocomplete="off">
+              <span class="audio-lock-tag hidden" id="audio-lock-tag">固定</span>
+            </div>
+            <div class="audio-name-meta">
+              <span id="audio-filename-hint">仅英文/数字，开机自动扫描 SND/*.WAV</span>
+              <code id="audio-path-preview">FENESTRA/SND/SHUTTER_CUSTOM.WAV</code>
+            </div>
+          </div>
+          <div class="audio-export-actions">
+            <button class="btn btn-primary" id="audio-add-card-btn" type="button" disabled>加入 SD 卡包 (SND/)</button>
+            <button class="btn" id="audio-download-btn" type="button" disabled>下载 .WAV</button>
+            <button class="btn btn-secondary" id="audio-usb-upload-btn" type="button" disabled>WebUSB 直传（未连接）</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- WebUSB Direct Camera Console -->
@@ -356,9 +495,11 @@
   <script src="lib/bootpkg.js"></script>
   <script src="lib/zip.js"></script>
   <script src="lib/webusb-fdbg.js"></script>
+  <script src="lib/wav-studio.js"></script>
   <script src="plugins-catalog.js"></script>
   <script src="guide.js"></script>
   <script src="app.js"></script>
   <script src="camera-usb.js"></script>
+  <script src="audio-studio.js"></script>
 </body>
 </html>

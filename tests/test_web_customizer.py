@@ -53,6 +53,7 @@ def _run_js(script_body: str, payload: dict) -> dict:
                 f"const BootPkg = require({json.dumps(str(WEB_DIR / 'lib' / 'bootpkg.js'))});\n"
                 f"const Zip = require({json.dumps(str(WEB_DIR / 'lib' / 'zip.js'))});\n"
                 f"const WebUsb = require({json.dumps(str(WEB_DIR / 'lib' / 'webusb-fdbg.js'))});\n"
+                f"const WavStudio = require({json.dumps(str(WEB_DIR / 'lib' / 'wav-studio.js'))});\n"
                 f"const Catalog = require({json.dumps(str(WEB_DIR / 'plugins-catalog.js'))});\n"
                 f"const INPUT = JSON.parse(fs.readFileSync({json.dumps(str(in_json))}, 'utf8'));\n"
                 f"const emit = (obj) => process.stdout.write(JSON.stringify(obj));\n"
@@ -62,10 +63,12 @@ def _run_js(script_body: str, payload: dict) -> dict:
                 f"load({json.dumps(str(WEB_DIR / 'lib' / 'bootpkg.js'))});\n"
                 f"load({json.dumps(str(WEB_DIR / 'lib' / 'zip.js'))});\n"
                 f"load({json.dumps(str(WEB_DIR / 'lib' / 'webusb-fdbg.js'))});\n"
+                f"load({json.dumps(str(WEB_DIR / 'lib' / 'wav-studio.js'))});\n"
                 f"load({json.dumps(str(WEB_DIR / 'plugins-catalog.js'))});\n"
                 f"const BootPkg = globalThis.FxBootPkg;\n"
                 f"const Zip = globalThis.FxZip;\n"
                 f"const WebUsb = globalThis.FxWebUsb;\n"
+                f"const WavStudio = globalThis.FxWavStudio;\n"
                 f"const Catalog = globalThis.Z502PluginCatalog;\n"
                 f"const INPUT = JSON.parse(readFile({json.dumps(str(in_json))}));\n"
                 f"const emit = (obj) => print(JSON.stringify(obj));\n"
@@ -596,10 +599,17 @@ class WebCustomizerTests(unittest.TestCase):
             "usb-panel",
             "usb-connect-btn",
             "usb-sync-dock-btn",
+            "hero-audio-link",
+            "audio-panel",
+            "audio-wave-canvas",
+            "audio-advice-box",
+            "open-audio-studio-btn",
         ):
             self.assertIn(f'id="{elem_id}"', html)
         self.assertIn("lib/webusb-fdbg.js", html)
         self.assertIn("camera-usb.js", html)
+        self.assertIn("lib/wav-studio.js", html)
+        self.assertIn("audio-studio.js", html)
 
         app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("https://api.github.com/repos/BCLWC/z502-loader/releases?per_page=1", app_js)
@@ -608,7 +618,9 @@ class WebCustomizerTests(unittest.TestCase):
             WEB_DIR / "app.js",
             WEB_DIR / "lib" / "zip.js",
             WEB_DIR / "lib" / "webusb-fdbg.js",
+            WEB_DIR / "lib" / "wav-studio.js",
             WEB_DIR / "camera-usb.js",
+            WEB_DIR / "audio-studio.js",
             WEB_DIR / "guide.js",
         )
         node = shutil.which("node")
@@ -922,6 +934,140 @@ class WebCustomizerTests(unittest.TestCase):
         proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
         self.assertIn("MOCK_OK", proc.stdout)
 
+    def test_wav_studio_dsp_and_advice(self) -> None:
+        js = """
+        const presetIds = WavStudio.PRESETS.map(p => p.id);
+        const presetsOk = presetIds.map(id => {
+          const s = WavStudio.synthesizePreset(id);
+          return {
+            id: id,
+            rate: s.sampleRate,
+            ch: s.channels.length,
+            len: s.channels[0].length,
+            target: s.targetId
+          };
+        });
+
+        // Leading/trailing silence auto-trim test (44.1 kHz, 0.25s silence + 0.18s tone + 0.30s silence)
+        const sr44 = 44100;
+        const n44 = Math.round(sr44 * 0.73);
+        const sig44 = new Float32Array(n44);
+        for (let i = Math.round(0.25 * sr44); i < Math.round(0.43 * sr44); i++) {
+          sig44[i] = 0.3 * Math.sin(2 * Math.PI * 1000 * i / sr44);
+        }
+        const trim = WavStudio.autoTrimSelection(sig44, sr44, WavStudio.MAX_DURATION_SEC);
+        const out44 = WavStudio.processAudioToWav([sig44], sr44, {
+          startSec: trim.start,
+          endSec: trim.end,
+          channelsOut: 2,
+          normalize: true,
+          fade: true,
+          gainDb: 0
+        });
+        const info44 = WavStudio.inspectWav(out44.wavBytes);
+
+        // 8 kHz mono long signal (> 1.024s) -> clamped to 196608 stereo PCM bytes
+        const sr8 = 8000;
+        const sig8 = new Float32Array(sr8 * 2);
+        for (let i = 0; i < sig8.length; i++) sig8[i] = 0.5 * Math.sin(2 * Math.PI * 660 * i / sr8);
+        const outLong = WavStudio.processAudioToWav([sig8], sr8, {
+          startSec: 0, endSec: 2.0, channelsOut: 2, normalize: true, fade: true, gainDb: 0
+        });
+        const outMono = WavStudio.processAudioToWav([sig8], sr8, {
+          startSec: 0, endSec: 0.25, channelsOut: 1, normalize: true, fade: true, gainDb: 0
+        });
+        const infoMono = WavStudio.inspectWav(outMono.wavBytes);
+        const outClip = WavStudio.processAudioToWav([sig44], sr44, {
+          startSec: trim.start, endSec: trim.end, channelsOut: 2, normalize: true, fade: false, gainDb: 12
+        });
+
+        const fnFixed = WavStudio.sanitizeWavFilename('中文测试.wav', 'recstart');
+        const fnStop = WavStudio.sanitizeWavFilename('foo', 'recstop');
+        const fnChinese = WavStudio.sanitizeWavFilename('我的快门声 Leica M11.mp3', 'shutter');
+        const fnDos = WavStudio.sanitizeWavFilename('con.wav', 'shutter');
+        const fnLong = WavStudio.sanitizeWavFilename('A'.repeat(70) + '.wav', 'shutter');
+
+        const advOkShutter = WavStudio.evaluateAdvice({
+          durationSec: 0.20, leadingSilenceMs: 4, clippedSamples: 0, peakDbfs: -1.0,
+          pcmBytes: 38400, channels: 2, filenameInfo: { valid: true, filename: 'M11.WAV', hadNonAscii: false, reserved: false }
+        }, 'shutter', 'zh');
+        const advOkRec = WavStudio.evaluateAdvice({
+          durationSec: 0.25, leadingSilenceMs: 3, clippedSamples: 0, peakDbfs: -1.0,
+          pcmBytes: 48000, channels: 2, filenameInfo: fnFixed
+        }, 'recstart', 'en');
+        const advWarnLong = WavStudio.evaluateAdvice({
+          durationSec: 0.85, leadingSilenceMs: 5, clippedSamples: 0, peakDbfs: -1.0,
+          pcmBytes: 163200, channels: 2, filenameInfo: { valid: true, filename: 'LONG.WAV', hadNonAscii: false, reserved: false }
+        }, 'shutter', 'zh');
+        const advWarnLead = WavStudio.evaluateAdvice({
+          durationSec: 0.25, leadingSilenceMs: 65, clippedSamples: 0, peakDbfs: -1.0,
+          pcmBytes: 48000, channels: 2, filenameInfo: { valid: true, filename: 'LAG.WAV', hadNonAscii: false, reserved: false }
+        }, 'shutter', 'en');
+        const advWarnClip = WavStudio.evaluateAdvice({
+          durationSec: 0.20, leadingSilenceMs: 2, clippedSamples: 25, peakDbfs: 0.0,
+          pcmBytes: 38400, channels: 2, filenameInfo: { valid: true, filename: 'HOT.WAV', hadNonAscii: false, reserved: false }
+        }, 'shutter', 'zh');
+
+        emit({
+          presetsOk: presetsOk,
+          trim: trim,
+          out44: { sr: out44.sampleRate, ch: out44.channels, pcmBytes: out44.pcmBytes, dur: out44.durationSec, clipped: out44.clippedSamples, truncated: out44.truncated },
+          info44: info44,
+          outLong: { pcmBytes: outLong.pcmBytes, dur: outLong.durationSec, truncated: outLong.truncated },
+          infoMono: infoMono,
+          outMonoPcmMod8: outMono.pcmBytes % 8,
+          outClipCount: outClip.clippedSamples,
+          fnFixed: fnFixed, fnStop: fnStop, fnChinese: fnChinese, fnDos: fnDos, fnLong: fnLong,
+          advLevels: {
+            okShutter: advOkShutter.overallLevel,
+            okRec: advOkRec.overallLevel,
+            warnLong: advWarnLong.overallLevel,
+            warnLead: advWarnLead.overallLevel,
+            warnClip: advWarnClip.overallLevel
+          }
+        });
+        """
+        out = _run_js(js, {})
+        self.assertEqual(len(out["presetsOk"]), 4)
+        for p in out["presetsOk"]:
+            self.assertEqual(p["rate"], 48000)
+            self.assertEqual(p["ch"], 2)
+            self.assertGreater(p["len"], 4800)
+
+        self.assertGreater(out["trim"]["start"], 0.20)
+        self.assertLess(out["trim"]["end"], 0.50)
+        self.assertTrue(out["info44"]["valid"])
+        self.assertEqual(out["info44"]["headerBytes"], 44)
+        self.assertEqual(out["info44"]["sampleRate"], 48000)
+        self.assertEqual(out["info44"]["channels"], 2)
+        self.assertEqual(out["info44"]["bitsPerSample"], 16)
+        self.assertEqual(out["out44"]["pcmBytes"] % 8, 0)
+        self.assertFalse(out["out44"]["truncated"])
+
+        self.assertTrue(out["outLong"]["truncated"])
+        self.assertLessEqual(out["outLong"]["pcmBytes"], 196608)
+        self.assertEqual(out["outLong"]["pcmBytes"] % 8, 0)
+
+        self.assertTrue(out["infoMono"]["valid"])
+        self.assertEqual(out["infoMono"]["channels"], 1)
+        self.assertEqual(out["infoMono"]["sampleRate"], 48000)
+        self.assertEqual(out["outMonoPcmMod8"], 0)
+        self.assertGreater(out["outClipCount"], 0)
+
+        self.assertEqual(out["fnFixed"]["filename"], "RECSTART.WAV")
+        self.assertEqual(out["fnStop"]["filename"], "RECSTOP.WAV")
+        self.assertEqual(out["fnChinese"]["filename"], "LEICA_M11.WAV")
+        self.assertTrue(out["fnChinese"]["hadNonAscii"])
+        self.assertEqual(out["fnDos"]["filename"], "SND_CON.WAV")
+        self.assertTrue(out["fnDos"]["reserved"])
+        self.assertLessEqual(len(out["fnLong"]["filename"]), 48)
+
+        self.assertEqual(out["advLevels"]["okShutter"], "ok")
+        self.assertEqual(out["advLevels"]["okRec"], "ok")
+        self.assertEqual(out["advLevels"]["warnLong"], "warn")
+        self.assertEqual(out["advLevels"]["warnLead"], "warn")
+        self.assertEqual(out["advLevels"]["warnClip"], "warn")
+
     def test_exporter_stages_webusb_assets(self) -> None:
         exp = _load_module("export_web_release", EXPORTER_PATH)
         with tempfile.TemporaryDirectory(prefix="fx-export-usb-") as td:
@@ -930,6 +1076,8 @@ class WebCustomizerTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue((out_site / "lib" / "webusb-fdbg.js").is_file())
             self.assertTrue((out_site / "camera-usb.js").is_file())
+            self.assertTrue((out_site / "lib" / "wav-studio.js").is_file())
+            self.assertTrue((out_site / "audio-studio.js").is_file())
 
 
 if __name__ == "__main__":

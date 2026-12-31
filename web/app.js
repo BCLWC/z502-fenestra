@@ -270,6 +270,9 @@
     if (window.Z502CameraUsb && window.Z502CameraUsb.setLang) {
       window.Z502CameraUsb.setLang(state.lang);
     }
+    if (window.Z502AudioStudio && window.Z502AudioStudio.setLang) {
+      window.Z502AudioStudio.setLang(state.lang);
+    }
     if (state.showTree) renderTreePreview();
   }
 
@@ -837,11 +840,11 @@
       const desc = state.lang === "zh" ? p.descZh : p.descEn;
       const caution = state.lang === "zh" ? p.cautionZh : p.cautionEn;
       const fileLabel = p.id.toUpperCase() + ".WLM";
-      const verStr = meta.version ? ` · v${meta.version}` : "";
-      const sizeStr = modInfo ? ` · ${fmtBytes(modInfo.data.length)}` : "";
+      const verStr = meta.version ? `<span class="meta-tok">v${escapeHtml(meta.version)}</span>` : "";
+      const sizeStr = modInfo ? `<span class="meta-tok">${escapeHtml(fmtBytes(modInfo.data.length))}</span>` : "";
       const updatedTitle = meta.updatedFull + (meta.commit ? ` (${meta.commit})` : "");
       const updatedHtml = meta.updatedMs > 0
-        ? ` <span class="card-updated" title="${escapeHtml(updatedTitle)}">· ${escapeHtml(t("updatedPrefix") + meta.updatedShort)}</span>`
+        ? `<div class="card-updated" title="${escapeHtml(updatedTitle)}">${escapeHtml(t("updatedPrefix") + meta.updatedShort)}</div>`
         : "";
 
       let tagsHtml = "";
@@ -862,7 +865,8 @@
             `<input class="card-checkbox" type="checkbox" ${checked ? "checked" : ""} ${!available ? "disabled" : ""}>` +
             `<div>` +
               `<div class="card-title">${escapeHtml(title)}</div>` +
-              `<div class="card-meta-line"><span>${escapeHtml(fileLabel)}${escapeHtml(verStr)}${escapeHtml(sizeStr)}</span>${updatedHtml}</div>` +
+              `<div class="card-meta-line"><span class="meta-tok">${escapeHtml(fileLabel)}</span>${verStr}${sizeStr}</div>` +
+              updatedHtml +
             `</div>` +
           `</div>` +
           `<div class="badges">` +
@@ -1447,6 +1451,27 @@
       });
     }
 
+    const audioLink = $("hero-audio-link");
+    if (audioLink) {
+      audioLink.addEventListener("click", (e) => {
+        const panel = $("audio-panel");
+        if (panel && panel.scrollIntoView) {
+          e.preventDefault();
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
+    const openAudioBtn = $("open-audio-studio-btn");
+    if (openAudioBtn) {
+      openAudioBtn.addEventListener("click", () => {
+        const panel = $("audio-panel");
+        if (panel && panel.scrollIntoView) {
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
     const guideLink = $("hero-guide-link");
     if (guideLink) {
       guideLink.addEventListener("click", (e) => {
@@ -1461,8 +1486,27 @@
     $("download-zip-btn").addEventListener("click", handleDownloadZip);
     $("write-sd-btn").addEventListener("click", handleWriteSd);
 
+    function addSndAsset(filename, bytes, opts) {
+      if (!filename || !bytes) return;
+      state.assets.SND.set(filename, bytes);
+      if (opts && (opts.pluginId === "shuttr" || opts.pluginId === "recbeep")) {
+        const canSelect = !state.source || state.source.plugins.has(opts.pluginId);
+        if (canSelect && !state.selected.has(opts.pluginId)) {
+          state.selected.add(opts.pluginId);
+          state.activePreset = null;
+          renderPresets();
+          renderGrid();
+        }
+      }
+      renderAssetBoxes();
+      renderAssetLists();
+      renderDock();
+      if (state.showTree) renderTreePreview();
+    }
+
     window.Z502Customizer = {
       buildCardArtifacts,
+      addSndAsset,
       showToast,
       fmtBytes,
       getLang: () => state.lang

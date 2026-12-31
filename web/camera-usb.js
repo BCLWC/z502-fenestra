@@ -493,6 +493,16 @@
       workspace.classList.toggle("hidden", !conn);
     }
 
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof window.CustomEvent === "function") {
+      window.dispatchEvent(new window.CustomEvent("z502:usb-state", {
+        detail: {
+          connected: Boolean(conn),
+          devMode: Boolean(conn && conn.status && conn.status.devMode),
+          busy: st.busy
+        }
+      }));
+    }
+
     // Labels inside tabs
     const lbls = {
       "usb-tab-sync": t("tabSync"),
@@ -961,9 +971,39 @@
     renderAll();
   }
 
+  async function uploadNamedFile(dir, filename, bytes) {
+    if (!st.conn || !st.conn.status.devMode || st.busy || !filename || !bytes) {
+      return null;
+    }
+    st.busy = true;
+    st.lastError = "";
+    renderAll();
+    const remote = dir ? `${dir}/${filename}` : filename;
+    try {
+      const res = await st.conn.fdbg.writeFile(remote, bytes, (done, sz) => {
+        setProgress(sz > 0 ? (done * 100 / sz) : 100, `${remote} (${fmtBytes(done)} / ${fmtBytes(sz)})`);
+      });
+      toast(t("filesUploaded")(remote, res.crc32), "ok");
+      if (st.tab === "files" && st.curDir === (dir || "")) {
+        st.dirEntries = await st.conn.fdbg.listDir(st.curDir);
+      }
+      return { remote, crc32: res.crc32 };
+    } catch (err) {
+      st.lastError = formatConnectError(err);
+      setProgress(0, "");
+      toast(st.lastError, "err");
+      return null;
+    } finally {
+      st.busy = false;
+      renderAll();
+    }
+  }
+
   window.Z502CameraUsb = {
     setLang,
     isConnected: () => Boolean(st.conn),
+    canUpload: () => Boolean(st.conn && st.conn.status && st.conn.status.devMode && !st.busy),
+    uploadNamedFile,
     syncSelectedPackage
   };
 
