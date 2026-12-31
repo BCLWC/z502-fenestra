@@ -604,8 +604,21 @@ class WebCustomizerTests(unittest.TestCase):
             "audio-wave-canvas",
             "audio-advice-box",
             "open-audio-studio-btn",
+            "flow-bar",
+            "view-loader",
+            "view-plugins",
+            "view-audio",
+            "view-assets",
+            "view-usb",
+            "view-guide",
         ):
             self.assertIn(f'id="{elem_id}"', html)
+        css = (WEB_DIR / "style.css").read_text(encoding="utf-8")
+        # Only allow comments mentioning backdrop-filter, never live CSS declarations
+        active_css = "\n".join(
+            ln for ln in css.splitlines() if not ln.strip().startswith("*") and not ln.strip().startswith("/*")
+        )
+        self.assertNotIn("backdrop-filter", active_css, "avoid backdrop-filter to prevent scroll jank")
         self.assertIn("lib/webusb-fdbg.js", html)
         self.assertIn("camera-usb.js", html)
         self.assertIn("lib/wav-studio.js", html)

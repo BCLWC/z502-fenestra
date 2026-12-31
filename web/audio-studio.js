@@ -154,6 +154,9 @@
     return Studio.sanitizeWavFilename(st.filenameRaw, st.targetId);
   }
 
+    let resampledCacheKey = "";
+    let resampledCache = null;
+
   async function renderOutputAsync() {
     const seq = ++st.renderSeq;
     if (!st.channels || st.durationSec <= 0) {
@@ -162,11 +165,12 @@
       return;
     }
 
-    let resampledChannels = null;
     const selDur = Math.min(Math.max(0, st.sel.end - st.sel.start), Studio.MAX_DURATION_SEC);
     const frameCount = Math.round(selDur * Studio.SAMPLE_RATE);
+    const cacheKey = `${st.sourceName}|${st.sampleRate}|${st.sel.start.toFixed(5)}|${st.sel.end.toFixed(5)}|${st.channelsOut}`;
+    let resampledChannels = (resampledCacheKey === cacheKey) ? resampledCache : null;
 
-    if (st.sampleRate !== Studio.SAMPLE_RATE && frameCount > 0 &&
+    if (!resampledChannels && st.sampleRate !== Studio.SAMPLE_RATE && frameCount > 0 &&
         typeof window.OfflineAudioContext === "function") {
       try {
         const off = new window.OfflineAudioContext(st.channelsOut, frameCount, Studio.SAMPLE_RATE);
@@ -184,6 +188,8 @@
         for (let c = 0; c < outBuf.numberOfChannels; c++) {
           resampledChannels.push(outBuf.getChannelData(c));
         }
+        resampledCacheKey = cacheKey;
+        resampledCache = resampledChannels;
       } catch (_err) {
         resampledChannels = null;
       }
@@ -662,6 +668,7 @@
       canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
     });
 
+    let dragRaf = 0;
     canvas.addEventListener("pointermove", (e) => {
       if (!st.drag || !st.mono || st.durationSec <= 0) return;
       const t = getSecAt(e.clientX);
@@ -679,8 +686,13 @@
         const s = Math.max(0, Math.min(st.durationSec - span, st.drag.origStart + delta));
         st.sel = { start: s, end: s + span };
       }
-      drawWave();
-      renderMetaAndAdvice();
+      if (!dragRaf) {
+        dragRaf = requestAnimationFrame(() => {
+          dragRaf = 0;
+          drawWave();
+          renderMetaAndAdvice();
+        });
+      }
     });
 
     const endDrag = () => {
@@ -840,7 +852,8 @@
   window.Z502AudioStudio = {
     setLang: setLang,
     loadPreset: loadPreset,
-    setTarget: setTarget
+    setTarget: setTarget,
+    onShow: function () { drawWave(); }
   };
 
   if (window.Z502Customizer && window.Z502Customizer.getLang) {

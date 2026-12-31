@@ -152,7 +152,20 @@
     }
   };
 
+  const VIEWS = ["loader", "plugins", "audio", "assets", "usb", "guide"];
+  const HASH_TO_VIEW = {
+    loader: "loader", "loader-panel": "loader",
+    plugins: "plugins", "source-panel": "plugins",
+    audio: "audio", "audio-panel": "audio",
+    assets: "assets",
+    usb: "usb", "usb-panel": "usb",
+    guide: "guide", "guide-panel": "guide", "credits-panel": "guide"
+  };
+
   const state = {
+    view: "loader",
+    sourcePickerOpen: false,
+    usbConnected: false,
     lang: "zh",
     category: "all",
     search: "",
@@ -185,7 +198,7 @@
     el.textContent = msg;
     el.className = "toast " + (kind || "");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 4500);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
   }
 
   function t(key) {
@@ -267,6 +280,8 @@
     renderGuide();
     renderLoaderPanel();
     updateSortButton();
+    applyFlowI18n();
+    updateFlowBadges();
     if (window.Z502CameraUsb && window.Z502CameraUsb.setLang) {
       window.Z502CameraUsb.setLang(state.lang);
     }
@@ -590,6 +605,7 @@
     }
 
     $("clear-source-btn").classList.remove("hidden");
+    state.sourcePickerOpen = false;
     updateModeBadge();
     renderSourceSummary();
     renderPresets();
@@ -597,6 +613,7 @@
     renderGrid();
     renderAssetLists();
     renderDock();
+    updateFlowBadges();
     if (state.showTree) renderTreePreview();
   }
 
@@ -725,9 +742,20 @@
 
   function renderSourceSummary() {
     const box = $("source-summary");
+    const dz = $("zip-dropzone");
+    const toggleBtn = $("toggle-source-btn");
     if (!state.source) {
       box.classList.add("hidden");
+      if (dz) dz.classList.remove("hidden");
+      if (toggleBtn) toggleBtn.classList.add("hidden");
       return;
+    }
+    if (dz) dz.classList.toggle("hidden", !state.sourcePickerOpen);
+    if (toggleBtn) {
+      toggleBtn.classList.remove("hidden");
+      toggleBtn.textContent = state.sourcePickerOpen
+        ? (state.lang === "zh" ? "收起上传框" : "Hide Picker")
+        : t("changeSource");
     }
     box.classList.remove("hidden");
     box.className = "source-summary";
@@ -750,6 +778,7 @@
     renderGrid();
     renderAssetBoxes();
     renderDock();
+    updateFlowBadges();
     if (state.showTree) renderTreePreview();
     if (!silent) {
       showToast(
@@ -800,6 +829,7 @@
   function renderGrid() {
     const grid = $("plugin-grid");
     grid.innerHTML = "";
+    const frag = document.createDocumentFragment();
     const q = state.search.trim().toLowerCase();
     const all = getAllDisplayPlugins().filter((p) => {
       if (state.category !== "all" && p.category !== state.category) return false;
@@ -881,32 +911,155 @@
         (tagsHtml ? `<div class="card-footer-tags">${tagsHtml}</div>` : "");
 
       if (available) {
+        const inputEl = card.querySelector("input");
         const toggle = () => {
-          if (state.selected.has(p.id)) state.selected.delete(p.id);
-          else state.selected.add(p.id);
+          const isNow = !state.selected.has(p.id);
+          if (isNow) state.selected.add(p.id);
+          else state.selected.delete(p.id);
+          card.classList.toggle("selected", isNow);
+          if (inputEl) inputEl.checked = isNow;
           state.activePreset = null;
-          renderPresets();
-          renderGrid();
+          document.querySelectorAll("#presets-row .preset-btn").forEach((b) => b.classList.remove("active"));
           renderAssetBoxes();
           renderDock();
+          updateFlowBadges();
           if (state.showTree) renderTreePreview();
         };
         card.addEventListener("click", (e) => {
           if (e.target.tagName === "INPUT") return;
           toggle();
         });
-        card.querySelector("input").addEventListener("change", toggle);
+        inputEl.addEventListener("change", toggle);
       }
 
-      grid.appendChild(card);
+      frag.appendChild(card);
     }
+    grid.appendChild(frag);
     renderAssetBoxes();
   }
 
   function renderAssetBoxes() {
-    $("asset-snd-box").classList.toggle("hidden", !state.selected.has("shuttr") && !state.selected.has("recbeep"));
-    $("asset-lut-box").classList.toggle("hidden", !state.selected.has("colorlut"));
-    $("asset-theme-box").classList.toggle("hidden", !state.selected.has("uitheme"));
+    // All 3 asset boxes stay visible on View 4; show clear plugin-enabled hints instead of hiding.
+    const isZh = state.lang === "zh";
+    const lutEl = $("asset-lut-status");
+    if (lutEl) {
+      lutEl.textContent = state.selected.has("colorlut")
+        ? (isZh ? "COLORLUT.WLM 已勾选 · 放入 .cube/.cub 与 RECIPES.TXT" : "COLORLUT.WLM enabled · Add .cube/.cub & RECIPES.TXT")
+        : (isZh ? "添加 .cube 文件时将自动勾选 COLORLUT.WLM" : "Uploading .cube auto-enables COLORLUT.WLM");
+    }
+    const thEl = $("asset-theme-status");
+    if (thEl) {
+      thEl.textContent = state.selected.has("uitheme")
+        ? (isZh ? "UITHEME.WLM 已勾选 · BLUE.FTH / EMBER.FTH / JADE.FTH" : "UITHEME.WLM enabled · BLUE / EMBER / JADE.FTH")
+        : (isZh ? "添加 .fth 文件时将自动勾选 UITHEME.WLM" : "Uploading .fth auto-enables UITHEME.WLM");
+    }
+    const sndEl = $("asset-snd-status");
+    if (sndEl) {
+      sndEl.textContent = (state.selected.has("shuttr") || state.selected.has("recbeep"))
+        ? (isZh ? "音频插件已勾选 · 可从第 3 步一键加入或手动上传" : "Audio plugin enabled · Add from Step 3 or upload")
+        : (isZh ? "添加 .WAV 文件时将自动勾选快门声插件" : "Uploading .WAV auto-enables shutter plugin");
+    }
+  }
+
+  function setView(viewId, opts) {
+    const next = VIEWS.includes(viewId) ? viewId : "loader";
+    state.view = next;
+    const toastEl = $("toast");
+    if (toastEl && (!opts || opts.keepToast !== true)) {
+      toastEl.classList.add("hidden");
+      clearTimeout(toastTimer);
+    }
+    document.querySelectorAll(".view-page").forEach((el) => {
+      el.classList.toggle("is-active", el.getAttribute("data-view-page") === next);
+    });
+    document.querySelectorAll(".flow-step").forEach((btn) => {
+      const active = btn.getAttribute("data-view") === next;
+      btn.classList.toggle("active", active);
+      if (active) btn.setAttribute("aria-current", "step");
+      else btn.removeAttribute("aria-current");
+    });
+    if (!opts || opts.scroll !== false) {
+      window.scrollTo(0, 0);
+    }
+    if (!opts || opts.hash !== false) {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "#" + next);
+      }
+    }
+    if (next === "audio" && window.Z502AudioStudio && window.Z502AudioStudio.onShow) {
+      window.requestAnimationFrame(() => window.Z502AudioStudio.onShow());
+    }
+  }
+
+  function applyFlowI18n() {
+    const isZh = state.lang === "zh";
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    set("flow-lbl-loader", isZh ? "引导器" : "Loader");
+    set("flow-lbl-plugins", isZh ? "选插件" : "Plugins");
+    set("flow-lbl-audio", isZh ? "WAV 音频" : "WAV Audio");
+    set("flow-lbl-assets", isZh ? "LUT 与打包" : "LUT & Pack");
+    set("flow-lbl-usb", isZh ? "USB 直连" : "WebUSB");
+    set("flow-lbl-guide", isZh ? "教程与致谢" : "Guide");
+    set("hero-start-btn", isZh ? "直接去第 2 步：选插件 →" : "Go to Step 2: Plugins →");
+    set("hero-audio-cta", isZh ? "打开 WAV 音频工坊" : "Open WAV Studio");
+    set("hero-skip-note", isZh ? "已刷过 Loader 的老用户可直接跳过本页" : "Already have Loader? Skip to Step 2.");
+    set("ov-t1", isZh ? "刷入引导器（一次即可）" : "Flash Loader (One-time)");
+    set("ov-d1", isZh ? "下载 .zplugin，用 AnyZCam ZFlashKit 点 Install 安装（切勿点 Flash）。" : "Install .zplugin via AnyZCam ZFlashKit (use Install, never Flash).");
+    set("ov-t2", isZh ? "选插件 · 做音频 · 配 LUT" : "Pick Plugins · Audio · LUT");
+    set("ov-d2", isZh ? "按上方流程图切换界面，勾选插件、转换 48 kHz 快门声、加入 .cube 调色与主题。" : "Switch steps in the top bar to pick plugins, build 48 kHz WAVs, and add LUTs/themes.");
+    set("ov-t3", isZh ? "下载卡包或 WebUSB 直传" : "Download ZIP or WebUSB");
+    set("ov-d3", isZh ? "底部悬浮栏随时一键生成 SD 卡包，也可插上 USB 线免拔卡同步并热重载。" : "Build a card ZIP from the bottom dock anytime, or sync directly over USB-C.");
+    set("vf-hint-loader", isZh ? "仅适用于 Nikon Z50II 固件 C 1.03 · 全程浏览器本地处理" : "Nikon Z50II C 1.03 only · 100% local in your browser");
+    set("vf-next-loader", isZh ? "下一步：选择插件 →" : "Next: Plugins →");
+    set("vf-prev-plugins", isZh ? "← 上一步：引导器" : "← Prev: Loader");
+    set("vf-next-plugins", isZh ? "下一步：WAV 音频工坊 →" : "Next: WAV Studio →");
+    set("vf-prev-audio", isZh ? "← 上一步：选插件" : "← Prev: Plugins");
+    set("vf-next-audio", isZh ? "下一步：LUT 与打包 →" : "Next: LUT & Pack →");
+    set("vf-prev-assets", isZh ? "← 上一步：WAV 音频" : "← Prev: WAV Audio");
+    set("vf-next-assets", isZh ? "下一步：USB 直连相机 →" : "Next: WebUSB →");
+    set("vf-prev-usb", isZh ? "← 上一步：LUT 与打包" : "← Prev: LUT & Pack");
+    set("vf-next-usb", isZh ? "下一步：安装教程与致谢 →" : "Next: Guide →");
+    set("vf-prev-guide", isZh ? "← 上一步：USB 直连" : "← Prev: WebUSB");
+    set("vf-next-guide", isZh ? "回到第 2 步：选插件" : "Back to Step 2: Plugins");
+    set("assets-panel-sub", isZh ? "上传 3D LUT（.cube）、菜单主题（.fth）或检查已加入的音频素材，并配置 BOOTPKG.BIN 打包方式。" : "Upload 3D LUTs (.cube), UI themes (.fth), or review WAV files, and configure BOOTPKG.BIN.");
+    set("assets-copy-recipes-btn", isZh ? "复制配方模板" : "Copy RECIPES.TXT");
+    set("open-audio-studio-btn", isZh ? "去音频工坊" : "WAV Studio");
+  }
+
+  function updateFlowBadges() {
+    const isZh = state.lang === "zh";
+    const bl = $("flow-badge-loader");
+    if (bl) bl.textContent = state.loader ? state.loader.tag : (isZh ? "首次必装" : "1st time");
+
+    const bp = $("flow-badge-plugins");
+    if (bp) {
+      const selCount = state.source ? getSelectedModules().length : state.selected.size;
+      bp.textContent = isZh ? `${selCount} 个` : `${selCount}`;
+      bp.classList.toggle("is-has", selCount > 0);
+    }
+
+    const ba = $("flow-badge-audio");
+    if (ba) {
+      const n = state.assets.SND.size;
+      ba.textContent = n > 0 ? (isZh ? `${n} 音频` : `${n} WAV`) : "WAV";
+      ba.classList.toggle("is-has", n > 0);
+    }
+
+    const bas = $("flow-badge-assets");
+    if (bas) {
+      const n = state.assets.LUTS.size + state.assets.THEMES.size;
+      bas.textContent = n > 0 ? (isZh ? `${n} 素材` : `${n}`) : "LUT";
+      bas.classList.toggle("is-has", n > 0);
+    }
+
+    const bu = $("flow-badge-usb");
+    if (bu) {
+      bu.textContent = state.usbConnected ? (isZh ? "已连接" : "Live") : "USB";
+      bu.classList.toggle("is-live", state.usbConnected);
+    }
+
+    const bg = $("flow-badge-guide");
+    if (bg) bg.textContent = isZh ? "文档" : "Docs";
   }
 
   function renderAssetLists() {
@@ -929,6 +1082,7 @@
           state.assets[bucket].delete(name);
           renderAssetLists();
           renderDock();
+          updateFlowBadges();
           if (state.showTree) renderTreePreview();
         });
         chip.appendChild(rm);
@@ -1331,15 +1485,27 @@
   }
 
   // ---- Wire Events ----
-  function wireAssetInput(btnId, inputId, bucket) {
+  function wireAssetInput(btnId, inputId, bucket, autoPluginId) {
     $(btnId).addEventListener("click", () => $(inputId).click());
     $(inputId).addEventListener("change", async (e) => {
-      for (const f of Array.from(e.target.files || [])) {
+      const files = Array.from(e.target.files || []);
+      for (const f of files) {
         state.assets[bucket].set(f.name, new Uint8Array(await f.arrayBuffer()));
       }
+      if (files.length && autoPluginId) {
+        const canSelect = !state.source || state.source.plugins.has(autoPluginId);
+        if (canSelect && !state.selected.has(autoPluginId)) {
+          state.selected.add(autoPluginId);
+          state.activePreset = null;
+          renderPresets();
+          renderGrid();
+        }
+      }
       e.target.value = "";
+      renderAssetBoxes();
       renderAssetLists();
       renderDock();
+      updateFlowBadges();
       if (state.showTree) renderTreePreview();
     });
   }
@@ -1366,13 +1532,23 @@
 
     $("clear-source-btn").addEventListener("click", () => {
       state.source = null;
+      state.sourcePickerOpen = false;
       $("clear-source-btn").classList.add("hidden");
       updateModeBadge();
       renderSourceSummary();
       renderGrid();
       renderDock();
+      updateFlowBadges();
       if (state.showTree) renderTreePreview();
     });
+
+    const toggleSourceBtn = $("toggle-source-btn");
+    if (toggleSourceBtn) {
+      toggleSourceBtn.addEventListener("click", () => {
+        state.sourcePickerOpen = !state.sourcePickerOpen;
+        renderSourceSummary();
+      });
+    }
 
     const dz = $("zip-dropzone");
     dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
@@ -1394,6 +1570,7 @@
       renderPresets();
       renderGrid();
       renderDock();
+      updateFlowBadges();
       if (state.showTree) renderTreePreview();
     });
 
@@ -1403,6 +1580,7 @@
       renderPresets();
       renderGrid();
       renderDock();
+      updateFlowBadges();
       if (state.showTree) renderTreePreview();
     });
 
@@ -1436,52 +1614,48 @@
       if (state.showTree) renderTreePreview();
     });
 
-    wireAssetInput("add-snd-btn", "snd-input", "SND");
-    wireAssetInput("add-lut-btn", "lut-input", "LUTS");
-    wireAssetInput("add-theme-btn", "theme-input", "THEMES");
+    wireAssetInput("add-snd-btn", "snd-input", "SND", "shuttr");
+    wireAssetInput("add-lut-btn", "lut-input", "LUTS", "colorlut");
+    wireAssetInput("add-theme-btn", "theme-input", "THEMES", "uitheme");
 
-    const usbLink = $("hero-usb-link");
-    if (usbLink) {
-      usbLink.addEventListener("click", (e) => {
-        const panel = $("usb-panel");
-        if (panel && panel.scrollIntoView) {
-          e.preventDefault();
-          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    const copyRecBtn = $("assets-copy-recipes-btn");
+    if (copyRecBtn && Guide) {
+      copyRecBtn.addEventListener("click", async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(Guide.RECIPES_TEMPLATE);
+          } else {
+            copyTextFallback(Guide.RECIPES_TEMPLATE);
+          }
+          showToast(t("copiedRecipes"), "ok");
+        } catch (_err) {
+          copyTextFallback(Guide.RECIPES_TEMPLATE);
+          showToast(t("copiedRecipes"), "ok");
         }
       });
     }
 
-    const audioLink = $("hero-audio-link");
-    if (audioLink) {
-      audioLink.addEventListener("click", (e) => {
-        const panel = $("audio-panel");
-        if (panel && panel.scrollIntoView) {
-          e.preventDefault();
-          panel.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      });
-    }
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setView(btn.getAttribute("data-view")));
+    });
+    document.querySelectorAll("[data-goto-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setView(btn.getAttribute("data-goto-view")));
+    });
 
     const openAudioBtn = $("open-audio-studio-btn");
     if (openAudioBtn) {
-      openAudioBtn.addEventListener("click", () => {
-        const panel = $("audio-panel");
-        if (panel && panel.scrollIntoView) {
-          panel.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      });
+      openAudioBtn.addEventListener("click", () => setView("audio"));
     }
 
-    const guideLink = $("hero-guide-link");
-    if (guideLink) {
-      guideLink.addEventListener("click", (e) => {
-        const panel = $("guide-panel");
-        if (panel && panel.scrollIntoView) {
-          e.preventDefault();
-          panel.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      });
-    }
+    window.addEventListener("hashchange", () => {
+      const h = (window.location.hash || "").replace(/^#/, "");
+      if (HASH_TO_VIEW[h]) setView(HASH_TO_VIEW[h], { hash: false });
+    });
+
+    window.addEventListener("z502:usb-state", (e) => {
+      state.usbConnected = Boolean(e && e.detail && e.detail.connected);
+      updateFlowBadges();
+    });
 
     $("download-zip-btn").addEventListener("click", handleDownloadZip);
     $("write-sd-btn").addEventListener("click", handleWriteSd);
@@ -1501,17 +1675,21 @@
       renderAssetBoxes();
       renderAssetLists();
       renderDock();
+      updateFlowBadges();
       if (state.showTree) renderTreePreview();
     }
 
     window.Z502Customizer = {
       buildCardArtifacts,
       addSndAsset,
+      setView,
       showToast,
       fmtBytes,
       getLang: () => state.lang
     };
 
+    const initHash = (window.location.hash || "").replace(/^#/, "");
+    setView(HASH_TO_VIEW[initHash] || "loader", { scroll: false, hash: false });
     applyI18n();
     tryLoadHostedRelease();
     tryLoadLatestLoader();
