@@ -71,7 +71,6 @@ struct FxPortState {
     _Atomic uint64_t demand_load_mask;
     _Atomic uint64_t demand_unload_mask;
     _Atomic uint32_t session_heap_left;
-    _Atomic uint32_t standby_paused;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
 

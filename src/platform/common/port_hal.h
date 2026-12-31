@@ -30,8 +30,6 @@ typedef struct FxPortFeatureHooks {
     void (*on_page_closed)(FxPortState *s, FxNativePage *page);
     void (*on_modules_started)(FxPortState *s);
     void (*on_shutdown_stop)(FxPortState *s);
-    void (*on_standby_suspend)(FxPortState *s);
-    void (*on_standby_resume)(FxPortState *s);
     int (*extra_quiesced)(FxPortState *s);
     void (*on_ptp_disconnect)(FxPortState *s);
     void (*on_ptp_revoke)(FxPortState *s);

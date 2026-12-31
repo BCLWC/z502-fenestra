@@ -2140,8 +2140,6 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if target in ('z63-c201', 'z50ii-c103'):
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if target == 'z50ii-c103':
-        port_defines.append('FX_Z502_REVERSIBLE_STANDBY=1')
-    if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
         port_defines.extend(_z50ii_grid_defines(spec))
         port_defines.extend(_z50ii_orientation_defines(spec))

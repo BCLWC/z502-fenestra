@@ -449,10 +449,6 @@ static FxNativePage *refresh_catalog_page(FxPortState *s, FxZ63FeatureState *fs)
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || group != 2u) return 0;
-#ifdef FX_Z502_ENGLISH_FALLBACK
-    if (atomic_load_explicit(&fs->standby_paused, memory_order_acquire))
-        fx_z502_standby_resume(s);
-#endif
     id &= 65535u;
     if (atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel)) {
         /* Plugin tasks only set dirty; the GUI task refreshes in place below. */
