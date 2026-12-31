@@ -236,8 +236,8 @@ void fx_z502_lut_pair_off(void) { fx_lut_pair_mode_set(LUT_PAIR_OFF); }
 void fx_z502_lut_pair_next(void) { fx_lut_pair_mode_set((fx_lut_pair_mode() + 1u) % LUT_PAIR_MODES); }
 const uint16_t *fx_z502_lut_pair_label(void)
 {
-    static const uint16_t *const text[6] = {u"LUT Dual Core: Off", u"LUT Dual Core: On", u"LUT Dual Core: Check",
-                                            u"LUT Dual Core: Starting", u"LUT Dual Core: One core", u"LUT Dual Core: Error, off"};
+    static const uint16_t *const text[6] = {u"Dual Core: Off", u"Dual Core: On", u"Dual Core: Check",
+                                            u"Dual Core: Starting", u"Dual Core: One core", u"Dual Core: Error, off"};
     const uint32_t with = fx_lut_pair_mode(), now = atomic_load(&state);
     return text[!with ? 0u : fx_lut_pair_broken() ? 5u : now < READY ? 3u : now > READY ? 4u : with];
 }

@@ -86,4 +86,5 @@ HOT_PORT_SOURCES = frozenset({
     'src/platform/z63_c201/module_services/core/lut_table.c',
     'src/platform/z63_c201/module_services/core/lut_pair.c',
     'src/platform/z63_c201/module_services/core/lut_preview.c',
+    'src/platform/z63_c201/module_services/core/photo_fx_accel.c',
 })

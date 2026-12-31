@@ -13,7 +13,22 @@ enum { LUT_PAIR_OFF, LUT_PAIR_ON, LUT_PAIR_CHECK, LUT_PAIR_MODES };     /* CHECK
 /* why a picture had one core only */
 enum { LUT_PAIR_BOTH, LUT_PAIR_NO_HELPER, LUT_PAIR_WRONG, LUT_PAIR_INSIDE, LUT_PAIR_MEMORY, LUT_PAIR_NEVER_CAME, LUT_PAIR_WHYS };
 enum { LUT_PAIR_STACK = 8192u, LUT_PAIR_SLOTS = 3u, LUT_PAIR_SLOT = 22272u,      /* two rows of 5568 pixels, Y and chroma */
-       LUT_PAIR_KEPT = 48u };
+       LUT_PAIR_KEPT = 48u, LUT_PAIR_MAX_RO = 4u };
+typedef struct { const void *ptr; uint64_t bytes; } LutPairSpan;
+typedef int (*LutPairRowsFn)(const void *ctx, uint8_t *y, uint8_t *c,
+                             uint32_t y_stride, uint32_t c_stride,
+                             uint32_t width, uint32_t first_row, uint32_t rows);
+typedef struct {
+    const void    *ctx;
+    uint32_t       ctx_bytes;
+    LutPairRowsFn  fn;
+    uint8_t       *y, *c;                       /* c == NULL for Y-only jobs (up to 4 rows per 22272 B slot) */
+    uint32_t       y_stride, c_stride, width, height;
+    uint32_t       min_pixels;
+    uint32_t       ro_count;
+    LutPairSpan    ro[LUT_PAIR_MAX_RO];
+    void         (*on_band)(void);
+} LutPairJob;
 typedef struct {
     _Alignas(64) uint8_t stack[LUT_PAIR_STACK];
     _Alignas(64) uint8_t slot[LUT_PAIR_SLOTS][LUT_PAIR_SLOT];
@@ -37,6 +52,8 @@ int fx_lut_pair_steady(void);
 uint32_t fx_lut_pair_busy_us(void);             /* how long the helper has worked, all together. It goes round after 71 minutes */
 /* the holder of the lock of the LUT. 1: the whole picture is done. 0: nothing of it is */
 int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f);
+/* generic dual-strip job (3D LUT, PhotoFX, etc.). 1: done. 0: caller should run single-core. */
+int fx_lut_pair_run(const LutPairJob *job);
 void fx_lut_pair_end(uint32_t all_us);          /* the picture is finished, also after a 0 */
 /* 1: the helper has nothing of a picture or a table in its hands. leave() waits for that, some milliseconds at the most */
 int fx_lut_pair_quiet(void);
@@ -56,6 +73,7 @@ uint64_t fx_lut_pair_shared(const void *at, uint64_t bytes);
 void fx_lut_pair_pause(void);                   /* very short, without the kernel */
 #else
 static inline int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f) { (void)fine; (void)f; return 0; }
+static inline int fx_lut_pair_run(const LutPairJob *job) { (void)job; return 0; }
 static inline void fx_lut_pair_end(uint32_t all_us) { (void)all_us; }
 static inline int fx_lut_pair_steady(void) { return 0; }
 static inline int fx_lut_pair_quiet(void) { return 1; }

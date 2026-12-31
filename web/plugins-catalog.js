@@ -345,7 +345,7 @@
     isoauto:  { sessionKb: 192, serviceKb: 0 },   // double-press ISO Auto-ISO toggle
     facedpad: { sessionKb: 192, serviceKb: 0 },   // Auto-area AF 4-way D-pad face selector
     spaf:     { sessionKb: 192, serviceKb: 0 },   // Single-point AF subject detection (static Port state)
-    photofx:  { sessionKb: 640, serviceKb: 0 },   // 486 KiB EL0 image (Zf 512x256 torus + 16x16 u8 grid + 32-row Y strip)
+    photofx:  { sessionKb: 500, serviceKb: 0 },   // 8-row strip + EL1 Pass 2 accel (Zf 512x256 torus + 16x16 u8 grid + date stamp)
     uitheme:  { sessionKb: 212, serviceKb: 120 }, // 45.2 KiB EL0 image + palette/icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
     afmodel:  { sessionKb: 216, serviceKb: 64 },  // model runs in dedicated 19 MiB IPU pool; small staging

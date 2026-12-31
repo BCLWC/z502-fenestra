@@ -23,7 +23,7 @@ ALL_MS_SOURCES = [
     'subject_prefer.c', 'core/subject_prefer.c',
     'ui_theme.c', 'core/ui_theme.c', 'core/ui_theme_assets.c',
     'record_sound.c', 'core/record_sound.c', 'core/record_sound_dsp.c',
-    'photo_finish.c', 'core/photo_finish.c',
+    'photo_finish.c', 'core/photo_finish.c', 'core/photo_fx_accel.c',
     'display_scene.c', 'core/display_scene.c',
     'stabilizer_guide.c', 'core/stabilizer_guide.c', 'core/stabilizer_guide_draw.c',
     'recording_state.c', 'rewrite_port.c', 'video_rates.c',

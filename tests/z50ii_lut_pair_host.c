@@ -300,7 +300,7 @@ int main(void)
     assert(fx_lut_pair_mode() == LUT_PAIR_CHECK);
     fx_z502_lut_pair_next();
     assert(!fx_lut_pair_mode());
-    label("LUT Dual Core: Off");
+    label("Dual Core: Off");
     text();
     setting();
     power();

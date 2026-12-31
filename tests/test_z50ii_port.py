@@ -335,6 +335,28 @@ class Z50IIPortContractTests(unittest.TestCase):
         for name in ('z50ii_lut_pair.c', 'z50ii_power_log.c'):
             (ROOT / 'src/platform/z50ii_c103' / name).read_text(encoding='ascii')
 
+    def _run_photo_fx_accel(self, *flags) -> None:
+        cc = toolchain.resolve_host_cc()
+        if not cc:
+            self.skipTest("C compiler required")
+        ms = ROOT / 'src/platform/z63_c201/module_services'
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'photo_fx_accel-test'
+            subprocess.run([
+                cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DZ502_LUT_PAIR=1', *flags,
+                '-Iinclude', '-Isrc', '-I', ms, '-I', ms / 'core', '-I', ms / 'port_abi',
+                'tests/z50ii_photo_fx_accel_host.c', ms / 'core/photo_fx_accel.c',
+                ms / 'core/lut_pair.c', ms / 'core/lut_table.c', 'src/memory.c', '-o', exe,
+            ], cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=60)
+
+    def test_photo_fx_accel_swar_and_dual_core(self) -> None:
+        self._run_photo_fx_accel()
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX threads required')
+    def test_photo_fx_accel_threaded(self) -> None:
+        self._run_photo_fx_accel('-DLUT_THREADS', '-pthread')
+
     def test_wav_shutter_route_contract(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)
         defs = dict(item.split('=', 1) for item in bcf._z50ii_wav_shutter_defines(spec))

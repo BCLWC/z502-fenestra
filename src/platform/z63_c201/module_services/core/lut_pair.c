@@ -16,15 +16,19 @@ enum { ROWS_MAX = 8u, BAND = 16u, TRUST = 256u, SAMPLE = 64u,
        PATIENCE_US = 1000u,                     /* for a piece the helper is at: to do it again takes less than half of it */
        SPIN_US = 1000u, LEAVE_TICKS = 20u, LATE_MAX = 3u, SPINS = 4000u };
 
-/* All that both cores look at is in here, so that one question tells whether they see the same */
 static _Alignas(64) struct {
     _Atomic uint32_t job, inside, ends, refused, came, came_at, full[LUT_PAIR_SLOTS];
     const LutFine *fine;
+    const void *ctx;
+    uint32_t ctx_bytes;
+    LutPairRowsFn fn;
+    void (*on_band)(void);
     LutFrame frame;
-    uint32_t rows, pieces, core;
-    uint64_t planes[2], table, own;
+    uint32_t rows, pieces, core, has_c, ro_count;
+    uint64_t planes[2], table, own, ctx_hash, ro_hash[LUT_PAIR_MAX_RO];
+    LutPairSpan ro[LUT_PAIR_MAX_RO];
 } both;
-static _Atomic uint32_t mode, broken, steady, busy_us;
+static _Atomic uint32_t mode, broken, steady, busy_us, run_busy;
 static _Atomic(LutPairRoom *) room;
 static uint32_t number;                         /* from here on only the holder of the lock */
 static LutPairCount total;
@@ -100,18 +104,20 @@ static int same(const uint8_t *a, const uint8_t *b, uint32_t bytes)
     for (; i < bytes; ++i) if (a[i] != b[i]) return 0;
     return 1;
 }
-/* rows in a buffer: all of Y, then all of the chroma, without gaps */
+/* rows in a buffer: all of Y, then (when has_c) all of the chroma, without gaps */
 static LutFrame in_slot(uint32_t k, uint32_t rows)
 {
     const uint32_t w = both.frame.width;
     uint8_t *at = atomic_load_explicit(&room, memory_order_relaxed)->slot[k];
-    return (LutFrame){.y = at, .uv = at + (size_t)rows * w, .y_stride = w, .uv_stride = w, .width = w, .height = rows, .flags = both.frame.flags};
+    return (LutFrame){.y = at, .uv = both.has_c ? at + (size_t)rows * w : 0,
+                      .y_stride = w, .uv_stride = both.has_c ? w : 0u,
+                      .width = w, .height = rows, .flags = both.frame.flags};
 }
 static LutFrame in_picture(uint32_t p)
 {
     LutFrame f = both.frame;
     f.y += (size_t)p * both.rows * f.y_stride;
-    f.uv += (size_t)p * both.rows * f.uv_stride;
+    if (both.has_c) f.uv += (size_t)p * both.rows * f.uv_stride;
     f.height = rows_of(p);
     return f;
 }
@@ -119,7 +125,7 @@ static void copy_rows(const LutFrame *to, const LutFrame *from)
 {
     for (uint32_t i = 0u; i < to->height; ++i) {
         copy(to->y + (size_t)i * to->y_stride, from->y + (size_t)i * from->y_stride, to->width);
-        copy(to->uv + (size_t)i * to->uv_stride, from->uv + (size_t)i * from->uv_stride, to->width);
+        if (both.has_c) copy(to->uv + (size_t)i * to->uv_stride, from->uv + (size_t)i * from->uv_stride, to->width);
     }
 }
 
@@ -140,9 +146,19 @@ static int is_free(uint32_t k, uint32_t now)
 static int sees_the_same(void)
 {
     const LutFrame *f = &both.frame;
-    return fx_lut_pair_shared(&both, sizeof(both)) == both.own && fx_lut_pair_shared(both.fine, sizeof(*both.fine)) == both.table &&
-           fx_lut_pair_shared(f->y, (uint64_t)f->y_stride * f->height) == both.planes[0] &&
-           fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height) == both.planes[1];
+    if (fx_lut_pair_shared(&both, sizeof(both)) != both.own) return 0;
+    if (fx_lut_pair_shared(f->y, (uint64_t)f->y_stride * f->height) != both.planes[0]) return 0;
+    if (both.has_c && fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height) != both.planes[1]) return 0;
+    if (!both.fn) return fx_lut_pair_shared(both.fine, sizeof(*both.fine)) == both.table;
+    if (both.ctx_bytes && fx_lut_pair_shared(both.ctx, both.ctx_bytes) != both.ctx_hash) return 0;
+    for (uint32_t i = 0u; i < both.ro_count; ++i)
+        if (both.ro[i].bytes && fx_lut_pair_shared(both.ro[i].ptr, both.ro[i].bytes) != both.ro_hash[i]) return 0;
+    return 1;
+}
+static int run_piece(const LutFrame *f, uint32_t first_row, uint32_t n)
+{
+    if (!both.fn) return lut_fine_rows(both.fine, f, 0u, n) == LUT_OK;
+    return both.fn(both.ctx, f->y, both.has_c ? f->uv : 0, f->y_stride, f->uv_stride, f->width, first_row, n);
 }
 static void help(uint32_t now)
 {
@@ -155,7 +171,7 @@ static void help(uint32_t now)
         if (p == both.pieces) return;
         const LutFrame from = in_picture(p), to = in_slot(k, from.height);
         copy_rows(&to, &from);
-        if (!open_still(now) || lut_fine_rows(both.fine, &to, 0u, to.height) != LUT_OK) return;
+        if (!open_still(now) || !run_piece(&to, p * both.rows, to.height)) return;
         atomic_store_explicit(&both.full[k], p + 1u, memory_order_release);
     }
 }
@@ -172,7 +188,14 @@ void fx_lut_pair_help(void)
 }
 
 /* ---- the first core ---- */
-static void mine(uint32_t p) { (void)lut_fine_rows(both.fine, &both.frame, p * both.rows, p * both.rows + rows_of(p)); }
+static void mine(uint32_t p)
+{
+    const uint32_t first = p * both.rows, n = rows_of(p);
+    if (!both.fn) (void)lut_fine_rows(both.fine, &both.frame, first, first + n);
+    else (void)both.fn(both.ctx, both.frame.y + (size_t)first * both.frame.y_stride,
+                       both.has_c ? both.frame.uv + (size_t)first * both.frame.uv_stride : 0,
+                       both.frame.y_stride, both.frame.uv_stride, both.frame.width, first, n);
+}
 
 /* The next piece of the helper, if it is ready. They come in their order: from the last one up, one buffer after the other. */
 static int take_one(LutPairEntry *e, int all)
@@ -186,7 +209,7 @@ static int take_one(LutPairEntry *e, int all)
         int fine = 1;
         for (uint32_t i = 0u; fine && i < to.height; ++i)
             fine = same(to.y + (size_t)i * to.y_stride, from.y + (size_t)i * from.y_stride, to.width) &&
-                   same(to.uv + (size_t)i * to.uv_stride, from.uv + (size_t)i * from.uv_stride, to.width);
+                   (!both.has_c || same(to.uv + (size_t)i * to.uv_stride, from.uv + (size_t)i * from.uv_stride, to.width));
         if (!fine) { ++e->wrong; atomic_store(&broken, 1u); }
     } else copy_rows(&to, &from);
     ++e->helped;
@@ -194,23 +217,38 @@ static int take_one(LutPairEntry *e, int all)
     return 1;
 }
 
-static uint32_t open_picture(const LutFine *fine, const LutFrame *f)
+static uint32_t open_common(const LutFine *fine, const LutPairJob *job, const LutFrame *f)
 {
     if (atomic_load(&broken)) return LUT_PAIR_WRONG;
     if (!atomic_load(&room)) return LUT_PAIR_NO_HELPER;
     if (total.late >= LATE_MAX || !fx_lut_pair_quiet()) return LUT_PAIR_INSIDE;
-    const uint32_t most = LUT_PAIR_SLOT / (2u * f->width);
+    const uint32_t has_c = job ? (job->c != 0) : 1u;
+    const uint32_t row_bytes = has_c ? (2u * f->width) : f->width;
+    const uint32_t most = LUT_PAIR_SLOT / row_bytes;
     both.fine = fine;
+    both.ctx = job ? job->ctx : 0;
+    both.ctx_bytes = job ? job->ctx_bytes : 0u;
+    both.fn = job ? job->fn : 0;
+    both.on_band = job ? job->on_band : fx_lut_probe_band;
     both.frame = *f;
+    both.has_c = has_c;
     both.rows = most < ROWS_MAX ? most : ROWS_MAX;
     both.pieces = (f->height + both.rows - 1u) / both.rows;
     both.core = fx_lut_pair_core();
     both.own = fx_lut_pair_shared(&both, sizeof(both));
-    both.table = fx_lut_pair_shared(fine, sizeof(*fine));
     both.planes[0] = fx_lut_pair_shared(f->y, (uint64_t)f->y_stride * f->height);
-    both.planes[1] = fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height);
-    if (!both.own || !both.table || !both.planes[0] || !both.planes[1] || !fx_lut_pair_shared(atomic_load(&room), sizeof(LutPairRoom)))
+    both.planes[1] = has_c ? fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height) : 1u;
+    both.table = job ? 1u : fx_lut_pair_shared(fine, sizeof(*fine));
+    both.ctx_hash = (job && job->ctx_bytes) ? fx_lut_pair_shared(job->ctx, job->ctx_bytes) : 1u;
+    both.ro_count = job ? job->ro_count : 0u;
+    if (!both.own || !both.planes[0] || !both.planes[1] || !both.table || !both.ctx_hash ||
+        !fx_lut_pair_shared(atomic_load(&room), sizeof(LutPairRoom)))
         return LUT_PAIR_MEMORY;
+    for (uint32_t i = 0u; i < both.ro_count; ++i) {
+        both.ro[i] = job->ro[i];
+        both.ro_hash[i] = both.ro[i].bytes ? fx_lut_pair_shared(both.ro[i].ptr, both.ro[i].bytes) : 1u;
+        if (!both.ro_hash[i]) return LUT_PAIR_MEMORY;
+    }
     for (uint32_t k = 0u; k < LUT_PAIR_SLOTS; ++k) atomic_store(&both.full[k], 0u);
     atomic_store(&both.ends, both.pieces << 16);
     atomic_store(&both.refused, 0u);
@@ -220,21 +258,20 @@ static uint32_t open_picture(const LutFine *fine, const LutFrame *f)
     return LUT_PAIR_BOTH;
 }
 
-int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f)
+static int drive(const LutFine *fine, const LutPairJob *job, const LutFrame *f)
 {
     const uint32_t with = atomic_load(&mode);
     LutPairEntry *e = &entry[atomic_load(&entries) % LUT_PAIR_KEPT];
     e->open = 0u;
-    if (!with || !fine || f->flags & LUT_FRAME_420 || !f->width || f->width > LUT_PAIR_SLOT / 2u || (uint64_t)f->width * f->height < LUT_PAIR_PIXELS) return 0;
     *e = (LutPairEntry){.size = f->width | f->height << 16, .start_us = fx_color_lut_us(), .mode = (uint8_t)with, .open = 1u, .left = 1u};
-    e->why = (uint8_t)open_picture(fine, f);
+    e->why = (uint8_t)open_common(fine, job, f);
     if (e->why) return 0;
     fx_lut_pair_wake();
     e->pieces = (uint16_t)both.pieces;
     const int all = with == LUT_PAIR_CHECK || total.checked < TRUST;    /* the first ones in any case, before anything is believed */
     uint32_t p, row = 0u;
     while ((p = claim(1)) != both.pieces) {
-        if (p * both.rows >= row) { fx_lut_probe_band(); row += BAND; }
+        if (both.on_band && p * both.rows >= row) { both.on_band(); row += BAND; }
         mine(p);
         while (take_one(e, all)) {}
         if (atomic_load(&broken) || atomic_load(&mode) != with) atomic_store(&both.job, 0u);
@@ -256,13 +293,39 @@ int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f)
     return 1;
 }
 
+int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f)
+{
+    const uint32_t with = atomic_load(&mode);
+    entry[atomic_load(&entries) % LUT_PAIR_KEPT].open = 0u;
+    if (!with || !fine || (f->flags & LUT_FRAME_420) || !f->width || f->width > LUT_PAIR_SLOT / 2u ||
+        (uint64_t)f->width * f->height < LUT_PAIR_PIXELS) return 0;
+    if (atomic_exchange(&run_busy, 1u)) return 0;
+    return drive(fine, 0, f);
+}
+
+int fx_lut_pair_run(const LutPairJob *job)
+{
+    const uint32_t with = atomic_load(&mode);
+    if (!with || !job || !job->fn || !job->y || !job->width || !job->height || job->ro_count > LUT_PAIR_MAX_RO) return 0;
+    const uint32_t row_bytes = job->c ? (2u * job->width) : job->width;
+    const uint32_t min_px = job->min_pixels ? job->min_pixels : LUT_PAIR_PIXELS;
+    if (row_bytes > LUT_PAIR_SLOT || (uint64_t)job->width * job->height < min_px) return 0;
+    if (atomic_exchange(&run_busy, 1u)) return 0;
+    const LutFrame f = {.y = job->y, .uv = job->c, .y_stride = job->y_stride, .uv_stride = job->c_stride,
+                        .width = job->width, .height = job->height, .flags = 0u};
+    const uint32_t from = fx_color_lut_us();
+    const int done = drive(0, job, &f);
+    fx_lut_pair_end(fx_color_lut_us() - from);
+    return done;
+}
+
 void fx_lut_pair_end(uint32_t all_us)
 {
     LutPairEntry *e = &entry[atomic_load(&entries) % LUT_PAIR_KEPT];
     if (!e->open) return;
     e->open = 0u;
     e->all_us = all_us;
-    if ((e->size & 65535u) * (e->size >> 16) >= PHOTO)
+    if (!both.fn && (e->size & 65535u) * (e->size >> 16) >= PHOTO)
         atomic_store(&steady, (uint32_t)(e->why == LUT_PAIR_BOTH && e->left && !e->wrong && all_us < STEADY_US));
     ++total.pictures;
     if (e->why == LUT_PAIR_BOTH) ++total.both;
@@ -274,4 +337,5 @@ void fx_lut_pair_end(uint32_t all_us)
     total.wrong += e->wrong;
     if (e->waited_us > total.longest_us) total.longest_us = e->waited_us;
     atomic_fetch_add(&entries, 1u);
+    atomic_store(&run_busy, 0u);
 }

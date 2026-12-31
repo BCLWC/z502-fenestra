@@ -1,6 +1,7 @@
 /* Nothing here needs a lock that the photo task and a module's worker would both hold: they meet in the atomic `phase`
  * of a seat. */
 #include "photo_finish.h"
+#include "photo_fx_accel.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
 #include <stdatomic.h>
@@ -134,6 +135,19 @@ static FxResult rows(Seat *s, FxPlatformOwner *owner, const FxServiceRequest *q,
     return e;
 }
 
+static FxResult apply_fx(Seat *s, FxPlatformOwner *owner, const FxServiceRequest *q)
+{
+    FxPhotoFxApply r;
+    if (q->bytes != sizeof r) return FX_ARGUMENT;
+    memcpy(&r, q->data, sizeof r);
+    if (atomic_exchange(&s->copying, 1u)) return FX_BUSY;
+    FxResult e = (atomic_load(&s->phase) != TAKEN || atomic_load(&s->lease) != r.lease) ? FX_STALE :
+                 fx_photo_fx_apply(owner, now.y, now.c, now.y_stride, now.c_stride, now.width, now.height, &r);
+    if (e == FX_OK && r.flags) now.written = 1u;
+    atomic_store(&s->copying, 0u);
+    return e;
+}
+
 FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a)
 {
     if (op == FX_RESOURCE_ATTACH) return sit(token);
@@ -143,6 +157,7 @@ FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, co
     const uint32_t what = (uint32_t)q->arg[2];
     if (what == FX_PHOTO_REGISTER) return enlist(s, q, a);
     if (what == FX_PHOTO_READ || what == FX_PHOTO_WRITE) return rows(s, owner, q, what == FX_PHOTO_WRITE);
+    if (what == FX_PHOTO_APPLY_FX) return apply_fx(s, owner, q);
     if (what == FX_PHOTO_DONE) {
         FxPhotoDone d;
         if (q->bytes != sizeof d) return FX_ARGUMENT;

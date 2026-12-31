@@ -29,7 +29,7 @@ class PhotoFinishTests(unittest.TestCase):
                    '-Iinclude', '-Isrc', '-I', MS, '-I', MS / 'core', '-I', MS / 'port_abi',
                    *('-D' + flag for flag in DEFINES),
                    ROOT / 'tests/z50ii_photo_finish_host.c', Z50 / 'z50ii_photo_finish.c',
-                   Z50 / 'z50ii_ms_stubs.c', MS / 'core/photo_finish.c', 'src/memory.c',
+                   Z50 / 'z50ii_ms_stubs.c', MS / 'core/photo_finish.c', MS / 'core/photo_fx_accel.c', 'src/memory.c',
                    '-o', exe]
             subprocess.run(cmd, cwd=ROOT, env=toolchain.host_compile_env(), check=True, timeout=90)
             subprocess.run([exe], check=True, timeout=45)

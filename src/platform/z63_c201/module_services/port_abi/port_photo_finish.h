@@ -60,8 +60,27 @@ enum {
     /* FxPhotoDone: the picture goes on. FX_STALE: the lease had already ended. */
     FX_PHOTO_DONE = 6,
     /* no data. FX_OK: reply is FxPhotoTime (valid=0 if camera RTC inactive or unreadable). */
-    FX_PHOTO_TIME = 7
+    FX_PHOTO_TIME = 7,
+    /* FxPhotoFxApply: apply PhotoFX Pass 2 (grain/mist/date) directly in EL1 with optional Core 1 dual-strip.
+     * FX_STALE: lease ended; FX_BOUNDS/FX_ARGUMENT: invalid table pointer or geometry; FX_BUSY: copying. */
+    FX_PHOTO_APPLY_FX = 8
 };
+
+#define FX_PHOTO_FX_GRAIN 1u
+#define FX_PHOTO_FX_MIST  2u
+#define FX_PHOTO_FX_STAMP 4u
+
+typedef struct {
+    uint32_t lease, flags;
+    uint32_t grain_ox, grain_oy;
+    uint32_t cell_shift, gw, gh, reserved0;
+    uint32_t posture, stamp_mw, stamp_w, stamp_h;
+    uint32_t stamp_x0, stamp_y0, stamp_x1, stamp_y1;
+    uint64_t grain_tile;                 /* 512 * 256 B int8_t when flags & FX_PHOTO_FX_GRAIN */
+    uint64_t mist_core;                  /* gw * gh B uint8_t when flags & FX_PHOTO_FX_MIST */
+    uint64_t date_mask;                  /* 240 * 36 B uint8_t when flags & FX_PHOTO_FX_STAMP */
+    uint64_t date_glow;                  /* 240 * 36 B uint8_t when flags & FX_PHOTO_FX_STAMP */
+} FxPhotoFxApply;
 
 /* FxPhotoRegister.order: what works on colour as the camera made it comes first, what belongs to the film last */
 #define FX_PHOTO_ORDER_LUT  100u
@@ -135,5 +154,6 @@ _Static_assert(sizeof(FxPhotoPicture) == 48u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoRows) == 40u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoDone) == 8u, "camera.photo.finish v1");
 _Static_assert(sizeof(FxPhotoTime) == 16u, "camera.photo.finish v1 time");
+_Static_assert(sizeof(FxPhotoFxApply) == 96u, "camera.photo.finish v1 apply_fx");
 _Static_assert(sizeof(FxPhotoLog) == 8u, "camera.photo.log v1");
 #endif
