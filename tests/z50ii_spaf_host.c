@@ -43,6 +43,8 @@ void fx_z502_gyro_tick(void) {}
 const FxZ63ModuleService fx_z502_shutter_count_service = {0};
 const FxZ63ModuleService fx_z502_iso_double_service = {0};
 const FxZ63ModuleService fx_z502_face_dpad_service = {0};
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void) {}
 
 static int g_master = 1;
 static uint32_t g_stock_s1_calls;

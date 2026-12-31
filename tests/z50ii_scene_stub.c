@@ -13,4 +13,7 @@ const FxZ63ModuleService fx_z502_face_dpad_service = {0};
 const FxZ63ModuleService fx_z502_spaf_service = {0};
 void fx_z502_spaf_tick(void);
 void fx_z502_spaf_tick(void) {}
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void);
+void fx_z502_lens_info_tick(void) {}
 void fx_z63_display_scene_stop_all(void) {}

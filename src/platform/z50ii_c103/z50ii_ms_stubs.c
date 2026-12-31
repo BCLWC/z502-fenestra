@@ -29,6 +29,7 @@ enum {
     Z502_MS_ISO_DOUBLE = 25u,
     Z502_MS_FACE_DPAD = 26u,
     Z502_MS_SPAF = 27u,
+    Z502_MS_LENS_INFO = 28u,
     Z502_MS_SLOTS = 32u,
     Z502_MS_END = Z502_MS_SLOTS + 1u
 };
@@ -87,6 +88,8 @@ extern const Z502ModuleService fx_z502_iso_double_service;
 extern const Z502ModuleService fx_z502_face_dpad_service;
 extern const Z502ModuleService fx_z502_spaf_service;
 extern void fx_z502_spaf_tick(void);
+extern const Z502ModuleService fx_z502_lens_info_service;
+extern void fx_z502_lens_info_tick(void);
 extern int fx_z63_port_master_on(void);
 
 /* Add new Z50II services here using the slot reserved in
@@ -117,6 +120,7 @@ static const Z502ServiceSlot k_z502_slots[Z502_MS_SLOTS] = {
     [Z502_MS_ISO_DOUBLE - 1u]    = { &fx_z502_iso_double_service,    0 },
     [Z502_MS_FACE_DPAD - 1u]     = { &fx_z502_face_dpad_service,     0 },
     [Z502_MS_SPAF - 1u]          = { &fx_z502_spaf_service,          fx_z502_spaf_tick },
+    [Z502_MS_LENS_INFO - 1u]     = { &fx_z502_lens_info_service,     fx_z502_lens_info_tick },
 };
 
 static _Atomic uint64_t s_z502_users[Z502_MS_SLOTS];

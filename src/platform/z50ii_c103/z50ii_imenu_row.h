@@ -36,4 +36,9 @@ extern const uint32_t fx_z502_imenu_title;           /* text number of the title
 void fx_z502_imenu_row_layer(uint64_t unit);
 /* there too: like ds_cam_layer(), and also the layer of the rear screen */
 int fx_z502_imenu_layer(uint64_t unit, DsLayer *l);
+/* shared Aileron 32px 4-bit font and uncached 16-byte display-layer DRAM accessors */
+uint32_t fx_z502_imenu_font_width(const char *t, uint32_t room, uint32_t *count);
+void fx_z502_imenu_font_line(uint8_t *line, uint32_t w, uint32_t x, uint32_t y, const char *t, uint32_t count);
+void fx_z502_screen_read(void *to, const void *from, uint32_t bytes);
+void fx_z502_screen_write(void *to, const void *from, uint32_t bytes);
 #endif

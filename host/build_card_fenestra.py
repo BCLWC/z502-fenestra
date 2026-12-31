@@ -1539,6 +1539,76 @@ def _z50ii_gyro_defines(spec, original=None):
     ]
 
 
+def _z50ii_lens_info_defines(spec, original=None):
+    """Verify read-only Z50II Slot 28 focal length and focus distance addresses."""
+    cfg = spec['lens_info']
+    expected_keys = {
+        'group_table_entry', 'focal_item_entry', 'focal_ram_addr',
+        'exact_focal_ram_addr', 'mf_bar_ram_addr',
+        'dist_mm_ram_addr', 'dist_mft_ram_addr', 'dist_valid_ram_addr',
+        'prop_store_site', 'prop_store_sig',
+        'dist_publish_site', 'dist_publish_sig',
+        'live_dist_copy_site', 'live_dist_copy_sig',
+        'live_focal_copy_site', 'live_focal_copy_sig',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid lens_info profile keys')
+    group_entry = int(str(cfg['group_table_entry']), 0)
+    focal_entry = int(str(cfg['focal_item_entry']), 0)
+    focal_ram = int(str(cfg['focal_ram_addr']), 0)
+    exact_ram = int(str(cfg['exact_focal_ram_addr']), 0)
+    bar_ram = int(str(cfg['mf_bar_ram_addr']), 0)
+    dist_mm = int(str(cfg['dist_mm_ram_addr']), 0)
+    dist_mft = int(str(cfg['dist_mft_ram_addr']), 0)
+    dist_valid = int(str(cfg['dist_valid_ram_addr']), 0)
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    for name, addr, sz in (
+        ('focal_ram_addr', focal_ram, 4),
+        ('exact_focal_ram_addr', exact_ram, 8),
+        ('mf_bar_ram_addr', bar_ram, 4),
+        ('dist_mm_ram_addr', dist_mm, 4),
+        ('dist_mft_ram_addr', dist_mft, 4),
+        ('dist_valid_ram_addr', dist_valid, 4),
+    ):
+        if not (lo <= addr <= hi - sz) or (addr % 4) != 0:
+            raise ValueError(f'invalid lens_info RAM address {name}={addr:#x}')
+    if dist_mft != dist_mm + 4 or dist_valid != dist_mm + 8:
+        raise ValueError('invalid lens_info distance RAM adjacency')
+    sigs = (
+        ('prop_store', int(str(cfg['prop_store_site']), 0), bytes.fromhex(str(cfg['prop_store_sig']))),
+        ('dist_publish', int(str(cfg['dist_publish_site']), 0), bytes.fromhex(str(cfg['dist_publish_sig']))),
+        ('live_dist_copy', int(str(cfg['live_dist_copy_site']), 0), bytes.fromhex(str(cfg['live_dist_copy_sig']))),
+        ('live_focal_copy', int(str(cfg['live_focal_copy_site']), 0), bytes.fromhex(str(cfg['live_focal_copy_sig']))),
+    )
+    for label, _, sig in sigs:
+        if len(sig) != 16:
+            raise ValueError(f'invalid lens_info {label} signature length')
+    if original is not None:
+        g_off = group_entry - BASE
+        valid = int.from_bytes(original[g_off:g_off + 4], 'little')
+        base_idx, count = struct.unpack_from('<HH', original, g_off + 0x18)
+        if valid != 0x394 or base_idx != 2857 or count != 232:
+            raise ValueError(f'lens_info DataService group 0x24 mismatch at {group_entry:#x}')
+        typ, size, ram = struct.unpack_from('<IIQ', original, focal_entry - BASE)
+        if typ != 3 or size != 4 or ram != focal_ram:
+            raise ValueError(
+                f'lens_info focal item mismatch at {focal_entry:#x}: '
+                f'type={typ}, size={size}, ram={ram:#x} (want 3, 4, {focal_ram:#x})'
+            )
+        for label, site, want in sigs:
+            got = original[site - BASE:site - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'lens_info {label} preimage mismatch at {site:#x}')
+    return [
+        f'Z502_LENS_FOCAL_ADDR=UINT64_C({focal_ram:#x})',
+        f'Z502_LENS_EXACT_FOCAL_ADDR=UINT64_C({exact_ram:#x})',
+        f'Z502_LENS_MF_BAR_ADDR=UINT64_C({bar_ram:#x})',
+        f'Z502_LENS_DIST_MM_ADDR=UINT64_C({dist_mm:#x})',
+        f'Z502_LENS_DIST_MFT_ADDR=UINT64_C({dist_mft:#x})',
+        f'Z502_LENS_DIST_VALID_ADDR=UINT64_C({dist_valid:#x})',
+    ]
+
+
 def _z50ii_shutter_count_defines(spec, original=None):
     """Verify read-only DataService group 0x49 shutter counters (0x4904 mech, 0x4905 total)."""
     cfg = spec['shutter_count']
@@ -1835,6 +1905,7 @@ def _load_module_service_routes(target, original):
         _z50ii_iso_double_defines(spec, original)
         _z50ii_face_dpad_defines(spec, original)
         _z50ii_spaf_defines(spec, original)
+        _z50ii_lens_info_defines(spec, original)
     return out
 
 
@@ -2089,6 +2160,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_iso_double_defines(spec, original))
         port_defines.extend(_z50ii_face_dpad_defines(spec, original))
         port_defines.extend(_z50ii_spaf_defines(spec, original))
+        port_defines.extend(_z50ii_lens_info_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -2255,6 +2327,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/face_dpad.c',
         'src/platform/z63_c201/module_services/core/spaf.c',
         'src/platform/z63_c201/module_services/spaf.c',
+        'src/platform/z63_c201/module_services/core/lens_info.c',
+        'src/platform/z50ii_c103/z50ii_lens_info.c',
         'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
         'src/platform/z50ii_c103/theme/ui_theme_repaint.c',
         'src/platform/z50ii_c103/z50ii_photo_finish.c',

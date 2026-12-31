@@ -54,6 +54,8 @@ const FxZ63ModuleService fx_z502_face_dpad_service = {0};
 void fx_z502_face_dpad_on_switch(void *msg) { (void)msg; }
 const FxZ63ModuleService fx_z502_spaf_service = {0};
 void fx_z502_spaf_tick(void) {}
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void) {}
 
 typedef struct {
     uint32_t value, pad0, pad1;

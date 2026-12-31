@@ -111,6 +111,16 @@
       "help_zh": "解锁多国菜单语言，保持当前语言",
       "help_en": "Keep the current language. Session only"
     },
+    "lensinfo": {
+      "feature_id": "z502.lens_info",
+      "id": "z502_lens_info",
+      "place": "cat_assist",
+      "order": 15,
+      "title_zh": "焦距与对焦距离",
+      "title_en": "Focal & Distance",
+      "help_zh": "取景画面实时叠加焦距与对焦距离",
+      "help_en": "Live focal length and focus distance HUD"
+    },
     "memory": {
       "feature_id": "z502.memory",
       "id": "z502_memory",

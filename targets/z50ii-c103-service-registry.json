@@ -243,6 +243,15 @@
       "header": "port_spaf.h",
       "status": "active",
       "spec": "targets/z50ii_c103/services/spaf.json"
+    },
+    {
+      "slot": 28,
+      "binding": "camera.lens.info",
+      "version": 1,
+      "symbol": "fx_z502_lens_info_service",
+      "header": "port_lens_info.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/lens_info.json"
     }
   ]
 }

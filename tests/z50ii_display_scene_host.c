@@ -28,6 +28,8 @@ const FxZ63ModuleService fx_z502_iso_double_service = {0};
 const FxZ63ModuleService fx_z502_face_dpad_service = {0};
 const FxZ63ModuleService fx_z502_spaf_service = {0};
 void fx_z502_spaf_tick(void) {}
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 
 #define REG(x) regs[(x) / 4]

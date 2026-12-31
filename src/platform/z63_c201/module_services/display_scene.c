@@ -157,6 +157,9 @@ const FxZ63ModuleService fx_z63_display_scene_service = {.shared = shared};
 #ifdef Z502_IMENU_KEY_SITE
 void fx_z502_imenu_row_layer(uint64_t unit);
 #endif
+#ifdef Z502_LENS_FOCAL_ADDR
+void fx_z502_lens_hud_layer(uint64_t unit);
+#endif
 typedef struct { uint64_t x[19], lr, flags, spare; } Frame;
 _Static_assert(sizeof(Frame) == 176u, "as in display_scene_gates.S");
 extern void fx_z63_stabilizer_layer(const Frame *);
@@ -175,6 +178,9 @@ void fx_z63_layer_switched(const Frame *f)
     if (u != Z63_DS_REAR && u != Z63_DS_FRONT) return;
 #ifdef Z502_IMENU_KEY_SITE
     fx_z502_imenu_row_layer(u);
+#endif
+#ifdef Z502_LENS_FOCAL_ADDR
+    fx_z502_lens_hud_layer(u);
 #endif
     if (!ds_active()) return;
     const uint64_t from = fx_z502_boot_report_now();

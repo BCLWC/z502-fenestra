@@ -74,6 +74,8 @@ const FxZ63ModuleService fx_z502_shutter_count_service = {0};
 const FxZ63ModuleService fx_z502_iso_double_service = {0};
 const FxZ63ModuleService fx_z502_spaf_service = {0};
 void fx_z502_spaf_tick(void) {}
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void) {}
 
 enum {
     FAKE_TABLE_VA = 0x50000000u,

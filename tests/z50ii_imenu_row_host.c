@@ -23,6 +23,8 @@ const FxZ63ModuleService fx_z502_iso_double_service = {0};
 const FxZ63ModuleService fx_z502_face_dpad_service = {0};
 const FxZ63ModuleService fx_z502_spaf_service = {0};
 void fx_z502_spaf_tick(void) {}
+const FxZ63ModuleService fx_z502_lens_info_service = {0};
+void fx_z502_lens_info_tick(void) {}
 void fx_z502_wav_shutter_tick(void) {}
 void fx_lut_live_tick(void) {}
 void fx_z502_rec_beep_tick(void) {}

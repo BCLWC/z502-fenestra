@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 25)
+        self.assertEqual(len(files), 26)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -1151,6 +1151,69 @@ class Z50IIPortContractTests(unittest.TestCase):
         sig = inspect.signature(bcf.build_port)
         self.assertIn('boot_report', sig.parameters)
         self.assertIs(sig.parameters['boot_report'].default, False)
+
+    def test_lens_info_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_lens_info_defines(spec)
+        self.assertIn('Z502_LENS_FOCAL_ADDR=UINT64_C(0xa03e7cee8)', defines)
+        self.assertIn('Z502_LENS_EXACT_FOCAL_ADDR=UINT64_C(0xa03cd9f00)', defines)
+        self.assertIn('Z502_LENS_MF_BAR_ADDR=UINT64_C(0xa03cc3da8)', defines)
+        self.assertIn('Z502_LENS_DIST_MM_ADDR=UINT64_C(0xa03cc3dd0)', defines)
+        self.assertIn('Z502_LENS_DIST_MFT_ADDR=UINT64_C(0xa03cc3dd4)', defines)
+        self.assertIn('Z502_LENS_DIST_VALID_ADDR=UINT64_C(0xa03cc3dd8)', defines)
+        bad = copy.deepcopy(spec)
+        bad['lens_info']['dist_mft_ram_addr'] = '0xa03cc3de0'
+        with self.assertRaisesRegex(ValueError, 'adjacency'):
+            bcf._z50ii_lens_info_defines(bad)
+        imenu_defines = bcf._z50ii_imenu_row_defines(spec)
+        ds_defines = bcf._z50ii_display_scene_defines(spec)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_lens_info_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                *(f'-D{d}' for d in (*defines, *imenu_defines, *ds_defines)),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z50ii_c103'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/lens_info.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_imenu_draw.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_lens_info.c'),
+                str(ROOT / 'tests/z50ii_lens_info_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_lens_info_host PASS', run.stdout)
+
+    def test_lens_info_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_lens_info_defines(spec, data)
+        self.assertEqual(len(defines), 6)
+        cfg = spec['lens_info']
+        for key, err_re in (
+            ('group_table_entry', 'DataService group 0x24 mismatch'),
+            ('focal_item_entry', 'focal item mismatch'),
+            ('prop_store_site', 'prop_store preimage mismatch'),
+            ('dist_publish_site', 'dist_publish preimage mismatch'),
+            ('live_dist_copy_site', 'live_dist_copy preimage mismatch'),
+            ('live_focal_copy_site', 'live_focal_copy preimage mismatch'),
+        ):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0xff
+            with self.assertRaisesRegex(ValueError, err_re):
+                bcf._z50ii_lens_info_defines(spec, bytes(bad))
 
     def test_shutter_count_contract_and_host(self) -> None:
         spec = z502_specs.load_z50ii_module_services_spec(ROOT)

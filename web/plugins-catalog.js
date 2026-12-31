@@ -195,6 +195,18 @@
       cfg: "SPAF.CFG"
     },
     {
+      id: "lensinfo",
+      name: "lens_info",
+      category: "assist",
+      status: "tested",
+      recommended: true,
+      titleZh: "焦距与对焦距离 HUD",
+      titleEn: "Focal Length & Focus Distance HUD",
+      descZh: "在实时取景屏幕与 EVF 叠加显示当前焦距（可选 35mm 等效）与对焦距离（米/英尺/INF），零固件 Hook，菜单与纯净取景自动隐藏。",
+      descEn: "Show live focal length (optional 35mm equivalent) and focus distance (m/ft/INF) on LCD and EVF with zero extra firmware hooks.",
+      cfg: "LENSINFO.CFG"
+    },
+    {
       id: "afmodel",
       name: "af_models",
       category: "assist",

@@ -90,6 +90,7 @@ static void z63_register_ms_bindings(FxZ63FeatureState *fs, uint32_t *n) {
         {"camera.exposure.iso_double", 1u, FX_Z502_MS_ISO_DOUBLE},
         {"camera.af.face_dpad", 1u, FX_Z502_MS_FACE_DPAD},
         {"camera.af.spaf", 1u, FX_Z502_MS_SPAF},
+        {"camera.lens.info", 1u, FX_Z502_MS_LENS_INFO},
 #else
         {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
 #endif

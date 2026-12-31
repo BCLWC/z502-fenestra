@@ -1,0 +1,26 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "lens_info",
+  "routes": [],
+  "section": {
+    "lens_info": {
+      "group_table_entry": "0x43ecdbd8",
+      "focal_item_entry": "0x43ec2418",
+      "focal_ram_addr": "0xa03e7cee8",
+      "exact_focal_ram_addr": "0xa03cd9f00",
+      "mf_bar_ram_addr": "0xa03cc3da8",
+      "dist_mm_ram_addr": "0xa03cc3dd0",
+      "dist_mft_ram_addr": "0xa03cc3dd4",
+      "dist_valid_ram_addr": "0xa03cc3dd8",
+      "prop_store_site": "0x40eee994",
+      "prop_store_sig": "89af87d28979a0f24901c0f20900e0f2",
+      "dist_publish_site": "0x40e986fc",
+      "dist_publish_sig": "ff8301d1f42300f9f37b05a9810d9cd2",
+      "live_dist_copy_site": "0x40ef76fc",
+      "live_dist_copy_sig": "e3ddff9768570c11a0a60139e003082a",
+      "live_focal_copy_site": "0x40ef8434",
+      "live_focal_copy_sig": "0be093d2ab79a0f20e7943b94b01c0f2"
+    }
+  }
+}

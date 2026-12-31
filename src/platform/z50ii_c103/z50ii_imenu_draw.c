@@ -19,7 +19,7 @@ const RowPlace *row_place(const DsLayer *l)
 enum { GLASS = 128u, TEXT_Y = 235u, GREY = 128u, MARK_Y = 209u };
 enum { EDGE = 2u, MARGIN = 22u, ARROW_W = 10u, ARROW_H = 18u, ARROW_GAP = 16u };
 
-static uint32_t width_of(const char *t, uint32_t room, uint32_t *count)
+uint32_t fx_z502_imenu_font_width(const char *t, uint32_t room, uint32_t *count)
 {
     uint32_t w = 0u, n = 0u;
     for (; t[n]; ++n) {
@@ -32,7 +32,7 @@ static uint32_t width_of(const char *t, uint32_t room, uint32_t *count)
     return w;
 }
 /* how much of each pixel of this line is covered by the text, 0..15 */
-static void text_line(uint8_t *line, uint32_t w, uint32_t x, uint32_t y, const char *t, uint32_t count)
+void fx_z502_imenu_font_line(uint8_t *line, uint32_t w, uint32_t x, uint32_t y, const char *t, uint32_t count)
 {
     for (uint32_t i = 0u; i < count; ++i) {
         const uint32_t c = (uint8_t)t[i], g = (c < FONT_FIRST || c > FONT_LAST ? '?' : c) - FONT_FIRST;
@@ -43,6 +43,14 @@ static void text_line(uint8_t *line, uint32_t w, uint32_t x, uint32_t y, const c
         }
         x += font_glyph[g].advance;
     }
+}
+static uint32_t width_of(const char *t, uint32_t room, uint32_t *count)
+{
+    return fx_z502_imenu_font_width(t, room, count);
+}
+static void text_line(uint8_t *line, uint32_t w, uint32_t x, uint32_t y, const char *t, uint32_t count)
+{
+    fx_z502_imenu_font_line(line, w, x, y, t, count);
 }
 static void arrow_line(uint8_t *line, uint32_t x, uint32_t y, int right)
 {
@@ -141,7 +149,7 @@ int row_menu_here(const DsLayer *l)
  * tasks: live view stopped (2026-12-29). So: whole lines, 16 bytes at a time, read once, and only through these two. */
 enum { WIDE = 16u };
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-static void screen_read(void *to, const void *from, uint32_t bytes)
+void fx_z502_screen_read(void *to, const void *from, uint32_t bytes)
 {
     uint64_t *d = to, a, b;
     const uint8_t *s = from;
@@ -150,7 +158,7 @@ static void screen_read(void *to, const void *from, uint32_t bytes)
         d[0] = a; d[1] = b;
     }
 }
-static void screen_write(void *to, const void *from, uint32_t bytes)
+void fx_z502_screen_write(void *to, const void *from, uint32_t bytes)
 {
     const uint64_t *s = from;
     uint8_t *d = to;
@@ -158,10 +166,14 @@ static void screen_write(void *to, const void *from, uint32_t bytes)
     for (uint32_t i = 0u; i < bytes; i += WIDE, s += 2, d += WIDE)
         __asm__ volatile("stp %0, %1, [%2]" : : "r"(s[0]), "r"(s[1]), "r"(d) : "memory");
 }
+static void screen_read(void *to, const void *from, uint32_t bytes) { fx_z502_screen_read(to, from, bytes); }
+static void screen_write(void *to, const void *from, uint32_t bytes) { fx_z502_screen_write(to, from, bytes); }
 #else
 void fx_test_screen(uint32_t read, uint32_t written);
-static void screen_read(void *to, const void *from, uint32_t bytes) { fx_test_screen(bytes, 0u); memcpy(to, from, bytes); }
-static void screen_write(void *to, const void *from, uint32_t bytes) { fx_test_screen(0u, bytes); memcpy(to, from, bytes); }
+void fx_z502_screen_read(void *to, const void *from, uint32_t bytes) { fx_test_screen(bytes, 0u); memcpy(to, from, bytes); }
+void fx_z502_screen_write(void *to, const void *from, uint32_t bytes) { fx_test_screen(0u, bytes); memcpy(to, from, bytes); }
+static void screen_read(void *to, const void *from, uint32_t bytes) { fx_z502_screen_read(to, from, bytes); }
+static void screen_write(void *to, const void *from, uint32_t bytes) { fx_z502_screen_write(to, from, bytes); }
 #endif
 
 /* Where a pixel looks like one of `old` it is ours. new: put that there, or make it clear. Nothing is written that stays
