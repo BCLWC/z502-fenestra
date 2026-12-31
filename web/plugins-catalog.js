@@ -357,6 +357,7 @@
     isoauto:  { sessionKb: 192, serviceKb: 0 },   // double-press ISO Auto-ISO toggle
     facedpad: { sessionKb: 192, serviceKb: 0 },   // Auto-area AF 4-way D-pad face selector
     spaf:     { sessionKb: 192, serviceKb: 0 },   // Single-point AF subject detection (static Port state)
+    lensinfo: { sessionKb: 192, serviceKb: 0 },   // Focal length & focus distance HUD (zero extra hooks)
     photofx:  { sessionKb: 500, serviceKb: 0 },   // 8-row strip + EL1 Pass 2 accel (Zf 512x256 torus + 16x16 u8 grid + date stamp)
     uitheme:  { sessionKb: 212, serviceKb: 120 }, // 45.2 KiB EL0 image + palette/icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
@@ -381,6 +382,7 @@
     huddemo:  { feature_id: "z502.huddemo",      id: "z502_huddemo",   place: "cat_assist", order: 20, title_zh: "取景 HUD 叠加",    title_en: "HUD demo",          help_zh: "取景画面叠加显示自定义信息",             help_en: "Frame and crosshair; saved on card" },
     isoauto:  { feature_id: "z502.iso_double",   id: "z502_iso_double",place: "cat_photo",  order: 15, title_zh: "双按 ISO 切换自动",title_en: "Double-press ISO",  help_zh: "拍摄画面连按两次 ISO 快速切换自动 ISO",  help_en: "Double-press ISO button to toggle Auto ISO" },
     language: { feature_id: "z502.language",     id: "z502_language",  place: "cat_system", order: 10, title_zh: "解锁机身语言",     title_en: "Unlock languages",  help_zh: "解锁多国菜单语言，保持当前语言",         help_en: "Keep the current language. Session only" },
+    lensinfo: { feature_id: "z502.lens_info",    id: "z502_lens_info", place: "cat_assist", order: 15, title_zh: "焦距与对焦距离",   title_en: "Focal & Distance",  help_zh: "取景画面实时叠加焦距与对焦距离",         help_en: "Live focal length and focus distance HUD" },
     memory:   { feature_id: "z502.memory",       id: "z502_memory",    place: "cat_system", order: 30, title_zh: "内存池状态 (KiB)", title_en: "Pool / max (KiB)",  help_zh: "查看可用内存总量与最大连续空间",         help_en: "Lendable total / largest block" },
     orient:   { feature_id: "z502.orientation",  id: "z502_orientation",place: "cat_video", order: 10, title_zh: "视频方向标记",     title_en: "Video orientation", help_zh: "仅对新录视频生效，关闭使用默认方向",     help_en: "New movies only. Off uses stock matrix" },
     photofx:  { feature_id: "z502.photofx",      id: "z502_photofx",   place: "cat_photo",  order: 95, title_zh: "照片特效 PhotoFX", title_en: "PhotoFX",           help_zh: "噪点质感、柔焦与日期水印",               help_en: "Film grain, mist and date stamp" },

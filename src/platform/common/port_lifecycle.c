@@ -126,6 +126,8 @@ static uint32_t loader_delay(FxPortState *s, uint32_t *last_ptp_exec, uint32_t *
     return 10u;
 }
 
+static int port_standby_wait(FxPortState *s, FxWorkerWait *lw, uint64_t ticket);
+
 static void loader(void *context) {
     FxPortState *s = context;
     FxStartupService *startup = fx_port_core_startup(s);
@@ -153,6 +155,7 @@ static void loader(void *context) {
         }
 #endif
         uint64_t loop_ticket = fx_worker_wait_ticket(lw);
+        if (port_standby_wait(s, lw, loop_ticket)) continue;
 #ifdef FX_CARD_PORT_INPUTS
         int card_mounted = fx_card_port_card_mounted();
 #else
@@ -273,7 +276,67 @@ FxResult fx_port_card_port_attach(void) {
 #endif
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-static void z63_shutdown_cleanup(void) {
+#ifdef FX_Z502_REVERSIBLE_STANDBY
+enum {
+    FX_Z502_EVT_SHUTDOWN_CANCEL_SYNC  = 0x0cu,
+    FX_Z502_EVT_SHUTDOWN_CANCEL_START = 0x0du,
+    FX_Z502_EVT_POWERDOWN_CANCEL_DONE = 0x10u,
+    FX_Z502_EVT_WAKEUP_SYNC           = 0x4bu,
+    FX_Z502_EVT_CHANGE_WAKEUP         = 0x4cu,
+    FX_Z502_EVT_WAKEUP_FACTOR         = 0x4du
+};
+static int port_standby_wait(FxPortState *s, FxWorkerWait *lw, uint64_t ticket) {
+    if (!atomic_load_explicit(&s->standby_paused, memory_order_acquire)) return 0;
+    uint32_t expired = 0u;
+    if (!lw->initialized || fx_worker_wait_step(lw, ticket, 50u, &expired) != FX_OK)
+        (void)fx_port_task_delay_ticks(50u);
+    return 1;
+}
+static int port_is_wake_event(uint32_t event) {
+    return event == FX_PORT_EVT_SHUTDOWN_CANCEL ||
+           event == FX_Z502_EVT_SHUTDOWN_CANCEL_SYNC ||
+           event == FX_Z502_EVT_SHUTDOWN_CANCEL_START ||
+           event == FX_Z502_EVT_POWERDOWN_CANCEL_DONE ||
+           event == FX_Z502_EVT_WAKEUP_SYNC ||
+           event == FX_Z502_EVT_CHANGE_WAKEUP ||
+           event == FX_Z502_EVT_WAKEUP_FACTOR ||
+           event == FX_PORT_EVT_CARD_MOUNT ||
+           event == FX_PORT_EVT_ALL_APP_READY ||
+           event == FX_PORT_EVT_APP_READY_SYNC ||
+           event == FX_PORT_EVT_APP_READY;
+}
+static void port_standby_resume(void) {
+    FxPortState *s = fx_port_state();
+    if (!s || !atomic_exchange_explicit(&s->standby_paused, 0u, memory_order_acq_rel)) return;
+    const FxPortHal *hal = fx_port_hal();
+    if (hal->features && hal->features->on_standby_resume)
+        hal->features->on_standby_resume(s);
+    FxWorkerWait *lw = fx_port_core_loader_wait(s);
+    if (lw->initialized) fx_worker_wait_signal(lw);
+    if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire))
+        try_install_menu_if_alive();
+}
+static void port_handle_shutdown_event(void) {
+    FxPortState *s = fx_port_state();
+    if (!s) return;
+    atomic_store_explicit(&s->standby_paused, 1u, memory_order_release);
+    const FxPortHal *hal = fx_port_hal();
+    if (hal->features && hal->features->on_standby_suspend)
+        hal->features->on_standby_suspend(s);
+    if (atomic_load_explicit(&s->nvm_guard_latched, memory_order_acquire) == 1u) {
+        for (uint32_t i = 0u; i < 20u; ++i) {
+            if (fx_card_port_nvm_poll(0u, 1) != FX_BUSY) break;
+            (void)fx_port_task_delay_ticks(2u);
+        }
+    }
+}
+#else
+static int port_standby_wait(FxPortState *s, FxWorkerWait *lw, uint64_t ticket) {
+    (void)s; (void)lw; (void)ticket; return 0;
+}
+static int port_is_wake_event(uint32_t event) { (void)event; return 0; }
+static void port_standby_resume(void) {}
+static void port_handle_shutdown_event(void) {
     FxPortState *s = fx_port_state();
     FxStartupService *startup = s ? fx_port_core_startup(s) : 0;
     uint32_t ep = startup ? fx_startup_service_begin_shutdown(startup) : 0u;
@@ -305,30 +368,38 @@ static void z63_shutdown_cleanup(void) {
     fx_card_port_uninstall(attach_idle && loader_idle);
 }
 #endif
+#else
+static int port_standby_wait(FxPortState *s, FxWorkerWait *lw, uint64_t ticket) {
+    (void)s; (void)lw; (void)ticket; return 0;
+}
+static int port_is_wake_event(uint32_t event) { (void)event; return 0; }
+static void port_standby_resume(void) {}
+static void port_handle_shutdown_event(void) {
+#ifdef FX_CARD_PORT_INPUTS
+    fx_card_port_notify_shutdown();
+#endif
+    FxPortState *s = fx_port_state();
+    if (s) {
+        FxStartupService *startup = fx_port_core_startup(s);
+        uint32_t ep = fx_startup_service_begin_shutdown(startup);
+        if (atomic_load_explicit(&s->loader_started, memory_order_acquire) &&
+            !atomic_load_explicit(&s->task_start_error, memory_order_acquire)) {
+            for (uint32_t i = 0u; i < 60u && !fx_startup_service_shutdown_completed(startup, ep); ++i) {
+                if (!fx_sd_same_active(&startup->shutdown_epoch, ep)) break;
+                (void)fx_port_task_delay_ticks(33u);
+            }
+        }
+        fx_startup_service_end_cleanup(startup, ep);
+    }
+}
+#endif
 
 uint64_t fx_port_system_dispatch(void *message, uint32_t sync) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     if (event == FX_PORT_EVT_SHUTDOWN) {
-#ifdef FX_Z63_SHUTDOWN_CLEANUP
-        z63_shutdown_cleanup();
-#else
-#ifdef FX_CARD_PORT_INPUTS
-        fx_card_port_notify_shutdown();
-#endif
-        FxPortState *s = fx_port_state();
-        if (s) {
-            FxStartupService *startup = fx_port_core_startup(s);
-            uint32_t ep = fx_startup_service_begin_shutdown(startup);
-            if (atomic_load_explicit(&s->loader_started, memory_order_acquire) &&
-                !atomic_load_explicit(&s->task_start_error, memory_order_acquire)) {
-                for (uint32_t i = 0u; i < 60u && !fx_startup_service_shutdown_completed(startup, ep); ++i) {
-                    if (!fx_sd_same_active(&startup->shutdown_epoch, ep)) break;
-                    (void)fx_port_task_delay_ticks(33u);
-                }
-            }
-            fx_startup_service_end_cleanup(startup, ep);
-        }
-#endif
+        port_handle_shutdown_event();
+    } else if (port_is_wake_event(event)) {
+        port_standby_resume();
     } else if (event == FX_PORT_EVT_SHUTDOWN_CANCEL) {
 #ifdef FX_CARD_PORT_INPUTS
         fx_card_port_cancel_shutdown();

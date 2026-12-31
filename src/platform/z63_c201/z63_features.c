@@ -303,7 +303,8 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (!fs) return;
     int mounted = z63_card_mounted();
     FxStartupService *startup = fx_port_core_startup(s);
-    if (fx_startup_service_shutting_down(startup)) return;
+    if (fx_startup_service_shutting_down(startup) ||
+        atomic_load_explicit(&s->standby_paused, memory_order_acquire)) return;
     fx_z502_boot_report_tick(s);
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
@@ -351,17 +352,25 @@ static void z63_on_loader_tick(FxPortState *s) {
 #endif
 }
 
-static void z63_on_shutdown_stop(FxPortState *s) {
+static void z63_flush_card_state(FxPortState *s) {
+#ifdef FX_CARD_PORT_INPUTS
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-#ifdef FX_CARD_PORT_INPUTS
     /* Flush dirty GATE.CFG before slow module stop can consume the shutdown I/O window. */
     if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))
         (void)fx_z63_gate_save_to_card(s);
 #ifdef Z502_LUT_PAIR
     fx_z502_lut_pair_flush();
 #endif
+#else
+    (void)s;
 #endif
+}
+
+static void z63_on_shutdown_stop(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    z63_flush_card_state(s);
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
 #ifdef FX_Z502_ENGLISH_FALLBACK
     fx_z502_fdbg_on_revoke(s);
@@ -372,6 +381,25 @@ static void z63_on_shutdown_stop(FxPortState *s) {
 }
 
 #ifdef FX_Z502_ENGLISH_FALLBACK
+static void z502_on_standby_suspend(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    z63_flush_card_state(s);
+    atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    fx_z502_fdbg_on_revoke(s);
+    fx_z502_hot_abort(s);
+    atomic_store_explicit(&fs->standby_paused, 1u, memory_order_release);
+}
+void fx_z502_menu_mark_dirty(FxPortState *s);
+void fx_z502_standby_resume(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    atomic_store_explicit(&s->standby_paused, 0u, memory_order_release);
+    if (atomic_exchange_explicit(&fs->standby_paused, 0u, memory_order_acq_rel)) {
+        atomic_store_explicit(&fs->hot.abort_req, 0u, memory_order_release);
+        fx_z502_menu_mark_dirty(s);
+    }
+}
 static int z502_extra_quiesced(FxPortState *s) {
     return fx_z502_fdbg_quiesced(s) && fx_z502_hot_quiesced(s);
 }
@@ -422,6 +450,8 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
 #ifdef FX_Z502_ENGLISH_FALLBACK
+    .on_standby_suspend = z502_on_standby_suspend,
+    .on_standby_resume = fx_z502_standby_resume,
     .ptp_backend_extra = fx_z502_fdbg_ptp_backend,
     .on_ptp_tick = fx_z502_fdbg_on_tick,
     .on_ptp_disconnect = fx_z502_fdbg_on_revoke,

@@ -228,6 +228,7 @@ typedef struct FxZ63FeatureState {
 #ifdef FX_Z502_ENGLISH_FALLBACK
     Z502FdbgState fdbg;
     Z502HotReloadState hot;
+    _Atomic uint32_t standby_paused;
 #endif
 } FxZ63FeatureState;
 
@@ -391,6 +392,7 @@ void fx_z502_hot_status(FxPortState *s, uint32_t *state, uint32_t *result,
                         uint32_t *updated, uint32_t *failed, uint32_t *skipped);
 uint32_t fx_z502_hot_list(FxPortState *s, uint32_t offset, uint8_t *out, uint32_t out_cap,
                           uint32_t *out_count, uint32_t *has_more);
+void fx_z502_standby_resume(FxPortState *s);
 #endif
 
 #endif

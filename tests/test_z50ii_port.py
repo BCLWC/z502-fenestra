@@ -1192,6 +1192,61 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             self.assertIn('z50ii_lens_info_host PASS', run.stdout)
 
+    def test_z50ii_reversible_standby_lifecycle(self) -> None:
+        cc = toolchain.resolve_host_cc()
+        src_text = (ROOT / 'src/platform/common/port_lifecycle.c').read_text(encoding='utf-8')
+        # Replace the 4 AArch64 inline asm lines in a temporary copy for native host execution.
+        host_src = (
+            src_text
+            .replace('__asm__ volatile("dmb ish" ::: "memory");', 'atomic_thread_fence(memory_order_seq_cst);')
+            .replace('__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0" : "=r"(n_cnt), "=r"(hz_cnt));',
+                     'n_cnt = 0u; hz_cnt = 1000u;')
+            .replace('__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0" : "=r"(start), "=r"(hz));',
+                     'start = 0u; hz = 1000u;')
+            .replace('__asm__ volatile("mrs %0,cntpct_el0" : "=r"(cur));', 'cur = 0u;')
+        )
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / 'platform_port_profile.h').write_text(
+                '#ifndef HOST_PLATFORM_PORT_PROFILE_H\n'
+                '#define HOST_PLATFORM_PORT_PROFILE_H\n'
+                '#define FX_PORT_EVT_CREATE_2ND 1u\n'
+                '#define FX_PORT_EVT_INIT_2ND 6u\n'
+                '#define FX_PORT_EVT_SHUTDOWN 8u\n'
+                '#define FX_PORT_EVT_SHUTDOWN_CANCEL 9u\n'
+                '#define FX_PORT_EVT_ALL_APP_READY 18u\n'
+                '#define FX_PORT_EVT_APP_READY_SYNC 19u\n'
+                '#define FX_PORT_EVT_APP_READY 20u\n'
+                '#define FX_PORT_EVT_CARD_MOUNT 25u\n'
+                '#define FX_PORT_SETUP_PAGE_ID 0u\n'
+                '#define FX_PORT_SETUP_STOCK_ROW_COUNT 16u\n'
+                '#define FX_PORT_SETUP_DESCRIPTOR 0u\n'
+                '#define FX_PORT_FONT_MAP_ROOT 0u\n'
+                '#define FX_PORT_TEXT_ATTR_ROOT 0u\n'
+                '#endif\n',
+                encoding='utf-8',
+            )
+            pl_c = Path(td) / 'port_lifecycle_host.c'
+            pl_c.write_text(host_src, encoding='utf-8')
+            exe = Path(td) / 'z50ii_standby_resume_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_CARD_PORT_INPUTS=1',
+                '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                '-DFX_Z502_REVERSIBLE_STANDBY=1',
+                '-I', str(td),
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/common'),
+                str(ROOT / 'src/memory.c'),
+                str(pl_c),
+                str(ROOT / 'tests/z50ii_standby_resume_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_standby_resume_host PASS', run.stdout)
+
     def test_lens_info_matches_stock_firmware(self) -> None:
         fw_path = _z50ii_fw_path()
         if fw_path is None:
