@@ -2,6 +2,7 @@
  * of a seat. */
 #include "photo_finish.h"
 #include "photo_fx_accel.h"
+#include "lut_pair.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
 #include <stdatomic.h>
@@ -27,6 +28,7 @@ static _Atomic uint32_t picture_lock, ages, leases, sequence, reports;
 static struct { uint8_t *y, *c; uint32_t y_stride, c_stride, width, height, written; } now;
 static struct { uint64_t photo, memory; uint32_t at_ms; } handled[HANDLED];
 static uint32_t handled_next;
+static _Atomic uint64_t lender;                          /* the last module whose tables the second core still had after its call */
 static uint32_t held_ms, held_until;                     /* how long the photo task was held without a pause, and until when */
 /* the last developed shots, and which were developed as log */
 static struct { _Atomic uint64_t photo; _Atomic uint32_t log, stamp, at_ms; } shots[SHOTS];
@@ -135,29 +137,43 @@ static FxResult rows(Seat *s, FxPlatformOwner *owner, const FxServiceRequest *q,
     return e;
 }
 
-static FxResult apply_fx(Seat *s, FxPlatformOwner *owner, const FxServiceRequest *q)
+static FxResult apply_fx(Seat *s, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q)
 {
     FxPhotoFxApply r;
     if (q->bytes != sizeof r) return FX_ARGUMENT;
     memcpy(&r, q->data, sizeof r);
     if (atomic_exchange(&s->copying, 1u)) return FX_BUSY;
+    const int free = fx_lut_pair_run_left();                    /* else it is late with the tables of another module */
     FxResult e = (atomic_load(&s->phase) != TAKEN || atomic_load(&s->lease) != r.lease) ? FX_STALE :
                  fx_photo_fx_apply(owner, now.y, now.c, now.y_stride, now.c_stride, now.width, now.height, &r);
     if (e == FX_OK && r.flags) now.written = 1u;
+    if (free && !fx_lut_pair_run_left()) atomic_store(&lender, token);
     atomic_store(&s->copying, 0u);
     return e;
+}
+
+/* The second core may be late and still read tables in the memory of the module. That is hardly ever so, and not for long.
+ * After a BUSY the worker asks again, and the module's memory stays until it gets another answer. */
+static int given_back(uint64_t token)
+{
+    if (atomic_load(&lender) != token || fx_lut_pair_run_left()) return 1;
+    (void)fx_lut_pair_leave();
+    return fx_lut_pair_run_left();
 }
 
 FxResult fx_photo_finish(uint32_t op, FxPlatformOwner *owner, uint64_t token, const FxServiceRequest *q, FxServiceReply *a)
 {
     if (op == FX_RESOURCE_ATTACH) return sit(token);
-    if (op != FX_RESOURCE_CALL) { leave(token); return FX_OK; }
+    if (op != FX_RESOURCE_CALL) {
+        leave(token);
+        return op == FX_RESOURCE_DETACH && !given_back(token) ? FX_BUSY : FX_OK;
+    }
     Seat *s = seat_of(token);
     if (!s) return FX_STALE;
     const uint32_t what = (uint32_t)q->arg[2];
     if (what == FX_PHOTO_REGISTER) return enlist(s, q, a);
     if (what == FX_PHOTO_READ || what == FX_PHOTO_WRITE) return rows(s, owner, q, what == FX_PHOTO_WRITE);
-    if (what == FX_PHOTO_APPLY_FX) return apply_fx(s, owner, q);
+    if (what == FX_PHOTO_APPLY_FX) return apply_fx(s, owner, token, q);
     if (what == FX_PHOTO_DONE) {
         FxPhotoDone d;
         if (q->bytes != sizeof d) return FX_ARGUMENT;

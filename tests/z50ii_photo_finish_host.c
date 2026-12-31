@@ -88,6 +88,17 @@ void fx_test_sync(void *memory, uint64_t bytes)
     }
 }
 
+#ifdef Z502_LUT_PAIR
+/* the second core, as this service sees it. `left_after`: how often it is asked until the helper is out */
+#include "lut_pair.h"
+static uint32_t late, asked, left_after;
+void fx_z502_lut_pair_tick(void);
+void fx_z502_lut_pair_tick(void) {}
+int fx_lut_pair_run(const LutPairJob *job) { (void)job; return 0; }
+int fx_lut_pair_leave(void) { if (left_after && !--left_after) late = 0; return !late; }
+int fx_lut_pair_run_left(void) { ++asked; return !late || asked == 1u; }
+#endif
+
 static FxPlatformOwner owner;
 FxResult fx_platform_module_range(FxPlatformOwner *o, uint64_t at, uint32_t n, uint32_t write)
 {
@@ -158,7 +169,7 @@ static void copy_checks(uint32_t id, uint32_t lease)
     assert(CALL(id, WRITE, r) == FX_OK && rights[0] == 4);
 }
 
-enum Action { OBSERVE, BOTH, SKIP_TAKE, SKIP_DONE, NO_WAIT, REMOVE };
+enum Action { OBSERVE, BOTH, SKIP_TAKE, SKIP_DONE, NO_WAIT, REMOVE, LEND };
 static enum Action action;
 static uint32_t expected_posture, lease, sequence;
 
@@ -177,6 +188,13 @@ int fx_test_wait(void)
     lease = p.lease;
     if (action == SKIP_DONE) { ms += FX_PHOTO_LIMIT_MIN_MS; return 1; }
     if (action == REMOVE) { assert(LINK(id, DETACH) == FX_OK && !cookie[id]); return 1; }
+#ifdef Z502_LUT_PAIR
+    if (action == LEND) {
+        const FxPhotoFxApply fx = {.lease = lease};
+        asked = 0; late = 1; left_after = 3;                 /* it was free before the call, and is late after it */
+        assert(CALL(id, APPLY_FX, fx) == FX_OK && asked == 2);
+    }
+#endif
     if (id == LENS) {
         assert(!p.flags && POLL(FILM) == FX_EMPTY);
         sequence = p.sequence;
@@ -257,6 +275,21 @@ static void lease_checks(void)
     assert(!fx_photo_finish_wanted() && POLL(FILM) == FX_STALE);
     assert(LINK(FILM, ATTACH) == FX_OK);
     subscribe(FILM);
+#ifdef Z502_LUT_PAIR
+    /* the second core still reads the module's tables: BUSY until it is out, and only for this module */
+    run(LEND);
+    assert(LINK(LENS, ATTACH) == FX_OK && LINK(LENS, DETACH) == FX_OK && !cookie[LENS]);
+    assert(late && LINK(FILM, DETACH) == FX_BUSY && cookie[FILM] == FILM && !fx_photo_finish_wanted());
+    assert(LINK(FILM, DETACH) == FX_BUSY && cookie[FILM] == FILM);
+    assert(LINK(FILM, DETACH) == FX_OK && !cookie[FILM] && !late);
+    assert(LINK(FILM, ATTACH) == FX_OK);
+    subscribe(FILM);
+    run(LEND);
+    assert(LINK(FILM, PANIC) == FX_OK && !cookie[FILM]);    /* its memory stays in any case */
+    late = 0;
+    assert(LINK(FILM, ATTACH) == FX_OK);
+    subscribe(FILM);
+#endif
     run(OBSERVE);
 }
 

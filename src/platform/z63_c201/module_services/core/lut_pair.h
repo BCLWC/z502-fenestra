@@ -13,11 +13,13 @@ enum { LUT_PAIR_OFF, LUT_PAIR_ON, LUT_PAIR_CHECK, LUT_PAIR_MODES };     /* CHECK
 /* why a picture had one core only */
 enum { LUT_PAIR_BOTH, LUT_PAIR_NO_HELPER, LUT_PAIR_WRONG, LUT_PAIR_INSIDE, LUT_PAIR_MEMORY, LUT_PAIR_NEVER_CAME, LUT_PAIR_WHYS };
 enum { LUT_PAIR_STACK = 8192u, LUT_PAIR_SLOTS = 3u, LUT_PAIR_SLOT = 22272u,      /* two rows of 5568 pixels, Y and chroma */
-       LUT_PAIR_KEPT = 48u, LUT_PAIR_MAX_RO = 4u };
+       LUT_PAIR_KEPT = 48u, LUT_PAIR_MAX_RO = 4u, LUT_PAIR_CTX = 64u };
 typedef struct { const void *ptr; uint64_t bytes; } LutPairSpan;
 typedef int (*LutPairRowsFn)(const void *ctx, uint8_t *y, uint8_t *c,
                              uint32_t y_stride, uint32_t c_stride,
                              uint32_t width, uint32_t first_row, uint32_t rows);
+/* `ctx` is copied, up to LUT_PAIR_CTX bytes. What `ro` and pointers in `ctx` point to is not: a helper that is late may read
+ * it after fx_lut_pair_run() has returned, so nobody gives that memory back before fx_lut_pair_run_left() says 1. */
 typedef struct {
     const void    *ctx;
     uint32_t       ctx_bytes;
@@ -54,7 +56,10 @@ uint32_t fx_lut_pair_busy_us(void);             /* how long the helper has worke
 int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f);
 /* generic dual-strip job (3D LUT, PhotoFX, etc.). 1: done. 0: caller should run single-core. */
 int fx_lut_pair_run(const LutPairJob *job);
-void fx_lut_pair_end(uint32_t all_us);          /* the picture is finished, also after a 0 */
+int fx_lut_pair_run_left(void);                 /* 1: the helper has nothing of such a job any more. Does not wait */
+/* the holder of the lock of the LUT, after picture(), also after a 0: the picture is finished, or it came to nothing */
+void fx_lut_pair_end(uint32_t all_us);
+void fx_lut_pair_drop(void);
 /* 1: the helper has nothing of a picture or a table in its hands. leave() waits for that, some milliseconds at the most */
 int fx_lut_pair_quiet(void);
 int fx_lut_pair_leave(void);
@@ -74,7 +79,9 @@ void fx_lut_pair_pause(void);                   /* very short, without the kerne
 #else
 static inline int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f) { (void)fine; (void)f; return 0; }
 static inline int fx_lut_pair_run(const LutPairJob *job) { (void)job; return 0; }
+static inline int fx_lut_pair_run_left(void) { return 1; }
 static inline void fx_lut_pair_end(uint32_t all_us) { (void)all_us; }
+static inline void fx_lut_pair_drop(void) {}
 static inline int fx_lut_pair_steady(void) { return 0; }
 static inline int fx_lut_pair_quiet(void) { return 1; }
 static inline int fx_lut_pair_leave(void) { return 1; }

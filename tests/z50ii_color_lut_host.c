@@ -947,6 +947,7 @@ static int pair_steady;
 int fx_lut_pair_steady(void) { return pair_steady; }
 int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f) { (void)fine; (void)f; return 0; }
 void fx_lut_pair_end(uint32_t all_us) { (void)all_us; }
+void fx_lut_pair_drop(void) {}
 int fx_lut_pair_quiet(void) { return 1; }
 int fx_lut_pair_leave(void) { return 1; }
 void fx_z502_lut_pair_tick(void);

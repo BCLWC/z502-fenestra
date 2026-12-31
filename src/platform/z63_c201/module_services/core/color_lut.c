@@ -496,7 +496,10 @@ uint32_t fx_color_lut_picture(const LutFrame *in, uint64_t id, uint32_t format)
             set(&last_us, fx_color_lut_us() - start);
             atomic_fetch_add_explicit(&spent_us, get(&last_us), memory_order_relaxed);
             fx_lut_pair_end(get(&last_us));
-        } else result = fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
+        } else {
+            fx_lut_pair_drop();
+            result = fx_color_lut_skip(COLOR_LUT_SKIP_SIZE, format, size);
+        }
     }
     open_lock();
     return result;

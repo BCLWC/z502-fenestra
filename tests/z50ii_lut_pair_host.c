@@ -164,6 +164,165 @@ static void again(void)         /* as after switching the camera on */
     atomic_store(&count_help, 0u);
 }
 
+/* ---- the LUT and a job of another task, one in the middle of the other ---- */
+enum { JW = 1240, JH = 1000 };
+static uint8_t plane[JW * JH], inner[JW * JH], lut_y[JW * JH], lut_c[JW * JH];
+static uint32_t in_job;
+static void (*between)(void);
+static int invert(const void *ctx, uint8_t *y, uint8_t *c, uint32_t ys, uint32_t cs, uint32_t w, uint32_t first, uint32_t n)
+{
+    (void)c; (void)cs;
+    if (!is_helper && between && first > 300u) { void (*now)(void) = between; between = 0; ++in_job; now(); }
+    for (uint32_t j = 0; j < n; ++j) for (uint32_t x = 0; x < w; ++x) y[(size_t)j * ys + x] ^= *(const uint8_t *)ctx;
+    return 1;
+}
+static int job_with(uint8_t *to)
+{
+    const uint8_t with = 0x5au;
+    const LutPairJob j = {.ctx = &with, .ctx_bytes = 1u, .fn = invert, .y = to, .y_stride = JW, .width = JW, .height = JH};
+    for (size_t i = 0; i < sizeof plane; ++i) to[i] = (uint8_t)(i * 7u);
+    const int done = fx_lut_pair_run(&j);
+    for (size_t i = 0; i < sizeof plane; ++i) assert(to[i] == (uint8_t)((uint8_t)(i * 7u) ^ (done ? with : 0u)));
+    return done;
+}
+static int job(void) { return job_with(plane); }
+/* a helper that was woken for nothing may still look in */
+static void calm(void)
+{
+#ifdef LUT_THREADS
+    settle();
+#endif
+}
+static void big_between(void) { assert(!shoot(&shapes[0]) && atomic_load(&run_busy)); }
+static void small_between(void) { const Shape s = {640, 424, 640, 640, 0, 0}; assert(!shoot(&s) && atomic_load(&run_busy)); }
+static void end_between(void) { fx_lut_pair_end(9000u); fx_lut_pair_drop(); assert(atomic_load(&run_busy)); }
+static void job_between(void) { assert(!job_with(inner) && atomic_load(&run_busy)); }
+static void two_users(void)
+{
+    static void (*const ways[])(void) = {big_between, small_between, end_between, job_between};
+    for (uint32_t i = 0; i < 4u; ++i) {
+        const uint32_t before = atomic_load(&entries), was = in_job;
+        between = ways[i];
+        calm();
+        assert(job() && in_job == was + 1u && !atomic_load(&run_busy));
+        assert(atomic_load(&entries) == before + 1u);           /* the job, and nothing of who came between */
+        calm();
+        assert(shoot(&shapes[0]));              /* both still get the second core */
+        calm();
+        assert(job() && !atomic_load(&run_busy));
+        calm();
+    }
+    /* a job while the LUT has it, also when the LUT then comes to nothing */
+    const LutFrame f = {.y = lut_y, .uv = lut_c, .y_stride = JW, .uv_stride = JW, .width = JW, .height = JH};
+    assert(fx_lut_pair_picture(&fine, &f) && !job());
+    fx_lut_pair_drop();
+    calm();
+    assert(job());
+    calm();
+    assert(fx_lut_pair_picture(&fine, &f) && !job());
+    fx_lut_pair_end(1u);
+    fx_lut_pair_end(1u);
+    calm();
+    assert(job() && !atomic_load(&run_busy));
+    /* a photo that did not get the second core is not a quick one */
+    atomic_store(&run_busy, 1u); atomic_store(&steady, 1u);
+    const LutFrame photo = {.y = lut_y, .uv = lut_c, .y_stride = 1, .uv_stride = 1, .width = 5568, .height = 3712};
+    assert(!fx_lut_pair_picture(&fine, &photo) && !fx_lut_pair_steady());
+    atomic_store(&run_busy, 0u);
+    /* what cannot be copied is refused */
+    static const uint8_t much[LUT_PAIR_CTX + 1u];
+    LutPairJob j = {.ctx = much, .ctx_bytes = sizeof much, .fn = invert, .y = plane, .y_stride = JW, .width = JW, .height = JH};
+    assert(!fx_lut_pair_run(&j));
+    j.ctx_bytes = 0u;
+    assert(!fx_lut_pair_run(&j) && !atomic_load(&run_busy));
+}
+
+#ifdef LUT_THREADS
+/* The helper hangs in a job. The caller returns, and its stack is used for other things: the helper must not see that. */
+typedef struct { uint32_t a, b; } Two;
+static _Atomic uint32_t saw_first, saw_later;
+static int hang(const void *ctx, uint8_t *y, uint8_t *c, uint32_t ys, uint32_t cs, uint32_t w, uint32_t first, uint32_t n)
+{
+    const volatile Two *t = ctx;
+    (void)y; (void)c; (void)ys; (void)cs; (void)w; (void)first; (void)n;
+    if (is_helper && !atomic_load(&saw_first)) {
+        atomic_store(&saw_first, t->a ^ t->b);
+        hold();
+        atomic_store(&saw_later, t->a ^ t->b);
+    } else if (!is_helper) sleep_us(200);
+    return 1;
+}
+__attribute__((noinline)) static int hanging_job(void)
+{
+    Two t = {0x1234567u, 0x7654321u};
+    const LutPairJob j = {.ctx = &t, .ctx_bytes = sizeof t, .fn = hang, .y = plane, .y_stride = JW, .width = JW, .height = JH};
+    const int done = fx_lut_pair_run(&j);
+    memset(&t, 0xee, sizeof t);
+    __asm__ volatile("" : : "r"(&t) : "memory");
+    return done;
+}
+static void late_in_a_job(void)
+{
+    settle();
+    again();
+    atomic_store(&how, NORMAL);
+    fx_lut_pair_mode_set(LUT_PAIR_ON);
+    atomic_store(&let_go, 0u);
+    assert(fx_lut_pair_run_left() && hanging_job() && atomic_load(&stuck));
+    assert(!fx_lut_pair_run_left() && !fx_lut_pair_leave() && !fx_lut_pair_run_left());    /* its tables have to stay */
+    assert(!shoot(&shapes[0]) && last.why == LUT_PAIR_INSIDE);
+    atomic_store(&let_go, 1u);
+    while (!fx_lut_pair_run_left()) sleep_us(100);
+    assert(atomic_load(&saw_first) == (0x1234567u ^ 0x7654321u) && atomic_load(&saw_later) == atomic_load(&saw_first));
+    settle();
+    assert(shoot(&shapes[0]) && fx_lut_pair_run_left());
+}
+
+/* The LUT and a job from two tasks at the same time, over and over: every byte is right, and nothing stays taken */
+static _Atomic uint32_t jobs_done, stop_jobs, jobs_together;
+static void *other_task(void *unused)
+{
+    while (!atomic_load(&stop_jobs)) {
+        if (job()) atomic_fetch_add(&jobs_together, 1u);
+        atomic_fetch_add(&jobs_done, 1u);
+        if (atomic_load(&jobs_done) % 3u == 0u) sleep_us(500);
+    }
+    return unused;
+}
+static void two_tasks(uint32_t times)
+{
+    pthread_t t;
+    uint32_t with = 0;
+    static uint8_t y0[JW * JH], c0[JW * JH], y1[JW * JH], c1[JW * JH];
+    settle();
+    again();
+    for (uint32_t i = 0; i < sizeof y0; ++i) { y1[i] = y0[i] = (uint8_t)next(); c1[i] = c0[i] = (uint8_t)next(); }
+    LutFrame f = {.y = y1, .uv = c1, .y_stride = JW, .uv_stride = JW, .width = JW, .height = JH};
+    assert(lut_fine_rows(&fine, &f, 0, JH) == LUT_OK);
+    f.y = lut_y; f.uv = lut_c;
+    assert(!pthread_create(&t, 0, other_task, 0));
+    for (uint32_t i = 0; i < times; ++i) {
+        memcpy(lut_y, y0, sizeof y0); memcpy(lut_c, c0, sizeof c0);
+        f.height = i % 4u == 3u ? 400u : JH;    /* now and then a small one, which never gets it */
+        const int done = fx_lut_pair_picture(&fine, &f);
+        if (!done) assert(lut_fine_rows(&fine, &f, 0, f.height) == LUT_OK);
+        if (i % 7u == 6u) fx_lut_pair_drop(); else fx_lut_pair_end(1000u);
+        with += (uint32_t)done;
+        assert(!memcmp(lut_y, y1, (size_t)f.height * JW) && !memcmp(lut_c, c1, (size_t)f.height * JW));
+        if (i % 2u) sleep_us(700);
+    }
+    atomic_store(&stop_jobs, 1u);
+    pthread_join(t, 0);
+    printf("two tasks: pictures %u, with two cores %u; jobs %u, with two cores %u\n", times, with, atomic_load(&jobs_done), atomic_load(&jobs_together));
+    assert(!atomic_load(&run_busy) && !lut_owns && !fx_lut_pair_broken());
+    total.late = 0u;
+    settle();
+    assert(shoot(&shapes[0]));                  /* and both still get the second core */
+    settle();
+    assert(job());
+}
+#endif
+
 static void text(void)
 {
     char line[256];
@@ -319,6 +478,7 @@ int main(void)
         assert(shoot(&shapes[i]) && last.helped == LUT_PAIR_SLOTS && !last.back && !last.wrong && last.left && !last.why);
         assert(last.checked == LUT_PAIR_SLOTS);
     }
+    two_users();
     total.checked = 1000u;
     assert(shoot(&shapes[0]) && last.helped == 3u && last.checked == 1u);
     fx_lut_pair_mode_set(LUT_PAIR_CHECK);
@@ -373,6 +533,13 @@ int main(void)
     }
     static const char *const names[] = {"normal", "nobody", "late", "slow", "stuck", "stuck at once", "wrong", "same core", "other memory", "switched off"};
     for (uint32_t i = 0; i <= SWITCHED_OFF; ++i) printf("%-14s pictures %4u  by the helper %6u  taken back %4u  longest wait %6u us\n", names[i], with[i], helped[i], back[i], most[i]);
+    settle();
+    again();
+    atomic_store(&how, NORMAL);
+    fx_lut_pair_mode_set(LUT_PAIR_ON);
+    two_users();
+    late_in_a_job();
+    two_tasks(times);
     assert(helped[NORMAL] && !helped[NOBODY] && !helped[SAME_CORE] && !helped[OTHER_MEMORY]);
     text();
 #endif

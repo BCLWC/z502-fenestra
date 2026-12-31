@@ -26,6 +26,7 @@ typedef struct {
     const int8_t  *grain_tile;
     const uint8_t *mist_core;
 } PhotoFxCtx;
+_Static_assert(sizeof(PhotoFxCtx) <= LUT_PAIR_CTX, "the second core reads a copy of it");
 
 static uint8_t clamp_u8(int32_t v)
 {

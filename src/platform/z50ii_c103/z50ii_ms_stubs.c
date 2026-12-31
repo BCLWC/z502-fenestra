@@ -136,7 +136,7 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (svc->shared) {
             FxResult r = svc->shared(op, owner, token, 0, 0);
-            *cookie = 0u;
+            if (r != FX_BUSY) *cookie = 0u;     /* it is asked again, with the same cookie */
             return r;
         }
         uint64_t expected = token;

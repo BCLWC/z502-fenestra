@@ -2,7 +2,10 @@
  *
  * `job` is the number of the open picture, or 0. The helper says `inside` before it looks at `job`, and the first core closes
  * `job` before it looks at `inside`: one of the two always sees the other. A picture is only opened while the helper is out,
- * so a helper that comes late finds either nothing or the picture of now, never the pieces of an older one. */
+ * so a helper that comes late finds either nothing or the picture of now, never the pieces of an older one.
+ *
+ * The LUT and other jobs come from different tasks. Who sets `run_busy` owns `both`, `total` and the open entry until they
+ * clear it again, and nobody else writes to them. For the LUT that is from picture() to end(), which `lut_owns` remembers. */
 #include "lut_pair.h"
 #include "color_lut.h"
 #include "../lut_probe.h"
@@ -19,18 +22,19 @@ enum { ROWS_MAX = 8u, BAND = 16u, TRUST = 256u, SAMPLE = 64u,
 static _Alignas(64) struct {
     _Atomic uint32_t job, inside, ends, refused, came, came_at, full[LUT_PAIR_SLOTS];
     const LutFine *fine;
-    const void *ctx;
-    uint32_t ctx_bytes;
+    _Alignas(16) uint8_t ctx[LUT_PAIR_CTX];     /* a copy: a late helper still reads it when the caller has returned */
     LutPairRowsFn fn;
     void (*on_band)(void);
     LutFrame frame;
     uint32_t rows, pieces, core, has_c, ro_count;
-    uint64_t planes[2], table, own, ctx_hash, ro_hash[LUT_PAIR_MAX_RO];
+    uint64_t planes[2], table, own, ro_hash[LUT_PAIR_MAX_RO];
     LutPairSpan ro[LUT_PAIR_MAX_RO];
 } both;
 static _Atomic uint32_t mode, broken, steady, busy_us, run_busy;
 static _Atomic(LutPairRoom *) room;
-static uint32_t number;                         /* from here on only the holder of the lock */
+static _Atomic uint32_t lent;                   /* the job whose memory the helper still had when it was given back, or 0 */
+static uint32_t lut_owns;                       /* only the holder of the lock of the LUT */
+static uint32_t number;                         /* from here on only the owner of `run_busy` */
 static LutPairCount total;
 static LutPairEntry entry[LUT_PAIR_KEPT];
 static _Atomic uint32_t entries;
@@ -150,7 +154,6 @@ static int sees_the_same(void)
     if (fx_lut_pair_shared(f->y, (uint64_t)f->y_stride * f->height) != both.planes[0]) return 0;
     if (both.has_c && fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height) != both.planes[1]) return 0;
     if (!both.fn) return fx_lut_pair_shared(both.fine, sizeof(*both.fine)) == both.table;
-    if (both.ctx_bytes && fx_lut_pair_shared(both.ctx, both.ctx_bytes) != both.ctx_hash) return 0;
     for (uint32_t i = 0u; i < both.ro_count; ++i)
         if (both.ro[i].bytes && fx_lut_pair_shared(both.ro[i].ptr, both.ro[i].bytes) != both.ro_hash[i]) return 0;
     return 1;
@@ -222,12 +225,12 @@ static uint32_t open_common(const LutFine *fine, const LutPairJob *job, const Lu
     if (atomic_load(&broken)) return LUT_PAIR_WRONG;
     if (!atomic_load(&room)) return LUT_PAIR_NO_HELPER;
     if (total.late >= LATE_MAX || !fx_lut_pair_quiet()) return LUT_PAIR_INSIDE;
+    atomic_store(&lent, 0u);
     const uint32_t has_c = job ? (job->c != 0) : 1u;
     const uint32_t row_bytes = has_c ? (2u * f->width) : f->width;
     const uint32_t most = LUT_PAIR_SLOT / row_bytes;
     both.fine = fine;
-    both.ctx = job ? job->ctx : 0;
-    both.ctx_bytes = job ? job->ctx_bytes : 0u;
+    if (job) copy(both.ctx, job->ctx, job->ctx_bytes);
     both.fn = job ? job->fn : 0;
     both.on_band = job ? job->on_band : fx_lut_probe_band;
     both.frame = *f;
@@ -239,9 +242,8 @@ static uint32_t open_common(const LutFine *fine, const LutPairJob *job, const Lu
     both.planes[0] = fx_lut_pair_shared(f->y, (uint64_t)f->y_stride * f->height);
     both.planes[1] = has_c ? fx_lut_pair_shared(f->uv, (uint64_t)f->uv_stride * f->height) : 1u;
     both.table = job ? 1u : fx_lut_pair_shared(fine, sizeof(*fine));
-    both.ctx_hash = (job && job->ctx_bytes) ? fx_lut_pair_shared(job->ctx, job->ctx_bytes) : 1u;
     both.ro_count = job ? job->ro_count : 0u;
-    if (!both.own || !both.planes[0] || !both.planes[1] || !both.table || !both.ctx_hash ||
+    if (!both.own || !both.planes[0] || !both.planes[1] || !both.table ||
         !fx_lut_pair_shared(atomic_load(&room), sizeof(LutPairRoom)))
         return LUT_PAIR_MEMORY;
     for (uint32_t i = 0u; i < both.ro_count; ++i) {
@@ -293,40 +295,14 @@ static int drive(const LutFine *fine, const LutPairJob *job, const LutFrame *f)
     return 1;
 }
 
-int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f)
-{
-    const uint32_t with = atomic_load(&mode);
-    entry[atomic_load(&entries) % LUT_PAIR_KEPT].open = 0u;
-    if (!with || !fine || (f->flags & LUT_FRAME_420) || !f->width || f->width > LUT_PAIR_SLOT / 2u ||
-        (uint64_t)f->width * f->height < LUT_PAIR_PIXELS) return 0;
-    if (atomic_exchange(&run_busy, 1u)) return 0;
-    return drive(fine, 0, f);
-}
+static LutPairEntry *open_entry(void) { return &entry[atomic_load(&entries) % LUT_PAIR_KEPT]; }
 
-int fx_lut_pair_run(const LutPairJob *job)
+/* only the owner of `run_busy`, which is free after it */
+static void close_entry(uint32_t all_us)
 {
-    const uint32_t with = atomic_load(&mode);
-    if (!with || !job || !job->fn || !job->y || !job->width || !job->height || job->ro_count > LUT_PAIR_MAX_RO) return 0;
-    const uint32_t row_bytes = job->c ? (2u * job->width) : job->width;
-    const uint32_t min_px = job->min_pixels ? job->min_pixels : LUT_PAIR_PIXELS;
-    if (row_bytes > LUT_PAIR_SLOT || (uint64_t)job->width * job->height < min_px) return 0;
-    if (atomic_exchange(&run_busy, 1u)) return 0;
-    const LutFrame f = {.y = job->y, .uv = job->c, .y_stride = job->y_stride, .uv_stride = job->c_stride,
-                        .width = job->width, .height = job->height, .flags = 0u};
-    const uint32_t from = fx_color_lut_us();
-    const int done = drive(0, job, &f);
-    fx_lut_pair_end(fx_color_lut_us() - from);
-    return done;
-}
-
-void fx_lut_pair_end(uint32_t all_us)
-{
-    LutPairEntry *e = &entry[atomic_load(&entries) % LUT_PAIR_KEPT];
-    if (!e->open) return;
+    LutPairEntry *e = open_entry();
     e->open = 0u;
     e->all_us = all_us;
-    if (!both.fn && (e->size & 65535u) * (e->size >> 16) >= PHOTO)
-        atomic_store(&steady, (uint32_t)(e->why == LUT_PAIR_BOTH && e->left && !e->wrong && all_us < STEADY_US));
     ++total.pictures;
     if (e->why == LUT_PAIR_BOTH) ++total.both;
     ++total.why[e->why];
@@ -338,4 +314,63 @@ void fx_lut_pair_end(uint32_t all_us)
     if (e->waited_us > total.longest_us) total.longest_us = e->waited_us;
     atomic_fetch_add(&entries, 1u);
     atomic_store(&run_busy, 0u);
+}
+
+void fx_lut_pair_drop(void)
+{
+    if (!lut_owns) return;
+    lut_owns = 0u;
+    open_entry()->open = 0u;
+    atomic_store(&run_busy, 0u);
+}
+
+int fx_lut_pair_picture(const LutFine *fine, const LutFrame *f)
+{
+    const uint32_t with = atomic_load(&mode);
+    fx_lut_pair_drop();
+    if (!with || !fine || (f->flags & LUT_FRAME_420) || !f->width || f->width > LUT_PAIR_SLOT / 2u ||
+        (uint64_t)f->width * f->height < LUT_PAIR_PIXELS) return 0;
+    if (atomic_exchange(&run_busy, 1u)) {
+        if ((uint64_t)f->width * f->height >= PHOTO) atomic_store(&steady, 0u);     /* this photo has one core */
+        return 0;
+    }
+    lut_owns = 1u;
+    return drive(fine, 0, f);
+}
+
+void fx_lut_pair_end(uint32_t all_us)
+{
+    if (!lut_owns) return;                      /* it may be the job of another task that is open now */
+    lut_owns = 0u;
+    const LutPairEntry *e = open_entry();
+    if ((e->size & 65535u) * (e->size >> 16) >= PHOTO)
+        atomic_store(&steady, (uint32_t)(e->why == LUT_PAIR_BOTH && e->left && !e->wrong && all_us < STEADY_US));
+    close_entry(all_us);
+}
+
+int fx_lut_pair_run(const LutPairJob *job)
+{
+    const uint32_t with = atomic_load(&mode);
+    if (!with || !job || !job->fn || !job->y || !job->width || !job->height || job->ro_count > LUT_PAIR_MAX_RO) return 0;
+    if (job->ctx_bytes > LUT_PAIR_CTX || !job->ctx != !job->ctx_bytes) return 0;
+    const uint32_t row_bytes = job->c ? (2u * job->width) : job->width;
+    const uint32_t min_px = job->min_pixels ? job->min_pixels : LUT_PAIR_PIXELS;
+    if (row_bytes > LUT_PAIR_SLOT || (uint64_t)job->width * job->height < min_px) return 0;
+    if (atomic_exchange(&run_busy, 1u)) return 0;
+    const LutFrame f = {.y = job->y, .uv = job->c, .y_stride = job->y_stride, .uv_stride = job->c_stride,
+                        .width = job->width, .height = job->height, .flags = 0u};
+    const uint32_t from = fx_color_lut_us();
+    const int done = drive(0, job, &f);
+    if (done && !fx_lut_pair_quiet()) atomic_store(&lent, number);
+    close_entry(fx_color_lut_us() - from);
+    return done;
+}
+
+int fx_lut_pair_run_left(void)
+{
+    uint32_t late = atomic_load(&lent);
+    if (!late) return 1;
+    if (!fx_lut_pair_quiet()) return 0;
+    (void)atomic_compare_exchange_strong(&lent, &late, 0u);     /* not that of a job which was opened meanwhile */
+    return 1;
 }
