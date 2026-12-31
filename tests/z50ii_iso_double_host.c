@@ -50,6 +50,10 @@ void fx_z502_imenu_row_tick(void) {}
 const FxZ63ModuleService fx_z502_gyro_service = {0};
 void fx_z502_gyro_tick(void) {}
 const FxZ63ModuleService fx_z502_shutter_count_service = {0};
+const FxZ63ModuleService fx_z502_face_dpad_service = {0};
+void fx_z502_face_dpad_on_switch(void *msg) { (void)msg; }
+const FxZ63ModuleService fx_z502_spaf_service = {0};
+void fx_z502_spaf_tick(void) {}
 
 typedef struct {
     uint32_t value, pad0, pad1;

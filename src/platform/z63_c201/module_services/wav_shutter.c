@@ -454,6 +454,7 @@ void fx_z502_wav_shutter_stop(void) {
     const int locked = wav_lock();
     atomic_store_explicit(&s_on, 0u, memory_order_release);
     atomic_store_explicit(&s_silent_sound, 0u, memory_order_release);
+    atomic_store_explicit(&s_volume, FX_Z502_WAV_VOLUME_DEFAULT, memory_order_release);
     if (!locked) return;
     s.stream_active = 0u; s.stream_bytes = 0u;
     wav_restore();

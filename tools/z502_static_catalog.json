@@ -31,6 +31,16 @@
       "help_zh": "直出 JPEG 套用 LUTS/RECIPES.TXT 配方",
       "help_en": "JPEG photos: recipes of LUTS/RECIPES.TXT"
     },
+    "facedpad": {
+      "feature_id": "z502.face_dpad",
+      "id": "z502_face_dpad",
+      "place": "cat_focus",
+      "order": 20,
+      "title_zh": "方向按钮选人脸",
+      "title_en": "D-pad face select",
+      "help_zh": "自动区域 AF：四向按钮切人脸，OK 解除锁定",
+      "help_en": "Auto-area AF: D-pad picks face, OK unlocks."
+    },
     "grid": {
       "feature_id": "z502.grid",
       "id": "z502_grid",
@@ -128,7 +138,7 @@
       "order": 95,
       "title_zh": "照片特效 PhotoFX",
       "title_en": "PhotoFX",
-      "help_zh": "胶片颗粒、柔焦与日期水印",
+      "help_zh": "噪点质感、柔焦与日期水印",
       "help_en": "Film grain, mist and date stamp"
     },
     "precap": {
@@ -155,7 +165,7 @@
       "feature_id": "z502.shutter",
       "id": "z502_shutter",
       "place": "cat_photo",
-      "order": 20,
+      "order": 25,
       "title_zh": "自定义快门声",
       "title_en": "Shutter sound",
       "help_zh": "自动扫描 SND 下所有 WAV，关闭恢复默认",
@@ -171,12 +181,22 @@
       "help_zh": "实时查看总快门与机械快门次数",
       "help_en": "Read total and mechanical shutter count"
     },
+    "spaf": {
+      "feature_id": "z502.spaf",
+      "id": "z502_spaf",
+      "place": "cat_focus",
+      "order": 25,
+      "title_zh": "单点 AF 主体识别",
+      "title_en": "Single-pt subject AF",
+      "help_zh": "单点 AF 开启主体识别（1x1/3x3 保持与双框）",
+      "help_en": "Subject detection in Single-point AF"
+    },
     "uitheme": {
       "feature_id": "z502.ui_theme",
       "id": "z502_ui_theme",
       "place": "cat_system",
       "order": 89,
-      "title_zh": "界面主题",
+      "title_zh": "界面外观",
       "title_en": "UI Theme",
       "help_zh": "配色、背景、字体与拍摄图标",
       "help_en": "Palette, wallpaper, fonts and icons"

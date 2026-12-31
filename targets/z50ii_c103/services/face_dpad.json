@@ -1,0 +1,32 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "face_dpad",
+  "routes": [
+    {
+      "site": "0x410c05c4",
+      "before": "0x97f3cb1d",
+      "link": true,
+      "symbol": "fx_z502_face_dpad_take"
+    }
+  ],
+  "section": {
+    "face_dpad": {
+      "site": "0x410c05c4",
+      "before": "0x97f3cb1d",
+      "stock_take": "0x40db3238",
+      "stock_take_sig": "fed30114",
+      "stock_take_body": "0x40e28238",
+      "stock_take_body_sig": "15ea9dd23574a0f25501c0f21500e0f2b4220a91",
+      "check_site": "0x410c05d4",
+      "check_sig": "88039152486b68b81f090071e1eb005408628352486b6838",
+      "tables_load_site": "0x410c060c",
+      "tables_load_sig": "584b63f918e400b4484f63f9e83300f9",
+      "table_addr": "0xa049d0ac0",
+      "parts_addr": "0xa049d0ac8",
+      "detection_addr": "0xa049d7eb8",
+      "current_addr": "0xa049cd994",
+      "current_id_addr": "0xa049ce038"
+    }
+  }
+}

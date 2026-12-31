@@ -177,7 +177,31 @@ static void grid_populate(void *menu) {
     }
 }
 
-static void grid_unpublish(void) {
+static _Atomic uint32_t s_grid_lock;
+
+static int grid_try_lock(void) {
+    uint32_t expected = 0u;
+    return atomic_compare_exchange_strong_explicit(&s_grid_lock, &expected, 1u,
+            memory_order_acquire, memory_order_relaxed);
+}
+
+extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+
+static int grid_lock(void) {
+    for (uint32_t i = 0u; i < 200u; ++i) {
+        if (grid_try_lock()) return 1;
+#ifdef FX_FREESTANDING
+        (void)fx_port_task_delay_ticks(1u);
+#endif
+    }
+    return 0;
+}
+
+static void grid_unlock(void) {
+    atomic_store_explicit(&s_grid_lock, 0u, memory_order_release);
+}
+
+static void grid_unpublish_locked(void) {
     FxZ63GridMenuState *g = s_grid_ui;
     if (!g || !atomic_exchange_explicit(&s_grid_published, 0u, memory_order_acq_rel)) return;
     for (uint32_t mode = 0u; mode < 2u; ++mode) {
@@ -193,7 +217,7 @@ static void grid_unpublish(void) {
 }
 
 /* Returns: 1 published, 0 stock menu not created yet (defer to tick), -1 OOM or mismatch (fail closed). */
-static int grid_try_publish(void) {
+static int grid_try_publish_locked(void) {
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire)) return 1;
     if (!s_grid_ui) {
         FxZ63GridMenuState *buf = (FxZ63GridMenuState *)fx_port_allocate((uint32_t)sizeof(*buf));
@@ -277,17 +301,23 @@ uint32_t fx_grid_read_stock(uint32_t mode) {
 
 int fx_grid_set_unlock(int enable) {
     if (enable) {
+        if (!grid_lock()) return 0;
 #ifdef FX_GRID_SESSION_MENU
-        if (grid_try_publish() < 0) return 0;
-#endif
+        if (grid_try_publish_locked() < 0) { grid_unlock(); return 0; }
         atomic_store_explicit(&s_grid_want_unlock, 1u, memory_order_release);
-#ifndef FX_GRID_SESSION_MENU
-        (void)grid_try_publish();
+#else
+        atomic_store_explicit(&s_grid_want_unlock, 1u, memory_order_release);
+        (void)grid_try_publish_locked();
 #endif
+        grid_unlock();
         return 1;
     }
+    const int locked = grid_lock();
     atomic_store_explicit(&s_grid_want_unlock, 0u, memory_order_release);
-    grid_unpublish();
+    if (locked) {
+        grid_unpublish_locked();
+        grid_unlock();
+    }
     return 1;
 }
 
@@ -298,8 +328,13 @@ int fx_grid_is_unlocked(void) {
 void fx_z63_grid_tick(void) {
     if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire) &&
         !atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
-        fx_z63_service_master_allowed())
-        (void)grid_try_publish();
+        fx_z63_service_master_allowed()) {
+        if (!grid_try_lock()) return;
+        if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire) &&
+            !atomic_load_explicit(&s_grid_published, memory_order_acquire))
+            (void)grid_try_publish_locked();
+        grid_unlock();
+    }
 }
 
 uint32_t fx_z63_grid_property(uint32_t id) {

@@ -1644,6 +1644,162 @@ def _z50ii_iso_double_defines(spec, original=None):
     ]
 
 
+def _z50ii_face_dpad_defines(spec, original=None):
+    """Verify Z50II Slot 26 Auto-area AF 4-way D-pad subject selection anchors."""
+    cfg = spec['face_dpad']
+    expected_keys = {
+        'site', 'before', 'stock_take', 'stock_take_sig',
+        'stock_take_body', 'stock_take_body_sig',
+        'check_site', 'check_sig',
+        'tables_load_site', 'tables_load_sig',
+        'table_addr', 'parts_addr', 'detection_addr',
+        'current_addr', 'current_id_addr',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid face_dpad profile keys')
+    site = int(str(cfg['site']), 0)
+    before = int(str(cfg['before']), 0)
+    stock_take = int(str(cfg['stock_take']), 0)
+    stock_take_body = int(str(cfg['stock_take_body']), 0)
+    check_site = int(str(cfg['check_site']), 0)
+    tables_load_site = int(str(cfg['tables_load_site']), 0)
+    table_addr = int(str(cfg['table_addr']), 0)
+    parts_addr = int(str(cfg['parts_addr']), 0)
+    detection_addr = int(str(cfg['detection_addr']), 0)
+    current_addr = int(str(cfg['current_addr']), 0)
+    current_id_addr = int(str(cfg['current_id_addr']), 0)
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    for name, addr in (
+        ('table_addr', table_addr), ('parts_addr', parts_addr),
+        ('detection_addr', detection_addr), ('current_addr', current_addr),
+        ('current_id_addr', current_id_addr),
+    ):
+        if not (lo <= addr <= hi - 8) or (addr % 4) != 0:
+            raise ValueError(f'invalid face_dpad {name} {addr:#x}')
+    if parts_addr != table_addr + 8:
+        raise ValueError(f'invalid face_dpad parts_addr {parts_addr:#x} != {table_addr + 8:#x}')
+    sigs = (
+        ('site', site, before.to_bytes(4, 'little')),
+        ('stock_take', stock_take, bytes.fromhex(str(cfg['stock_take_sig']))),
+        ('stock_take_body', stock_take_body, bytes.fromhex(str(cfg['stock_take_body_sig']))),
+        ('check_site', check_site, bytes.fromhex(str(cfg['check_sig']))),
+        ('tables_load_site', tables_load_site, bytes.fromhex(str(cfg['tables_load_sig']))),
+    )
+    for label, addr, sig in sigs:
+        if (addr % 4) != 0 or len(sig) < 4 or (len(sig) % 4) != 0:
+            raise ValueError(f'invalid face_dpad signature spec for {label}')
+    if original is not None:
+        for label, addr, want in sigs:
+            got = original[addr - BASE:addr - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'face_dpad {label} preimage mismatch at {addr:#x}')
+    return [
+        f'Z502_FACE_DPAD_SITE=UINT64_C({site:#x})',
+        f'Z502_FACE_DPAD_BEFORE=UINT32_C({before:#x})',
+        f'Z502_FACE_DPAD_STOCK_TAKE=UINT64_C({stock_take:#x})',
+        f'Z502_FACE_DPAD_TABLE_ADDR=UINT64_C({table_addr:#x})',
+        f'Z502_FACE_DPAD_PARTS_ADDR=UINT64_C({parts_addr:#x})',
+        f'Z502_FACE_DPAD_DETECTION_ADDR=UINT64_C({detection_addr:#x})',
+        f'Z502_FACE_DPAD_CURRENT_ADDR=UINT64_C({current_addr:#x})',
+        f'Z502_FACE_DPAD_CURRENT_ID_ADDR=UINT64_C({current_id_addr:#x})',
+    ]
+
+
+def _z50ii_spaf_defines(spec, original=None):
+    """Verify Z50II Slot 27 Single-point AF subject detection anchors."""
+    cfg = spec['spaf']
+    expected_keys = {
+        's1_site', 's1_before',
+        'stock_s1', 'stock_s1_sig',
+        'grid_to_px', 'grid_to_px_sig',
+        'subject_filter', 'subject_filter_sig',
+        'subject_mode_check', 'subject_mode_check_sig',
+        'target_commit', 'target_commit_sig',
+        's1_state_addr',
+        'arb_eval', 'arb_eval_sig',
+        'arb_notify', 'arb_notify_sig',
+        'arb_commit', 'arb_commit_sig',
+        'flags_merge_site', 'flags_merge_before',
+        'flags_merge_taken', 'flags_merge_taken_sig',
+        's2_site', 's2_before',
+        's2_resume', 's2_resume_sig',
+        'naturalize_site', 'naturalize_before',
+        'naturalize_taken', 'naturalize_taken_sig',
+        'naturalize_resume', 'naturalize_resume_sig',
+    }
+    if set(cfg) != expected_keys:
+        raise ValueError('invalid spaf profile keys')
+    s1_site = int(str(cfg['s1_site']), 0)
+    s1_before = int(str(cfg['s1_before']), 0)
+    stock_s1 = int(str(cfg['stock_s1']), 0)
+    grid_to_px = int(str(cfg['grid_to_px']), 0)
+    subject_filter = int(str(cfg['subject_filter']), 0)
+    subject_mode_check = int(str(cfg['subject_mode_check']), 0)
+    target_commit = int(str(cfg['target_commit']), 0)
+    s1_state_addr = int(str(cfg['s1_state_addr']), 0)
+    arb_eval = int(str(cfg['arb_eval']), 0)
+    arb_notify = int(str(cfg['arb_notify']), 0)
+    arb_commit = int(str(cfg['arb_commit']), 0)
+    flags_merge_site = int(str(cfg['flags_merge_site']), 0)
+    flags_merge_before = int(str(cfg['flags_merge_before']), 0)
+    flags_merge_taken = int(str(cfg['flags_merge_taken']), 0)
+    s2_site = int(str(cfg['s2_site']), 0)
+    s2_before = int(str(cfg['s2_before']), 0)
+    s2_resume = int(str(cfg['s2_resume']), 0)
+    naturalize_site = int(str(cfg['naturalize_site']), 0)
+    naturalize_before = int(str(cfg['naturalize_before']), 0)
+    naturalize_taken = int(str(cfg['naturalize_taken']), 0)
+    naturalize_resume = int(str(cfg['naturalize_resume']), 0)
+    lo, hi = TARGETS['z50ii-c103']['ddr_range']
+    if not (lo <= s1_state_addr <= hi - 0x40) or (s1_state_addr % 4) != 0:
+        raise ValueError(f'invalid spaf s1_state_addr {s1_state_addr:#x}')
+    if (flags_merge_taken <= flags_merge_site or s2_resume != s2_site + 4 or
+            naturalize_resume != naturalize_site + 4 or naturalize_taken >= naturalize_site):
+        raise ValueError('invalid spaf resume/taken address relationship')
+    sigs = (
+        ('s1_site', s1_site, s1_before.to_bytes(4, 'little')),
+        ('stock_s1', stock_s1, bytes.fromhex(str(cfg['stock_s1_sig']))),
+        ('grid_to_px', grid_to_px, bytes.fromhex(str(cfg['grid_to_px_sig']))),
+        ('subject_filter', subject_filter, bytes.fromhex(str(cfg['subject_filter_sig']))),
+        ('subject_mode_check', subject_mode_check, bytes.fromhex(str(cfg['subject_mode_check_sig']))),
+        ('target_commit', target_commit, bytes.fromhex(str(cfg['target_commit_sig']))),
+        ('arb_eval', arb_eval, bytes.fromhex(str(cfg['arb_eval_sig']))),
+        ('arb_notify', arb_notify, bytes.fromhex(str(cfg['arb_notify_sig']))),
+        ('arb_commit', arb_commit, bytes.fromhex(str(cfg['arb_commit_sig']))),
+        ('flags_merge_site', flags_merge_site, flags_merge_before.to_bytes(4, 'little')),
+        ('flags_merge_taken', flags_merge_taken, bytes.fromhex(str(cfg['flags_merge_taken_sig']))),
+        ('s2_site', s2_site, s2_before.to_bytes(4, 'little')),
+        ('s2_resume', s2_resume, bytes.fromhex(str(cfg['s2_resume_sig']))),
+        ('naturalize_site', naturalize_site, naturalize_before.to_bytes(4, 'little')),
+        ('naturalize_taken', naturalize_taken, bytes.fromhex(str(cfg['naturalize_taken_sig']))),
+        ('naturalize_resume', naturalize_resume, bytes.fromhex(str(cfg['naturalize_resume_sig']))),
+    )
+    for label, addr, sig in sigs:
+        if (addr % 4) != 0 or len(sig) < 4 or (len(sig) % 4) != 0:
+            raise ValueError(f'invalid spaf signature spec for {label}')
+    if original is not None:
+        for label, addr, want in sigs:
+            got = original[addr - BASE:addr - BASE + len(want)]
+            if got != want:
+                raise ValueError(f'spaf {label} preimage mismatch at {addr:#x}')
+    return [
+        f'Z502_SPAF_STOCK_S1=UINT64_C({stock_s1:#x})',
+        f'Z502_SPAF_GRID_TO_PX=UINT64_C({grid_to_px:#x})',
+        f'Z502_SPAF_SUBJECT_FILTER=UINT64_C({subject_filter:#x})',
+        f'Z502_SPAF_SUBJECT_MODE_CHECK=UINT64_C({subject_mode_check:#x})',
+        f'Z502_SPAF_TARGET_COMMIT=UINT64_C({target_commit:#x})',
+        f'Z502_SPAF_S1_STATE_ADDR=UINT64_C({s1_state_addr:#x})',
+        f'Z502_SPAF_ARB_EVAL=UINT64_C({arb_eval:#x})',
+        f'Z502_SPAF_ARB_NOTIFY=UINT64_C({arb_notify:#x})',
+        f'Z502_SPAF_ARB_COMMIT=UINT64_C({arb_commit:#x})',
+        f'Z502_SPAF_FLAGS_MERGE_TAKEN={flags_merge_taken:#x}',
+        f'Z502_SPAF_FLAGS_MERGE_RESUME={flags_merge_site + 4:#x}',
+        f'Z502_SPAF_S2_RESUME={s2_resume:#x}',
+        f'Z502_SPAF_NATURALIZE_TAKEN={naturalize_taken:#x}',
+        f'Z502_SPAF_NATURALIZE_RESUME={naturalize_resume:#x}',
+    ]
+
+
 def _load_module_service_routes(target, original):
     if target == 'z50ii-c103':
         spec = load_z50ii_module_services_spec(ROOT)
@@ -1677,6 +1833,8 @@ def _load_module_service_routes(target, original):
         _z50ii_gyro_defines(spec, original)
         _z50ii_shutter_count_defines(spec, original)
         _z50ii_iso_double_defines(spec, original)
+        _z50ii_face_dpad_defines(spec, original)
+        _z50ii_spaf_defines(spec, original)
     return out
 
 
@@ -1929,6 +2087,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         port_defines.extend(_z50ii_gyro_defines(spec, original))
         port_defines.extend(_z50ii_shutter_count_defines(spec, original))
         port_defines.extend(_z50ii_iso_double_defines(spec, original))
+        port_defines.extend(_z50ii_face_dpad_defines(spec, original))
+        port_defines.extend(_z50ii_spaf_defines(spec, original))
         port_defines.extend([
             'Z63_C201_FONT_PTRS_SLOT=UINT64_C(0x0A03036E78)',
             'Z63_C201_FONT_SIZES_SLOT=UINT64_C(0x0A03036E80)',
@@ -2090,6 +2250,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/gyro_embed.c',
         'src/platform/z63_c201/module_services/shutter_count.c',
         'src/platform/z63_c201/module_services/iso_double.c',
+        'src/platform/z63_c201/module_services/core/face_dpad.c',
+        'src/platform/z63_c201/module_services/face_dpad.c',
+        'src/platform/z63_c201/module_services/core/spaf.c',
+        'src/platform/z63_c201/module_services/spaf.c',
         'src/platform/z50ii_c103/theme/ui_theme_z50ii.c',
         'src/platform/z50ii_c103/theme/ui_theme_repaint.c',
         'src/platform/z50ii_c103/z50ii_photo_finish.c',

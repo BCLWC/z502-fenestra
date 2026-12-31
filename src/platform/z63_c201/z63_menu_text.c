@@ -261,7 +261,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         } else if (h_res == FX_Z502_HOT_RES_BUSY_MENU) {
             (void)append_u16(buf, 64u, pos, li == 2u ? u": Exit submenu" : (li ? u": 請退出子選單" : u": 请退出子菜单"));
         } else if (h_res == FX_Z502_HOT_RES_BUSY_STATE) {
-            (void)append_u16(buf, 64u, pos, li == 2u ? u": Busy" : (li ? u": 忙碌稍後" : u": 忙碌稍后"));
+            (void)append_u16(buf, 64u, pos, li == 2u ? u": Busy" : (li ? u": 忙碌稍後" : u": 正使用稍后"));
         } else if (h_res == FX_Z502_HOT_RES_NEED_REBOOT) {
             (void)append_u16(buf, 64u, pos, li == 2u ? u": Reboot needed" : (li ? u": 需重啟" : u": 需重启"));
         } else if (h_res == FX_Z502_HOT_RES_FAILED) {

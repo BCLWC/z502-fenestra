@@ -428,13 +428,16 @@ int main(void) {
     complete_lv_pending();
     tick(1u); /* Q_PAUSING_LV -> Q_PLAYING */
     assert(play_calls == plays_1 + 1u && played_ids[plays_1] == 11u);
-    assert(set_cfg(FX_Z502_REC_BEEP_OFF, 0u, 3u, 0u) == FX_BUSY);
+    /* Coalesced config update during LV preview pause succeeds without FX_BUSY rollback. */
+    assert(set_cfg(FX_Z502_REC_BEEP_OFF, 0u, 3u, 0u) == FX_OK);
+    assert(query_status().mode == FX_Z502_REC_BEEP_OFF);
     complete_play_pending();
     tick(1u); /* Q_PLAYING -> Q_RESUMING_LV */
     assert(lv_start_calls == lv_starts_1 + 1u && query_status().stop_plays == stops_1 + 1u);
     complete_lv_pending();
     tick(1u); /* Q_RESUMING_LV -> Q_IDLE */
     assert(codec_state == 5u && lv_audio_state == 1u);
+    assert(set_cfg(FX_Z502_REC_BEEP_BOTH, 0u, 3u, 0u) == FX_OK);
 
     /* 3. Error recovery in Video Live View: play err=1 -> skipped++ AND LV audio STILL resumed! */
     play_async_mode = 2u;

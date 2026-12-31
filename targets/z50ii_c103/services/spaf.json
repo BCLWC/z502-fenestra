@@ -1,0 +1,146 @@
+{
+  "schema": "fenestra.module-service-fragment/v1",
+  "target": "z50ii-c103",
+  "service": "spaf",
+  "routes": [
+    {
+      "site": "0x4038934c",
+      "before": "0x71004d1f",
+      "link": false,
+      "symbol": "fx_z502_spaf_s2_dualbox_gate"
+    },
+    {
+      "site": "0x40439044",
+      "before": "0x52870f0a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40439044_gate"
+    },
+    {
+      "site": "0x40db74f0",
+      "before": "0x52860b0b",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40db74f0_gate"
+    },
+    {
+      "site": "0x40dfd61c",
+      "before": "0x5286030a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40dfd61c_gate"
+    },
+    {
+      "site": "0x40e0074c",
+      "before": "0x940093e7",
+      "link": true,
+      "symbol": "fx_z502_spaf_s1_producer"
+    },
+    {
+      "site": "0x40e28b98",
+      "before": "0x5286030a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40e28b98_gate"
+    },
+    {
+      "site": "0x40e2b114",
+      "before": "0x320003e8",
+      "link": false,
+      "symbol": "fx_z502_spaf_naturalize_gate"
+    },
+    {
+      "site": "0x40e38e6c",
+      "before": "0x52860b0b",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40e38e6c_gate"
+    },
+    {
+      "site": "0x40ee38ec",
+      "before": "0x52860b09",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40ee38ec_gate"
+    },
+    {
+      "site": "0x40ef7d88",
+      "before": "0x71000b7f",
+      "link": false,
+      "symbol": "fx_z502_spaf_flags_merge_gate"
+    },
+    {
+      "site": "0x40ef7e60",
+      "before": "0x52870f0a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40ef7e60_gate"
+    },
+    {
+      "site": "0x40ef8640",
+      "before": "0x52870b0a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40ef8640_gate"
+    },
+    {
+      "site": "0x40ef8a0c",
+      "before": "0x5287070b",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40ef8a0c_gate"
+    },
+    {
+      "site": "0x40efa090",
+      "before": "0x5286030a",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40efa090_gate"
+    },
+    {
+      "site": "0x40efa69c",
+      "before": "0x52860709",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40efa69c_gate"
+    },
+    {
+      "site": "0x40fa7fd0",
+      "before": "0x52870f09",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40fa7fd0_gate"
+    },
+    {
+      "site": "0x40fff244",
+      "before": "0x321d2be9",
+      "link": false,
+      "symbol": "fx_z502_spaf_mask_40fff244_gate"
+    }
+  ],
+  "section": {
+    "spaf": {
+      "s1_site": "0x40e0074c",
+      "s1_before": "0x940093e7",
+      "stock_s1": "0x40e256e8",
+      "stock_s1_sig": "fc0f1af8fb6b01a9",
+      "grid_to_px": "0x40e05878",
+      "grid_to_px_sig": "088099d20e044079",
+      "subject_filter": "0x40dff8d0",
+      "subject_filter_sig": "088099d26872a0f2",
+      "subject_mode_check": "0x40dff948",
+      "subject_mode_check_sig": "080400511f150071",
+      "target_commit": "0x40e267b8",
+      "target_commit_sig": "f40f1ef8f37b01a9",
+      "s1_state_addr": "0xa03992470",
+      "arb_eval": "0x40ef2190",
+      "arb_eval_sig": "f75bbda9f55301a9",
+      "arb_notify": "0x40ef0f24",
+      "arb_notify_sig": "fb6bbba9f96301a9",
+      "arb_commit": "0x40eef4ac",
+      "arb_commit_sig": "ff4303d1fa4300f9",
+      "flags_merge_site": "0x40ef7d88",
+      "flags_merge_before": "0x71000b7f",
+      "flags_merge_taken": "0x40ef7db0",
+      "flags_merge_taken_sig": "6b001e126801082a",
+      "s2_site": "0x4038934c",
+      "s2_before": "0x71004d1f",
+      "s2_resume": "0x40389350",
+      "s2_resume_sig": "e001005409f690d2",
+      "naturalize_site": "0x40e2b114",
+      "naturalize_before": "0x320003e8",
+      "naturalize_taken": "0x40e2b038",
+      "naturalize_taken_sig": "5f5701b917efff97",
+      "naturalize_resume": "0x40e2b118",
+      "naturalize_resume_sig": "5f5701b947000014"
+    }
+  }
+}

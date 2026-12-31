@@ -114,8 +114,8 @@ class Z50IIPortContractTests(unittest.TestCase):
         }
         grid = [r for r in spec['routes'] if r['symbol'].startswith('fx_z63_grid_')]
         self.assertEqual(len(grid), 19)
-        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 13 + 8 + 2 + 3 + 6 + 6 + 4 + 1 + 1)
-        self.assertEqual(len({r['site'] for r in spec['routes']}), 85)
+        self.assertEqual(len(spec['routes']), len(expected) + len(grid) + 8 + 5 + 2 + 3 + 1 + 13 + 8 + 2 + 3 + 6 + 6 + 4 + 1 + 1 + 1 + 17)
+        self.assertEqual(len({r['site'] for r in spec['routes']}), 103)
         bcf._z50ii_grid_defines(spec)
         self.assertEqual(int(spec['grid']['mode_addr'], 0), 0xa03413bd8)
         for change in ('missing', 'link', 'target'):
@@ -135,7 +135,7 @@ class Z50IIPortContractTests(unittest.TestCase):
                                          'fx_z63_layer_switch_', 'fx_z502_color_lut_', 'fx_z502_lut_grade_',
                                          'fx_z502_rec_beep_', 'fx_z502_h265_', 'fx_z502_precapture_', 'fx_z502_imenu_',
                                          'fx_z502_batt_', 'fx_z502_theme_', 'fx_z502_gyro_', 'fx_z502_photo_',
-                                         'fx_z502_iso_double_')):
+                                         'fx_z502_iso_double_', 'fx_z502_face_dpad_', 'fx_z502_spaf_')):
                 continue
             site = int(row['site'], 0)
             self.assertEqual(row['symbol'], expected[site])
@@ -697,7 +697,7 @@ class Z50IIPortContractTests(unittest.TestCase):
             self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
         _, data = load('z50ii-c103', fw_path)
         routes = bcf._load_module_service_routes('z50ii-c103', data)
-        self.assertEqual(len(routes), 85)
+        self.assertEqual(len(routes), 103)
         changed = bytearray(data)
         for route in routes:
             site = route['site']
@@ -880,8 +880,12 @@ class Z50IIPortContractTests(unittest.TestCase):
         self.assertEqual(slots[24]['status'], 'active')
         self.assertEqual(slots[25]['binding'], 'camera.exposure.iso_double')
         self.assertEqual(slots[25]['status'], 'active')
+        self.assertEqual(slots[26]['binding'], 'camera.af.face_dpad')
+        self.assertEqual(slots[26]['status'], 'active')
+        self.assertEqual(slots[27]['binding'], 'camera.af.spaf')
+        self.assertEqual(slots[27]['status'], 'active')
         assembled = z502_specs.load_z50ii_module_services_spec(ROOT)
-        self.assertEqual(len(assembled['routes']), 85)
+        self.assertEqual(len(assembled['routes']), 103)
 
         # Negative test: conflicting route site across fragments must fail.
         with tempfile.TemporaryDirectory() as td:
@@ -1227,6 +1231,176 @@ class Z50IIPortContractTests(unittest.TestCase):
             bad[off] ^= 0x01
             with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, f'{key} preimage mismatch'):
                 bcf._z50ii_iso_double_defines(spec, bytes(bad))
+
+    def test_face_dpad_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_face_dpad_defines(spec)
+        self.assertIn('Z502_FACE_DPAD_SITE=UINT64_C(0x410c05c4)', defines)
+        self.assertIn('Z502_FACE_DPAD_PARTS_ADDR=UINT64_C(0xa049d0ac8)', defines)
+        bad = copy.deepcopy(spec)
+        bad['face_dpad']['parts_addr'] = '0xa049d0ad0'
+        with self.assertRaisesRegex(ValueError, 'invalid face_dpad parts_addr'):
+            bcf._z50ii_face_dpad_defines(bad)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_face_dpad_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/core'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/face_dpad.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/face_dpad.c'),
+                str(ROOT / 'tests/z50ii_face_dpad_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_face_dpad_host PASS', run.stdout)
+
+    def test_face_dpad_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_face_dpad_defines(spec, data)
+        self.assertEqual(len(defines), 8)
+        cfg = spec['face_dpad']
+        for key in ('site', 'stock_take', 'stock_take_body', 'check_site', 'tables_load_site'):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0x01
+            with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, f'{key} preimage mismatch'):
+                bcf._z50ii_face_dpad_defines(spec, bytes(bad))
+
+    def test_spaf_route_contract_and_host(self) -> None:
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_spaf_defines(spec)
+        self.assertIn('Z502_SPAF_STOCK_S1=UINT64_C(0x40e256e8)', defines)
+        self.assertIn('Z502_SPAF_S2_RESUME=0x40389350', defines)
+        self.assertIn('Z502_SPAF_FLAGS_MERGE_TAKEN=0x40ef7db0', defines)
+        self.assertIn('Z502_SPAF_NATURALIZE_TAKEN=0x40e2b038', defines)
+        self.assertIn('Z502_SPAF_NATURALIZE_RESUME=0x40e2b118', defines)
+        spaf_routes = [r for r in spec['routes'] if r['symbol'].startswith('fx_z502_spaf_')]
+        self.assertEqual(len(spaf_routes), 17)
+        gates = (ROOT / 'src/platform/z50ii_c103/z50ii_ms_gates.S').read_text(encoding='utf-8')
+        for r in spaf_routes:
+            if r['link']:
+                self.assertEqual(r['symbol'], 'fx_z502_spaf_s1_producer')
+            else:
+                self.assertIn(r['symbol'], gates)
+        bad = copy.deepcopy(spec)
+        bad['spaf']['s1_state_addr'] = '0x40160000'
+        with self.assertRaisesRegex(ValueError, 'invalid spaf s1_state_addr'):
+            bcf._z50ii_spaf_defines(bad)
+        bad = copy.deepcopy(spec)
+        bad['spaf']['s2_resume'] = '0x40389354'
+        with self.assertRaisesRegex(ValueError, 'invalid spaf resume/taken'):
+            bcf._z50ii_spaf_defines(bad)
+        cc = toolchain.resolve_host_cc()
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'z50ii_spaf_host'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                '-DFX_HOST_FW_VIEW=1',
+                '-I', str(ROOT / 'include'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/core'),
+                '-I', str(ROOT / 'src/platform/z63_c201/module_services/port_abi'),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z50ii_c103/z50ii_ms_stubs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/spaf.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/spaf.c'),
+                str(ROOT / 'tests/z50ii_spaf_host.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+            self.assertIn('z50ii_spaf_host PASS', run.stdout)
+
+    def test_spaf_matches_stock_firmware(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        spec = z502_specs.load_z50ii_module_services_spec(ROOT)
+        defines = bcf._z50ii_spaf_defines(spec, data)
+        self.assertEqual(len(defines), 14)
+        for r in spec['routes']:
+            if r['symbol'].startswith('fx_z502_spaf_'):
+                site = int(r['site'], 0)
+                want = int(r['before'], 0).to_bytes(4, 'little')
+                self.assertEqual(data[site - BASE:site - BASE + 4], want, r['symbol'])
+        cfg = spec['spaf']
+        for key in ('s1_site', 'stock_s1', 'grid_to_px', 'subject_filter',
+                    'subject_mode_check', 'target_commit', 'arb_eval',
+                    'arb_notify', 'arb_commit', 'flags_merge_site',
+                    'flags_merge_taken', 's2_site', 's2_resume',
+                    'naturalize_site', 'naturalize_taken', 'naturalize_resume'):
+            bad = bytearray(data)
+            off = int(cfg[key], 0) - BASE
+            bad[off] ^= 0x01
+            with self.subTest(corrupt=key), self.assertRaisesRegex(ValueError, f'{key} preimage mismatch'):
+                bcf._z50ii_spaf_defines(spec, bytes(bad))
+
+    def test_zh_strings_covered_by_stock_fid2_font(self) -> None:
+        fw_path = _z50ii_fw_path()
+        if fw_path is None:
+            self.skipTest('Nikon Z50II C1.03 firmware image not available locally')
+        _, data = load('z50ii-c103', fw_path)
+        font_table = 0x42ce0df0
+        fid2_va = struct.unpack_from('<Q', data, font_table - BASE + 16)[0]
+        off = fid2_va - BASE
+        self.assertEqual(data[off:off + 4], b'hif\x01')
+        flags = struct.unpack_from('<H', data, off + 6)[0]
+        cmap_off = struct.unpack_from('<I', data, off + 0x28)[0]
+        hdr = off + cmap_off + (0x10 if (flags & 6) else 0)
+        count = struct.unpack_from('<H', data, hdr)[0]
+        cmap = set()
+        for i in range(count):
+            cp, _gid, span = struct.unpack_from('<HHH', data, hdr + 2 + i * 6)
+            if cp == 0 and span == 0:
+                continue
+            cmap.update(range(cp, cp + span))
+        self.assertGreater(len(cmap), 1000)
+
+        def check_text(label: str, text: str, errors: list[str]) -> None:
+            missing = sorted({ch for ch in text if ord(ch) > 127 and ord(ch) not in cmap})
+            if missing:
+                errors.append(f'{label}: missing {"".join(missing)!r} in {text!r}')
+
+        errors: list[str] = []
+        cat = json.loads((ROOT / 'tools/z502_static_catalog.json').read_text(encoding='utf-8'))
+        for pid, entry in cat['plugins'].items():
+            for field in ('title_zh', 'help_zh'):
+                check_text(f'catalog.{pid}.{field}', entry.get(field, ''), errors)
+        menu_txt = (ROOT / 'src/platform/z63_c201/z63_menu_text.c').read_text(encoding='utf-8')
+        m_busy = re.search(r'FX_Z502_HOT_RES_BUSY_STATE.*?:\s*u"([^"]+)"\s*\)', menu_txt, re.S)
+        self.assertIsNotNone(m_busy)
+        check_text('z63_menu_text.c:HOT_RES_BUSY_STATE', m_busy.group(1), errors)
+
+        plug_root = ROOT.parent / 'z502-plugins'
+        if plug_root.is_dir():
+            paths = sorted(list((plug_root / 'plugins').glob('*/module.c')) +
+                           list((plug_root / 'common').glob('*.c')))
+            for p in paths:
+                src = p.read_text(encoding='utf-8')
+                for line_no, line in enumerate(src.splitlines(), 1):
+                    if line.lstrip().startswith(('*', '//', '/*')):
+                        continue
+                    for m in re.finditer(r'u"((?:[^"\\]|\\.)*)"', line):
+                        val = re.sub(r'\\u([0-9a-fA-F]{4})', lambda x: chr(int(x.group(1), 16)), m.group(1))
+                        check_text(f'{p.relative_to(plug_root)}:{line_no}', val, errors)
+        self.assertEqual(errors, [], '\n'.join(errors))
 
     def test_safe_format_direct_prfile2_and_sync_unmount_contract(self) -> None:
         fw_path = _z50ii_fw_path()

@@ -225,6 +225,24 @@
       "header": "port_iso_double.h",
       "status": "active",
       "spec": "targets/z50ii_c103/services/iso_double.json"
+    },
+    {
+      "slot": 26,
+      "binding": "camera.af.face_dpad",
+      "version": 1,
+      "symbol": "fx_z502_face_dpad_service",
+      "header": "port_face_dpad.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/face_dpad.json"
+    },
+    {
+      "slot": 27,
+      "binding": "camera.af.spaf",
+      "version": 1,
+      "symbol": "fx_z502_spaf_service",
+      "header": "port_spaf.h",
+      "status": "active",
+      "spec": "targets/z50ii_c103/services/spaf.json"
     }
   ]
 }

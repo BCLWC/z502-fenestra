@@ -109,6 +109,8 @@ PUBLIC_PORT_HEADERS = (
     'port_scene_view.h',
     'port_shutter_count.h',
     'port_iso_double.h',
+    'port_face_dpad.h',
+    'port_spaf.h',
     'port_stabilizer_guide.h',
     'port_subject_prefer.h',
     'port_subjects.h',

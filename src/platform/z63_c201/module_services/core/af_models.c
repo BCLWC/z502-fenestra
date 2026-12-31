@@ -241,7 +241,8 @@ static void step_apply_lock(void)
     else if ((fx_afm.last_sig && ipu.sig != fx_afm.last_sig) || ipu.slot_va != fx_afm.op_slot_va) fault = AF_MODELS_ERR_CHANGED;
     else if (!fx_afm.cfg->ops->writable(ipu.slot_va + st->hoff, st->plen)) fault = AF_MODELS_ERR_POOL;
     const uint8_t *src = (const uint8_t *)fx_afm.stage_buf + fx_afm.active_hdr_bytes;
-    for (uint32_t done = 0u; !fault && done < st->plen;) {
+    uint32_t done = 0u;
+    while (!fault && done < st->plen) {
         uint32_t len = fx_afm.cfg->flush_chunk;
         if (len > st->plen - done) len = st->plen - done;
         const volatile uint8_t *vp = fx_afm.cfg->ops->view(ipu.slot_va + st->hoff + done, len);
@@ -255,7 +256,11 @@ static void step_apply_lock(void)
     const uint64_t hold = fx_afm_ticks_to_us(fx_afm_now_ticks() - fx_afm.lock_acquired_ticks);
     if (hold > fx_afm.lock_hold_max_us) fx_afm.lock_hold_max_us = (uint32_t)hold;
     fx_afm.cfg->ops->lock_release();
-    if (fault) { rollback_to_rom(slot, fault); return; }
+    if (fault) {
+        if (done) rollback_to_rom(slot, fault);
+        else fail_request(fault);
+        return;
+    }
     fx_afm.readback_off = 0u;
     fx_afm.readback_crc = fx_afm_crc32_init();
     fx_afm.stage = STAGE_APPLY_READBACK;

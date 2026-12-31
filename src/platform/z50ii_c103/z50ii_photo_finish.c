@@ -175,13 +175,16 @@ static void primary(uint64_t ctx, uint64_t tail)
     fx_photo_finished(&f);
 }
 
+extern int fx_z63_port_master_on(void);
+
 /* No firmware reads without a subscriber. A second photo task never queues behind a lease. */
 void fx_z502_photo_finished(uint64_t ctx, uint32_t type, uint32_t variant, uint64_t unused, uint64_t tail)
 {
     (void)unused;
-    if (!fx_photo_finish_wanted() || type || variant || atomic_exchange(&in_finish, 1u)) return;
+    if (!fx_z63_port_master_on() || !fx_photo_finish_wanted() || type || variant ||
+        atomic_exchange(&in_finish, 1u)) return;
     primary(ctx, tail);
     atomic_store(&in_finish, 0u);
 }
 
-const FxZ63ModuleService fx_z63_photo_finish_service = {.shared = fx_photo_finish};
+const FxZ63ModuleService fx_z63_photo_finish_service = {.stop = fx_photo_finish_stop_all, .shared = fx_photo_finish};

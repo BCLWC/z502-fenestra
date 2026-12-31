@@ -5,10 +5,14 @@
 
 static void finish_restore_reload(uint32_t slot, uint64_t sig)
 {
+    if (sig) {
+        fx_afm_apply_reload(sig);
+        fx_afm_clear_active();
+        return;
+    }
     const FxAfModelsStock *st = fx_afm_stock(fx_afm.cfg, slot);
     fx_afm.generation++;
-    if (sig) fx_afm.last_sig = sig;
-    fx_afm.reload_pending = 0u;
+    fx_afm.reload_pending = 1u;
     fx_afm.pending_restore &= ~(1u << slot);
     fx_afm.rollback_mask &= ~(1u << slot);
     fx_afm.effective_name[slot][0] = '\0';

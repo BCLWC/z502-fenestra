@@ -247,6 +247,14 @@ static uint32_t turn(Seat *s, const FxPhotoPicture *p)
     return changed;
 }
 
+void fx_photo_finish_stop_all(void)
+{
+    for (uint32_t i = 0u; i < SEATS; ++i) {
+        atomic_store(&seats[i].phase, FREE);
+        atomic_store(&seats[i].token, 0u);
+    }
+}
+
 int fx_photo_finish_wanted(void)
 {
     uint32_t any = 0u;

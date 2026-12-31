@@ -523,4 +523,67 @@
 #define Z502_ISO_DBL_SCREEN       MS_U64(0x0a03400044)
 #endif
 
+/* --- camera.af.face_dpad (Z50II C1.03, Slot 26) --- */
+#ifndef Z502_FACE_DPAD_SITE
+#define Z502_FACE_DPAD_SITE            MS_U64(0x410c05c4)
+#endif
+#ifndef Z502_FACE_DPAD_BEFORE
+#define Z502_FACE_DPAD_BEFORE          MS_U32(0x97f3cb1d)
+#endif
+#ifndef Z502_FACE_DPAD_STOCK_TAKE
+#define Z502_FACE_DPAD_STOCK_TAKE      MS_U64(0x40db3238)
+#endif
+#ifndef Z502_FACE_DPAD_TABLE_ADDR
+#define Z502_FACE_DPAD_TABLE_ADDR      MS_U64(0x0a049d0ac0)
+#endif
+#ifndef Z502_FACE_DPAD_PARTS_ADDR
+#define Z502_FACE_DPAD_PARTS_ADDR      MS_U64(0x0a049d0ac8)
+#endif
+#ifndef Z502_FACE_DPAD_DETECTION_ADDR
+#define Z502_FACE_DPAD_DETECTION_ADDR  MS_U64(0x0a049d7eb8)
+#endif
+#ifndef Z502_FACE_DPAD_CURRENT_ADDR
+#define Z502_FACE_DPAD_CURRENT_ADDR    MS_U64(0x0a049cd994)
+#endif
+#ifndef Z502_FACE_DPAD_CURRENT_ID_ADDR
+#define Z502_FACE_DPAD_CURRENT_ID_ADDR MS_U64(0x0a049ce038)
+#endif
+
+/* --- camera.af.spaf (Z50II C1.03, Slot 27) ---
+ * Zero hardcoded firmware addresses here; real builds inject Z502_SPAF_* from
+ * targets/z50ii_c103/services/spaf.json via host/build_card_fenestra.py. */
+#ifndef Z502_SPAF_STOCK_S1
+#define Z502_SPAF_STOCK_S1             MS_U64(0)
+#endif
+#ifndef Z502_SPAF_GRID_TO_PX
+#define Z502_SPAF_GRID_TO_PX           MS_U64(0)
+#endif
+#ifndef Z502_SPAF_SUBJECT_FILTER
+#define Z502_SPAF_SUBJECT_FILTER       MS_U64(0)
+#endif
+#ifndef Z502_SPAF_SUBJECT_MODE_CHECK
+#define Z502_SPAF_SUBJECT_MODE_CHECK   MS_U64(0)
+#endif
+#ifndef Z502_SPAF_TARGET_COMMIT
+#define Z502_SPAF_TARGET_COMMIT        MS_U64(0)
+#endif
+#ifndef Z502_SPAF_S1_STATE_ADDR
+#define Z502_SPAF_S1_STATE_ADDR        MS_U64(0)
+#endif
+#ifndef Z502_SPAF_ARB_EVAL
+#define Z502_SPAF_ARB_EVAL             MS_U64(0)
+#endif
+#ifndef Z502_SPAF_ARB_NOTIFY
+#define Z502_SPAF_ARB_NOTIFY           MS_U64(0)
+#endif
+#ifndef Z502_SPAF_ARB_COMMIT
+#define Z502_SPAF_ARB_COMMIT           MS_U64(0)
+#endif
+#ifndef Z502_SPAF_NATURALIZE_TAKEN
+#define Z502_SPAF_NATURALIZE_TAKEN     MS_U64(0)
+#endif
+#ifndef Z502_SPAF_NATURALIZE_RESUME
+#define Z502_SPAF_NATURALIZE_RESUME    MS_U64(0)
+#endif
+
 #endif

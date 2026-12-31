@@ -135,17 +135,14 @@ static void reset_gesture(void) {
     s_press_ms = 0u;
 }
 
-/* Replaces 0x40d33d30: bl 0x40d51228 (lock-free switch message dequeue). */
-uint32_t fx_z502_iso_double_dequeue(void *msg);
-uint32_t fx_z502_iso_double_dequeue(void *msg) {
-    const uint32_t ret = call_dequeue(msg);
-    if (ret != DEQUEUE_OK || !msg) return ret;
+extern void fx_z502_face_dpad_on_switch(void *msg);
+
+static void iso_double_inspect(const uint8_t *m) {
     if (!atomic_load_explicit(&s_enabled, memory_order_acquire) || !fx_z63_port_master_on()) {
         if (s_phase || s_last_down) reset_gesture();
-        return ret;
+        return;
     }
 
-    const uint8_t *m = (const uint8_t *)msg;
     const uint32_t g0_chg = read_u32_le(m, OFF_G0_CHANGED);
     const uint32_t g1_dn  = read_u32_le(m, OFF_G1_DOWN);
     const uint32_t g1_chg = read_u32_le(m, OFF_G1_CHANGED);
@@ -160,7 +157,7 @@ uint32_t fx_z502_iso_double_dequeue(void *msg) {
     /* Any dial turn or non-ISO button change cancels a pending double-press. */
     if (dials || g0_chg || g2_chg || (g1_chg & ~(uint32_t)ISO_MASK)) {
         s_phase = 0u;
-        return ret;
+        return;
     }
 
     const uint64_t t = now_ms();
@@ -179,6 +176,15 @@ uint32_t fx_z502_iso_double_dequeue(void *msg) {
             s_phase = 0u;
         }
     }
+}
+
+/* Replaces 0x40d33d30: bl 0x40d51228 (lock-free switch message dequeue). */
+uint32_t fx_z502_iso_double_dequeue(void *msg);
+uint32_t fx_z502_iso_double_dequeue(void *msg) {
+    const uint32_t ret = call_dequeue(msg);
+    if (ret != DEQUEUE_OK || !msg) return ret;
+    iso_double_inspect((const uint8_t *)msg);
+    fx_z502_face_dpad_on_switch(msg);
     return ret;
 }
 

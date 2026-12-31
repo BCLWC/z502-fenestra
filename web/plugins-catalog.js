@@ -169,6 +169,32 @@
       cautionEn: "Experimental: test with short clips first to confirm Gyroflow sync."
     },
     {
+      id: "facedpad",
+      name: "face_dpad",
+      category: "assist",
+      status: "experimental",
+      recommended: false,
+      titleZh: "方向键四向选人脸（自动区域 AF）",
+      titleEn: "4-Way D-Pad Face Select (Auto-area AF)",
+      descZh: "仅在自动区域 AF 下接管上/下/左/右方向键按屏幕方位切选人脸并粘住追踪，按 OK 解除锁定恢复自动；单点/宽区域/3D 挪框零冲突。",
+      descEn: "In Auto-area AF only, use Up/Down/Left/Right on the multi-selector to jump to the nearest face in that direction and keep it locked; press OK to unlock. Single-point, Wide-area, and 3D-tracking are untouched.",
+      cfg: "FACEDPAD.CFG",
+      cautionZh: "新功能（实验性）：仅在自动区域 AF 检测到 ≥2 张主体时生效，建议实拍验证多张人脸切换手感。",
+      cautionEn: "Experimental: active in Auto-area AF when >=2 subjects are detected; test multi-face switching in real shooting."
+    },
+    {
+      id: "spaf",
+      name: "spaf",
+      category: "assist",
+      status: "tested",
+      recommended: false,
+      titleZh: "单点 AF 主体识别",
+      titleEn: "Single-Point AF Subject Detection",
+      descZh: "在单点 AF 下开启眼部/人脸/主体识别，支持 1×1 捕获 / 3×3 保持迟滞与双框共存显示；精点 AF、动态区域 AF 与触控追踪保持原厂行为。",
+      descEn: "Enable eye/face/subject detection inside Single-point AF with 1x1 acquire / 3x3 retain hysteresis and dual-box display. Pinpoint AF, Dynamic-area AF, and touch-tracking remain stock.",
+      cfg: "SPAF.CFG"
+    },
+    {
       id: "afmodel",
       name: "af_models",
       category: "assist",
@@ -317,6 +343,8 @@
     battery:  { sessionKb: 192, serviceKb: 0 },
     shutrcnt: { sessionKb: 192, serviceKb: 0 },   // zero-hook read-only DataService counters
     isoauto:  { sessionKb: 192, serviceKb: 0 },   // double-press ISO Auto-ISO toggle
+    facedpad: { sessionKb: 192, serviceKb: 0 },   // Auto-area AF 4-way D-pad face selector
+    spaf:     { sessionKb: 192, serviceKb: 0 },   // Single-point AF subject detection (static Port state)
     photofx:  { sessionKb: 640, serviceKb: 0 },   // 486 KiB EL0 image (Zf 512x256 torus + 16x16 u8 grid + 32-row Y strip)
     uitheme:  { sessionKb: 212, serviceKb: 120 }, // 45.2 KiB EL0 image + palette/icon overrides when active
     gyro:     { sessionKb: 188, serviceKb: 24 },  // 512-sample GyroCtx ring buffer
@@ -333,6 +361,7 @@
     afmodel:  { feature_id: "z502.af_models",    id: "z502_af_models", place: "cat_focus",  order: 10, title_zh: "主体识别模型",     title_en: "AF models",         help_zh: "热切换卡内主体识别模型",                 help_en: "Hot-swap AF models from card" },
     battery:  { feature_id: "z502.battery",      id: "z502_battery",   place: "cat_system", order: 20, title_zh: "电池状态",         title_en: "Battery",           help_zh: "实时读取电源类型与剩余电量",             help_en: "Read power source and available charge" },
     colorlut: { feature_id: "z502.color_lut",    id: "z502_color_lut", place: "cat_photo",  order: 0,  title_zh: "色彩 LUT",         title_en: "Color LUT",         help_zh: "直出 JPEG 套用 LUTS/RECIPES.TXT 配方",   help_en: "JPEG photos: recipes of LUTS/RECIPES.TXT" },
+    facedpad: { feature_id: "z502.face_dpad",    id: "z502_face_dpad", place: "cat_focus",  order: 20, title_zh: "方向按钮选人脸",   title_en: "D-pad face select", help_zh: "自动区域 AF：四向按钮切人脸，OK 解除锁定", help_en: "Auto-area AF: D-pad picks face, OK unlocks." },
     grid:     { feature_id: "z502.grid",         id: "z502_grid",      place: "cat_assist", order: 10, title_zh: "解锁构图网格",     title_en: "Unlock grids",      help_zh: "解锁照片与视频更多构图网格",             help_en: "Photo and video grids for this session" },
     gyro:     { feature_id: "z502.gyro",         id: "z502_gyro",      place: "cat_video",  order: 26, title_zh: "防震记录 Gyro",    title_en: "Gyroflow gyro",     help_zh: "嵌入200Hz动态数据供Gyroflow",           help_en: "Embed 200Hz gyro into MOV/MP4" },
     h265rate: { feature_id: "z502.h265_rate",    id: "z502_h265_rate", place: "cat_video",  order: 15, title_zh: "H.265 码率",       title_en: "H.265 bitrate",     help_zh: "双向调节 H.265 录像码率",                help_en: "Scale H.265 bitrate (50%-200%)" },
@@ -342,12 +371,13 @@
     language: { feature_id: "z502.language",     id: "z502_language",  place: "cat_system", order: 10, title_zh: "解锁机身语言",     title_en: "Unlock languages",  help_zh: "解锁多国菜单语言，保持当前语言",         help_en: "Keep the current language. Session only" },
     memory:   { feature_id: "z502.memory",       id: "z502_memory",    place: "cat_system", order: 30, title_zh: "内存池状态 (KiB)", title_en: "Pool / max (KiB)",  help_zh: "查看可用内存总量与最大连续空间",         help_en: "Lendable total / largest block" },
     orient:   { feature_id: "z502.orientation",  id: "z502_orientation",place: "cat_video", order: 10, title_zh: "视频方向标记",     title_en: "Video orientation", help_zh: "仅对新录视频生效，关闭使用默认方向",     help_en: "New movies only. Off uses stock matrix" },
-    photofx:  { feature_id: "z502.photofx",      id: "z502_photofx",   place: "cat_photo",  order: 95, title_zh: "照片特效 PhotoFX", title_en: "PhotoFX",           help_zh: "胶片颗粒、柔焦与日期水印",               help_en: "Film grain, mist and date stamp" },
+    photofx:  { feature_id: "z502.photofx",      id: "z502_photofx",   place: "cat_photo",  order: 95, title_zh: "照片特效 PhotoFX", title_en: "PhotoFX",           help_zh: "噪点质感、柔焦与日期水印",               help_en: "Film grain, mist and date stamp" },
     precap:   { feature_id: "z502.precapture",   id: "z502_precap",    place: "cat_photo",  order: 20, title_zh: "RAW 预拍摄",       title_en: "RAW precapture",    help_zh: "C15/C30 RAW预拍；时长2x/Max对JPG也生效", help_en: "C15/C30 RAW; 2x/Max also extends JPG" },
     recbeep:  { feature_id: "z502.rec_beep",     id: "z502_rec_beep",  place: "cat_video",  order: 20, title_zh: "录像提示音",       title_en: "Video rec beep",    help_zh: "内置或自定义WAV提示音",                  help_en: "Rec chimes or RECSTART/STOP.WAV" },
-    shuttr:   { feature_id: "z502.shutter",      id: "z502_shutter",   place: "cat_photo",  order: 20, title_zh: "自定义快门声",     title_en: "Shutter sound",     help_zh: "自动扫描 SND 下所有 WAV，关闭恢复默认",  help_en: "Auto-scans SND/*.WAV; volume cycles 1-5" },
+    shuttr:   { feature_id: "z502.shutter",      id: "z502_shutter",   place: "cat_photo",  order: 25, title_zh: "自定义快门声",     title_en: "Shutter sound",     help_zh: "自动扫描 SND 下所有 WAV，关闭恢复默认",  help_en: "Auto-scans SND/*.WAV; volume cycles 1-5" },
     shutrcnt: { feature_id: "z502.shutter_count",id: "z502_shutter_count",place:"cat_system",order:25, title_zh: "快门次数 (总/机)", title_en: "Shutter (All/Mech)",help_zh: "实时查看总快门与机械快门次数",           help_en: "Read total and mechanical shutter count" },
-    uitheme:  { feature_id: "z502.ui_theme",     id: "z502_ui_theme",  place: "cat_system", order: 89, title_zh: "界面主题",         title_en: "UI Theme",          help_zh: "配色、背景、字体与拍摄图标",             help_en: "Palette, wallpaper, fonts and icons" }
+    spaf:     { feature_id: "z502.spaf",         id: "z502_spaf",      place: "cat_focus",  order: 25, title_zh: "单点 AF 主体识别", title_en: "Single-pt subject AF", help_zh: "单点 AF 开启主体识别（1x1/3x3 保持与双框）", help_en: "Subject detection in Single-point AF" },
+    uitheme:  { feature_id: "z502.ui_theme",     id: "z502_ui_theme",  place: "cat_system", order: 89, title_zh: "界面外观",         title_en: "UI Theme",          help_zh: "配色、背景、字体与拍摄图标",             help_en: "Palette, wallpaper, fonts and icons" }
   };
 
   const BY_ID = Object.create(null);

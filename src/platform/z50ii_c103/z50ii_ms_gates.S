@@ -292,3 +292,106 @@ fx_z502_photo_finish_gate:
     Z502_PIE_JUMP Z502_PHOTO_STOCK
 .size fx_z502_photo_finish_gate, .-fx_z502_photo_finish_gate
 #endif
+
+/* === camera.af.spaf v1 (Slot 27) ===
+ * Pure leaf-safe PIE gates for the 11 AF-area bitmask wideners, flags merge
+ * site, and S2 dual-box state 6 site. All preserve NZCV and every GPR except
+ * the intended destination register (w9/w10/w11/w8). */
+.macro Z502_SPAF_MASK_GATE sym, reg, stock_mask, resume
+.p2align 2
+.global \sym
+.type \sym,%function
+\sym:
+    stp x16, x17, [sp, #-16]!
+    adrp x17, fx_z502_spaf_active
+    add x17, x17, :lo12:fx_z502_spaf_active
+    ldar w17, [x17]
+    mov \reg, #\stock_mask
+    cbz w17, 1f
+    orr \reg, \reg, #2
+1:  ldp x16, x17, [sp], #16
+    Z502_PIE_JUMP \resume
+.size \sym, .-\sym
+.endm
+
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40439044_gate, w10, 0x3878, 0x40439048
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40db74f0_gate, w11, 0x3058, 0x40db74f4
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40dfd61c_gate, w10, 0x3018, 0x40dfd620
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40e28b98_gate, w10, 0x3018, 0x40e28b9c
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40e38e6c_gate, w11, 0x3058, 0x40e38e70
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40ee38ec_gate, w9,  0x3058, 0x40ee38f0
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40ef7e60_gate, w10, 0x3878, 0x40ef7e64
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40ef8640_gate, w10, 0x3858, 0x40ef8644
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40ef8a0c_gate, w11, 0x3838, 0x40ef8a10
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40efa090_gate, w10, 0x3018, 0x40efa094
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40efa69c_gate, w9,  0x3038, 0x40efa6a0
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40fa7fd0_gate, w9,  0x3878, 0x40fa7fd4
+Z502_SPAF_MASK_GATE fx_z502_spaf_mask_40fff244_gate, w9,  0x3ff8, 0x40fff248
+
+.p2align 2
+.global fx_z502_spaf_naturalize_gate
+.type fx_z502_spaf_naturalize_gate,%function
+fx_z502_spaf_naturalize_gate:
+    stp x16, x17, [sp, #-16]!
+    adrp x17, fx_z502_spaf_active
+    add x17, x17, :lo12:fx_z502_spaf_active
+    ldar w17, [x17]
+    cbz w17, 1f
+    mov w16, #0xafdc
+    movk w16, #8, lsl #16
+    ldr w17, [x19, x16]
+    cbnz w17, 1f
+    mov w16, #0xb088
+    movk w16, #8, lsl #16
+    ldr w17, [x19, x16]
+    cbnz w17, 1f
+    ldp x16, x17, [sp], #16
+    Z502_PIE_JUMP Z502_SPAF_NATURALIZE_TAKEN
+1:  ldp x16, x17, [sp], #16
+    mov w8, #1
+    Z502_PIE_JUMP Z502_SPAF_NATURALIZE_RESUME
+.size fx_z502_spaf_naturalize_gate, .-fx_z502_spaf_naturalize_gate
+
+.p2align 2
+.global fx_z502_spaf_flags_merge_gate
+.type fx_z502_spaf_flags_merge_gate,%function
+fx_z502_spaf_flags_merge_gate:
+    stp x16, x17, [sp, #-16]!
+    adrp x17, fx_z502_spaf_active
+    add x17, x17, :lo12:fx_z502_spaf_active
+    ldar w17, [x17]
+    cbz w17, 1f
+    sub w16, w27, #1
+    cbnz w16, 1f
+    ldp x16, x17, [sp], #16
+    Z502_PIE_JUMP Z502_SPAF_FLAGS_MERGE_TAKEN
+1:  ldp x16, x17, [sp], #16
+    cmp w27, #2
+    Z502_PIE_JUMP Z502_SPAF_FLAGS_MERGE_RESUME
+.size fx_z502_spaf_flags_merge_gate, .-fx_z502_spaf_flags_merge_gate
+
+.p2align 2
+.global fx_z502_spaf_s2_dualbox_gate
+.type fx_z502_spaf_s2_dualbox_gate,%function
+fx_z502_spaf_s2_dualbox_gate:
+    stp x16, x17, [sp, #-16]!
+    adrp x17, fx_z502_spaf_dualbox_active
+    add x17, x17, :lo12:fx_z502_spaf_dualbox_active
+    ldar w17, [x17]
+    cbz w17, 2f
+    orr w16, w8, #2
+    sub w16, w16, #0x13
+    cbnz w16, 2f
+    ldr w16, [x23, #0x4c]
+    sub w16, w16, #1
+    cbnz w16, 2f
+    mov w8, #6
+    adrp x17, fx_z502_spaf_s2_hits
+    add x17, x17, :lo12:fx_z502_spaf_s2_hits
+    ldr w16, [x17]
+    add w16, w16, #1
+    str w16, [x17]
+2:  ldp x16, x17, [sp], #16
+    cmp w8, #0x13
+    Z502_PIE_JUMP Z502_SPAF_S2_RESUME
+.size fx_z502_spaf_s2_dualbox_gate, .-fx_z502_spaf_s2_dualbox_gate
