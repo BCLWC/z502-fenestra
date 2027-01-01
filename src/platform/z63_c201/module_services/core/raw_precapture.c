@@ -246,8 +246,11 @@ void fx_raw_precapture_tick(void)
     uint32_t changed = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
         LedgerEntry *e = &s_ledger[i];
-        /* Never time-reap RP_KEPT: a slow card draining a long Max burst must still restore & fill its RAW frame. */
+        /* Reap RP_ADMITTED/RP_RESTORED after 60s, and orphaned RP_KEPT after a generous 180s upper bound. */
         if (e->state == RP_ADMITTED && (uint64_t)(now_ms - e->stamp_ms) >= RP_ADMITTED_TTL_MS) {
+            e->state = RP_FREE;
+            changed = 1u;
+        } else if (e->state == RP_KEPT && (uint64_t)(now_ms - e->stamp_ms) >= RP_ADMITTED_TTL_MS * 3u) {
             e->state = RP_FREE;
             changed = 1u;
         } else if (e->state == RP_RESTORED && (uint64_t)(now_ms - e->stamp_ms) >= RP_RESTORED_TTL_MS) {

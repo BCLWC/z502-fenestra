@@ -618,7 +618,7 @@
           }
         }
       } catch (err) {
-        this.pending = null;
+        if (err instanceof BackendError) this.pending = null;
         throw err;
       }
     }
@@ -772,6 +772,10 @@
     writeFile(remote, blob, onProgress) {
       return this._enqueue(async () => {
         const norm = String(remote || "").replace(/\\/g, "/").replace(/^\/+/, "");
+        const segs = norm.split("/");
+        if (!norm || segs.some((s) => !s || s === "." || s === "..")) {
+          throw new Error(`Invalid path: ${remote}`);
+        }
         if (norm.toUpperCase() === "BOOT.BIN") {
           throw new Error("BOOT.BIN is protected by FDBG and cannot be overwritten over USB");
         }
@@ -806,6 +810,10 @@
     deleteFile(remote) {
       return this._enqueue(async () => {
         const norm = String(remote || "").replace(/\\/g, "/").replace(/^\/+/, "");
+        const segs = norm.split("/");
+        if (!norm || segs.some((s) => !s || s === "." || s === "..")) {
+          throw new Error(`Invalid path: ${remote}`);
+        }
         const upper = norm.toUpperCase();
         if (upper === "BOOT.BIN" || upper.startsWith("PORTS/")) {
           throw new Error(`Protected file ${norm} cannot be deleted over WebUSB`);

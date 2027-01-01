@@ -27,6 +27,8 @@ enum {
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 extern int fx_z63_port_master_on(void);
+extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+static void batt_delay_tick(void) { (void)fx_port_task_delay_ticks(1u); }
 static void stock_lookup(int32_t *id_ptr, void *out) {
     ((void (*)(int32_t *, void *))(uintptr_t)Z502_BATT_ICON_LOOKUP_FN)(id_ptr, out);
 }
@@ -37,6 +39,7 @@ static void stock_hud_draw(uint32_t v, uint32_t item, uint32_t icon, uint32_t co
 extern int fx_test_batt_master_on(void);
 extern void fx_test_stock_lookup(int32_t *id_ptr, void *out);
 extern void fx_test_stock_hud_draw(uint32_t v, uint32_t item, uint32_t icon, uint32_t col);
+static void batt_delay_tick(void) {}
 static int fx_z63_port_master_on(void) { return fx_test_batt_master_on(); }
 static void stock_lookup(int32_t *id_ptr, void *out) { fx_test_stock_lookup(id_ptr, out); }
 static void stock_hud_draw(uint32_t v, uint32_t item, uint32_t icon, uint32_t col) {
@@ -260,6 +263,9 @@ static void refresh_assets(void) {
     uint32_t key = KEY_UNKNOWN, low = 0u;
     if (pr.source == PORT_POWER_EXTERNAL) {
         key = KEY_EXT;
+    } else if (pr.source == PORT_POWER_BATTERY && pr.exhausted) {
+        key = 0u;
+        low = 1u;
     } else if (mv > 0u && mv <= 9999u) {
         key = smooth_sample(mv);
         low = (mv < LOW_MV || key <= LOW_PCT) ? 1u : 0u;
@@ -316,16 +322,23 @@ void fx_z502_batt_hud_icon_draw(uint32_t view_id, uint32_t item_idx,
     stock_hud_draw(view_id, item_idx, draw_icon, draw_col);
 }
 
-static void client_lock(void) {
-    while (atomic_exchange_explicit(&g_client_lock, 1u, memory_order_acquire)) {}
+static int client_lock(void) {
+    for (uint32_t waited = 0u; waited < 200u; ++waited) {
+        if (!atomic_exchange_explicit(&g_client_lock, 1u, memory_order_acquire)) return 1;
+        batt_delay_tick();
+    }
+    return 0;
 }
 static void client_unlock(void) {
     atomic_store_explicit(&g_client_lock, 0u, memory_order_release);
 }
+static void reset_smooth_locked(void) {
+    g_ema_mv_q8 = g_disp_pct = g_below_cnt = g_above_cnt = 0u;
+    g_seeded = g_last_key = 0u;
+}
 
 void fx_z502_battery_hud_on_read(uint64_t token) {
-    if (!token) return;
-    client_lock();
+    if (!token || !client_lock()) return;
     uint32_t free_idx = MAX_CLIENTS;
     int found = 0;
     for (uint32_t i = 0u; i < MAX_CLIENTS; ++i) {
@@ -339,21 +352,24 @@ void fx_z502_battery_hud_on_read(uint64_t token) {
 }
 
 void fx_z502_battery_hud_on_detach(uint64_t token) {
-    if (!token) return;
-    client_lock();
+    if (!token || !client_lock()) return;
     uint32_t active = 0u;
     for (uint32_t i = 0u; i < MAX_CLIENTS; ++i) {
         if (g_clients[i] == token) g_clients[i] = 0u;
         else if (g_clients[i]) ++active;
     }
-    if (!active) atomic_store_explicit(&g_enabled, 0u, memory_order_release);
+    if (!active) {
+        atomic_store_explicit(&g_enabled, 0u, memory_order_release);
+        reset_smooth_locked();
+    }
     client_unlock();
 }
 
 void fx_z502_battery_hud_stop(void) {
-    client_lock();
-    for (uint32_t i = 0u; i < MAX_CLIENTS; ++i) g_clients[i] = 0u;
     atomic_store_explicit(&g_enabled, 0u, memory_order_release);
+    if (!client_lock()) return;
+    for (uint32_t i = 0u; i < MAX_CLIENTS; ++i) g_clients[i] = 0u;
+    reset_smooth_locked();
     client_unlock();
 }
 

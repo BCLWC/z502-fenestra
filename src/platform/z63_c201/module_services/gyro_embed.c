@@ -472,6 +472,7 @@ int gyro_embed_finish(GyroCtx *ctx) {
         (void)wr_be32(ctx->io_buf, 8u + trak_sz);
         (void)wr_be32(ctx->io_buf + 4u, FOURCC('m', 'o', 'o', 'v'));
         ok = write_all(e->mov_fd, ctx->io_buf, 8u + trak_sz);
+        if (ok) e->active = 0;
     }
     gyro_embed_abort(ctx);
     return ok;
@@ -479,6 +480,20 @@ int gyro_embed_finish(GyroCtx *ctx) {
 
 void gyro_embed_abort(GyroCtx *ctx) {
     GyroEmbedState *e = &ctx->emb;
+    if (e->active && e->mov_fd >= 0) {
+        int64_t cur_eof = 0, back = 0;
+        if (gyro_card_seek64(e->mov_fd, 0, 2u, &cur_eof) != 0 && (uint64_t)cur_eof > e->eof_off) {
+            uint64_t extra = (uint64_t)cur_eof - e->eof_off;
+            if (extra >= 16ull && gyro_card_seek64(e->mov_fd, (int64_t)e->eof_off, 0u, &back) != 0) {
+                uint8_t *p = ctx->io_buf;
+                p = wr_be32(p, 1u);
+                p = wr_be32(p, FOURCC('f', 'r', 'e', 'e'));
+                p = wr_be32(p, (uint32_t)(extra >> 32));
+                p = wr_be32(p, (uint32_t)extra);
+                (void)write_all(e->mov_fd, ctx->io_buf, 16u);
+            }
+        }
+    }
     if (e->gyr_fd >= 0) { (void)gyro_card_close(e->gyr_fd); e->gyr_fd = -1; }
     if (e->mov_fd >= 0) { (void)gyro_card_close(e->mov_fd); e->mov_fd = -1; }
     e->active = 0;

@@ -20,6 +20,12 @@
   const MAGIC_V2 = [0x46, 0x58, 0x42, 0x50, 0x4b, 0x47, 0x30, 0x32]; // "FXBPKG02"
   const MENU_MAGIC_V2 = [0x46, 0x58, 0x4d, 0x43, 0x30, 0x32, 0x00, 0x00]; // "FXMC02\0\0"
   const FNP1_MAGIC = [0x46, 0x4e, 0x50, 0x31]; // "FNP1"
+  const PORTABLE_IDENTITY = new Uint8Array([
+    0x46, 0x45, 0x4e, 0x45, 0x53, 0x54, 0x52, 0x41,
+    0x2d, 0x50, 0x4f, 0x52, 0x54, 0x41, 0x42, 0x4c,
+    0x45, 0x2d, 0x45, 0x4c, 0x30, 0x2d, 0x4d, 0x4f,
+    0x44, 0x55, 0x4c, 0x45, 0x2d, 0x56, 0x31, 0x00
+  ]); // "FENESTRA-PORTABLE-EL0-MODULE-V1\0"
   const PLACE_MAP = {
     cat_photo: 1, photo: 1,
     cat_video: 2, video: 2,
@@ -194,10 +200,12 @@
 
   function isValidStem(name) {
     if (typeof name !== "string" || !name.length || name.length >= NAME_BYTES) return false;
-    for (let i = 0; i < name.length; i++) {
+    const c0 = name.charCodeAt(0);
+    if (!((c0 >= 0x61 && c0 <= 0x7a) || (c0 >= 0x30 && c0 <= 0x39))) return false;
+    for (let i = 1; i < name.length; i++) {
       const c = name.charCodeAt(i);
       const ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) ||
-                 c === 0x5f || c === 0x2d || c === 0x2e;
+                 c === 0x5f || c === 0x2d;
       if (!ok) return false;
     }
     return true;
@@ -285,6 +293,9 @@
     const onDemand = Boolean(options.onDemand);
     if (onDemand && !wantStatic) {
       throw new Error("onDemand requires staticGates");
+    }
+    if (wantStatic && (!options.identity || bytesEqual(identity, PORTABLE_IDENTITY))) {
+      throw new Error("FXBPKG02 staticGates requires an explicit target Port identity");
     }
     const menuBlob = wantStatic
       ? buildStaticMenuBlob(orderedStems, options.catalog || {}, onDemand)

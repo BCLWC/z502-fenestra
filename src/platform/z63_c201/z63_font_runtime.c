@@ -137,9 +137,16 @@ static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontB
 
 static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_handle) {
     if (!bytes || bytes > Z63_FONT_HIF_MAX_BYTES) return 0;
+    uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 64u;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    extern void module_memory_pool(uint32_t *free_bytes, uint32_t *largest);
+    uint32_t free_b = 0u, largest_b = 0u;
+    module_memory_pool(&free_b, &largest_b);
+    if (free_b < 0x200000u || free_b - 0x200000u < total ||
+        largest_b < 0x100000u || largest_b - 0x100000u < total) return 0;
+#endif
     for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
         if (f->blocks[i].used) continue;
-        uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 64u;
         void *raw = fx_port_allocate(total);
         if (!raw) return 0;
         uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;

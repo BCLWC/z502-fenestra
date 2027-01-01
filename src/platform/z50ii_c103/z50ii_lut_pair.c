@@ -38,6 +38,7 @@ void fx_lut_pair_wake(void) { fx_worker_wait_signal(&nap); }
  * instructions for atomics work between them. Large pieces of DMA memory are mapped in blocks of 2 MiB. */
 uint64_t fx_lut_pair_shared(const void *at, uint64_t bytes)
 {
+    if (!bytes) return 0u;
     const uint64_t begin = (uint64_t)(uintptr_t)at & ~UINT64_C(4095), end = ((uint64_t)(uintptr_t)at + bytes - 1u) & ~UINT64_C(4095);
     const uint64_t step = bytes > UINT64_C(0x400000) ? UINT64_C(0x200000) : 4096u;
     uint64_t sum = 1469598103934665603u;

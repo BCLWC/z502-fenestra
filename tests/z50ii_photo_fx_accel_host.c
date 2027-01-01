@@ -245,14 +245,14 @@ static void test_full_frames(void)
     for (uint32_t mi = 0u; mi < 3u; ++mi) {
         fx_lut_pair_mode_set(modes[mi]);
         for (uint32_t posture = 0u; posture < 4u; ++posture) {
-            uint32_t sw = (posture == 1u || posture == 2u) ? 40u : 180u;
-            uint32_t sh = (posture == 1u || posture == 2u) ? 180u : 40u;
+            uint32_t bw = (posture == 1u || posture == 2u) ? 40u : 180u;
+            uint32_t bh = (posture == 1u || posture == 2u) ? 180u : 40u;
             FxPhotoFxApply r = {
                 .flags = FX_PHOTO_FX_GRAIN | FX_PHOTO_FX_MIST | FX_PHOTO_FX_STAMP,
                 .grain_ox = 17u, .grain_oy = 250u,
                 .cell_shift = 4u, .gw = (w + 15u) >> 4, .gh = (h + 15u) >> 4,
-                .posture = posture, .stamp_mw = 180u, .stamp_w = sw, .stamp_h = sh,
-                .stamp_x0 = 100u, .stamp_y0 = 700u, .stamp_x1 = 100u + sw, .stamp_y1 = 700u + sh,
+                .posture = posture, .stamp_mw = 180u, .stamp_w = 180u, .stamp_h = 40u,
+                .stamp_x0 = 100u, .stamp_y0 = 700u, .stamp_x1 = 100u + bw, .stamp_y1 = 700u + bh,
                 .grain_tile = (uintptr_t)tile, .mist_core = (uintptr_t)mist,
                 .date_mask = (uintptr_t)mask, .date_glow = (uintptr_t)glow,
             };

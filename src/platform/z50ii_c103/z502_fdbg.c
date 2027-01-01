@@ -447,7 +447,7 @@ static uint32_t fdbg_op_hot(const FdbgReq *r) {
     }
     target[r->plen] = '\0';
     uint32_t rc = r->io->hot_request(r->ctx, r->op == FX_Z502_FDBG_HOT_UNLOAD ? 2u : 1u, target);
-    if (rc != 0u) return fdbg_err(r, rc == 4u ? FX_Z502_FDBG_ERR_STATE : FX_Z502_FDBG_ERR_ARGUMENT, rc);
+    if (rc != 0u) return fdbg_err(r, (rc == 5u || rc == 2u) ? FX_Z502_FDBG_ERR_STATE : FX_Z502_FDBG_ERR_ARGUMENT, rc);
     return fdbg_ok(r, 0u, 0u, 0u);
 }
 

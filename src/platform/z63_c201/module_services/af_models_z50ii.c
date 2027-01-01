@@ -43,9 +43,10 @@ static int dev_writable(uint64_t at, uint64_t bytes) { return fw_writable(at, by
 static void dev_flush(uint64_t at, uint64_t bytes) { fw_flush(at, bytes); }
 static void *dev_alloc(uint32_t bytes)
 {
+    static const uint32_t k_res[2] = { 0x200000u, 0x80000u };
     for (uint32_t pool = 0u; pool < 2u; ++pool) {
         const uint32_t largest = ((FxAfmHeapStat)(uintptr_t)Z502_AFM_HEAP_LARGEST_FN)(pool);
-        if (largest < bytes) continue;
+        if (largest < k_res[pool] || largest - k_res[pool] < bytes) continue;
         void *p = ((FxAfmHeapAlloc)(uintptr_t)Z502_AFM_HEAP_ALLOC_FN)(bytes, pool);
         if (p) return p;
     }
@@ -188,7 +189,11 @@ static int afm_enter(uint32_t ticks)
     return 1;
 }
 
-static void afm_leave(void) { atomic_store_explicit(&s_busy, 0u, memory_order_release); }
+static void afm_leave(void) {
+    while (atomic_exchange_explicit(&s_stop_pending, 0u, memory_order_acq_rel))
+        fx_af_models_stop();
+    atomic_store_explicit(&s_busy, 0u, memory_order_release);
+}
 
 static FxResult af_models_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {

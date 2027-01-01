@@ -316,7 +316,6 @@ uint64_t fx_z502_gyro_imu_poll(void) {
     uint32_t active = atomic_load_explicit(&ctx->imu_active, memory_order_relaxed);
     if (!GYRO_MASTER_ON() || atomic_load_explicit(&s_stop_req, memory_order_acquire)) {
         if (active) { icm_stop(ctx); atomic_store_explicit(&ctx->imu_active, 0u, memory_order_release); }
-        atomic_store_explicit(&s_stop_req, 0u, memory_order_release);
         return ret;
     }
     uint32_t st = atomic_load_explicit(&ctx->state, memory_order_acquire);
@@ -529,7 +528,12 @@ static FxResult gyro_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRe
         gyro_stop(); atomic_store_explicit(&s_orient, cfg.orientation, memory_order_release);
     } else {
         if (!g_ensure_ctx()) return FX_BUDGET;
-        atomic_store_explicit(&s_stop_req, 0u, memory_order_release);
+        GyroCtx *ctx = atomic_load_explicit(&s_ctx, memory_order_acquire);
+    if (atomic_load_explicit(&s_stop_req, memory_order_acquire)) {
+        if (!ctx || !g_try_lock()) return FX_BUSY;
+        gyro_stop_locked(ctx); g_unlock();
+        if (atomic_load_explicit(&s_stop_req, memory_order_acquire)) return FX_BUSY;
+    }
         atomic_store_explicit(&s_orient, cfg.orientation, memory_order_release);
         atomic_store_explicit(&s_mode, cfg.mode, memory_order_release);
     }

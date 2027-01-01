@@ -24,6 +24,19 @@ static void finish_restore_reload(uint32_t slot, uint64_t sig)
     fx_afm_clear_active();
 }
 
+static void restore_fault(uint32_t slot, uint32_t err)
+{
+    fx_afm.error[slot] = err;
+    if (++fx_afm.restore_tries[slot] >= 3u) {
+        fx_afm.pending_restore &= ~(1u << slot);
+        fx_afm.rollback_mask &= ~(1u << slot);
+        fx_afm.deferred[slot] = 0u;
+        fx_afm.restore_tries[slot] = 0u;
+        fx_afm_set_state(slot, AF_MODELS_FAILED);
+    }
+    fx_afm_clear_active();
+}
+
 void fx_afm_step_restore_lock(void)
 {
     const uint32_t slot = fx_afm.active_slot;
@@ -40,7 +53,7 @@ void fx_afm_step_restore_lock(void)
     if (!fx_afm_ipu_resolve(fx_afm.cfg, slot, &ipu)) {
         fx_afm.cfg->ops->lock_release();
         if (ipu.reason == AF_MODELS_ERR_NOT_READY) finish_restore_reload(slot, 0u);
-        else { fx_afm.error[slot] = ipu.reason; fx_afm_clear_active(); }
+        else restore_fault(slot, ipu.reason);
         return;
     }
     if (fx_afm.last_sig && ipu.sig != fx_afm.last_sig) {
@@ -64,7 +77,7 @@ void fx_afm_step_restore_lock(void)
     const uint64_t hold = fx_afm_ticks_to_us(fx_afm_now_ticks() - fx_afm.lock_acquired_ticks);
     if (hold > fx_afm.lock_hold_max_us) fx_afm.lock_hold_max_us = (uint32_t)hold;
     fx_afm.cfg->ops->lock_release();
-    if (fault) { fx_afm.error[slot] = fault; fx_afm_clear_active(); return; }
+    if (fault) { restore_fault(slot, fault); return; }
     fx_afm.readback_off = 0u;
     fx_afm.readback_crc = fx_afm_crc32_init();
     fx_afm.stage = STAGE_RESTORE_READBACK;
@@ -78,8 +91,7 @@ void fx_afm_step_restore_readback(void)
     FxAfmIpu ipu;
     if (!fx_afm_ipu_resolve(fx_afm.cfg, slot, &ipu)) {
         if (ipu.reason == AF_MODELS_ERR_NOT_READY) { finish_restore_reload(slot, 0u); return; }
-        fx_afm.error[slot] = ipu.reason;
-        fx_afm_clear_active();
+        restore_fault(slot, ipu.reason);
         return;
     }
     if (fx_afm.last_sig && ipu.sig != fx_afm.last_sig) { finish_restore_reload(slot, ipu.sig); return; }
@@ -87,20 +99,20 @@ void fx_afm_step_restore_readback(void)
         uint32_t len = fx_afm.cfg->readback_chunk;
         if ((uint64_t)len > st->plen - fx_afm.readback_off) len = (uint32_t)(st->plen - fx_afm.readback_off);
         const volatile uint8_t *p = fx_afm.cfg->ops->view(ipu.slot_va + st->hoff + fx_afm.readback_off, len);
-        if (!p) { fx_afm.error[slot] = AF_MODELS_ERR_VERIFY; fx_afm_clear_active(); return; }
+        if (!p) { restore_fault(slot, AF_MODELS_ERR_VERIFY); return; }
         fx_afm.readback_crc = fx_afm_crc32_update((uint32_t)fx_afm.readback_crc, (const void *)(uintptr_t)p, len);
         fx_afm.readback_off += len;
     }
     if (fx_afm.readback_off < st->plen) return;
     if (fx_afm_crc32_final((uint32_t)fx_afm.readback_crc) != st->crc) {
-        fx_afm.error[slot] = AF_MODELS_ERR_VERIFY;
-        fx_afm_clear_active();
+        restore_fault(slot, AF_MODELS_ERR_VERIFY);
         return;
     }
     const uint32_t rollback = (fx_afm.rollback_mask >> slot) & 1u;
     const uint32_t rerr = fx_afm.rollback_error[slot];
     fx_afm.pending_restore &= ~(1u << slot);
     fx_afm.rollback_mask &= ~(1u << slot);
+    fx_afm.restore_tries[slot] = 0u;
     fx_afm.effective_name[slot][0] = '\0';
     fx_afm.effective_crc[slot] = st->crc;
     fx_afm.deferred[slot] = 0u;

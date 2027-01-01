@@ -248,6 +248,10 @@ static FxResult validate_stamp(FxPlatformOwner *owner, const FxPhotoFxApply *r,
         r->stamp_x0 >= r->stamp_x1 || r->stamp_x1 > width ||
         r->stamp_y0 >= r->stamp_y1 || r->stamp_y1 > height ||
         !r->date_mask || !r->date_glow) return FX_ARGUMENT;
+    const uint32_t rot = (r->posture == 1u || r->posture == 2u);
+    const uint32_t bw = r->stamp_x1 - r->stamp_x0, bh = r->stamp_y1 - r->stamp_y0;
+    if (bw > (rot ? r->stamp_h : r->stamp_w) || bh > (rot ? r->stamp_w : r->stamp_h))
+        return FX_ARGUMENT;
     if (fx_platform_module_range(owner, r->date_mask, PFX_DATE_SIZE, 0) != FX_OK ||
         fx_platform_module_range(owner, r->date_glow, PFX_DATE_SIZE, 0) != FX_OK)
         return FX_BOUNDS;

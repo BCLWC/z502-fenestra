@@ -301,7 +301,12 @@ static FxResult commit(FxServiceReply *a)
 #ifdef FX_Z502_UI_THEME
     int flushed = 0;
     if (l->icon) { fx_theme_use(FX_THEME_ICONS, fx_th_here(l->icon)); ask_flush(); flushed = 1; }
-    else if (l->has_colours || l->has_fonts || l->places || (fx_th_shown && fx_th_shown->icon)) { ask_flush(); flushed = 1; }
+    else {
+        if (fx_th_shown && fx_th_shown->icon && fx_theme_now(FX_THEME_ICONS) == fx_th_here(fx_th_shown->icon)) {
+            fx_theme_use(FX_THEME_ICONS, fx_theme_stock(FX_THEME_ICONS));
+            ask_flush(); flushed = 1;
+        } else if (l->has_colours || l->has_fonts || l->places) { ask_flush(); flushed = 1; }
+    }
     if (fx_th_shown) {
         if (!fx_th_shown->icon && !fx_th_shown->has_fonts && !fx_th_shown->places && defer_colour(fx_th_shown, !flushed)) {
             fx_th_shown->flush = atomic_load(&flush_done);
@@ -324,61 +329,88 @@ static FxResult commit(FxServiceReply *a)
 }
 
 
+static _Atomic uint32_t th_lock_word;
+extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+static void th_delay_one(void) { (void)fx_port_task_delay_ticks(1u); }
+static int th_lock(void) {
+    for (uint32_t i = 0u; i < 500u; ++i) {
+        uint32_t zero = 0u;
+        if (atomic_compare_exchange_strong_explicit(&th_lock_word, &zero, 1u,
+                memory_order_acquire, memory_order_relaxed)) return 1;
+        th_delay_one();
+    }
+    return 0;
+}
+static void th_unlock(void) { atomic_store_explicit(&th_lock_word, 0u, memory_order_release); }
+
 FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     a->value[0] = a->value[1] = 0u;
+    if (!th_lock()) return FX_BUSY;
+    FxResult out = FX_ARGUMENT;
     restarted();
     if (!fx_th_tx.number) clean();
     collect();
     if (op == PORT_THEME_QUERY || op == PORT_THEME_REVERT) {
-        if (q->bytes) return FX_ARGUMENT;
-        if (op == PORT_THEME_QUERY) return fx_th_query(a);
+        if (q->bytes) { out = FX_ARGUMENT; goto done; }
+        if (op == PORT_THEME_QUERY) { out = fx_th_query(a); goto done; }
         fx_th_drop(); clean(); revert(); collect();
-#ifdef FX_Z502_UI_THEME
         fx_theme_changed();
-#endif
-        return FX_OK;
+        out = FX_OK; goto done;
     }
     if (op == PORT_THEME_BEGIN) {
         PortThemeBegin m;
         fx_th_drop(); clean(); collect();
-        if (q->bytes != sizeof m) return FX_ARGUMENT;
+        if (q->bytes != sizeof m) { out = FX_ARGUMENT; goto done; }
         memcpy(&m, q->data, sizeof m);
-        return fx_th_begin(&m, a);
+        out = fx_th_begin(&m, a); goto done;
     }
 #ifdef FX_Z502_UI_THEME
     if (op == PORT_THEME_NOTE) {
         PortThemeNote m;
-        if (q->bytes != sizeof m) return FX_ARGUMENT;
+        if (q->bytes != sizeof m) { out = FX_ARGUMENT; goto done; }
         memcpy(&m, q->data, sizeof m);
-        if (m.reserved || !m.what || m.what > PORT_THEME_NOTE_AGAIN || m.step[sizeof m.step - 1u] || m.file[sizeof m.file - 1u]) return FX_ARGUMENT;
+        if (m.reserved || !m.what || m.what > PORT_THEME_NOTE_AGAIN || m.step[sizeof m.step - 1u] || m.file[sizeof m.file - 1u]) { out = FX_ARGUMENT; goto done; }
         fx_theme_note(&m);
-        return FX_OK;
+        out = FX_OK; goto done;
     }
 #endif
     uint64_t number;
-    if (op < PORT_THEME_COLOURS || op > PORT_THEME_ABORT || q->bytes < sizeof number) return FX_ARGUMENT;
+    if (op < PORT_THEME_COLOURS || op > PORT_THEME_ABORT || q->bytes < sizeof number) { out = FX_ARGUMENT; goto done; }
     memcpy(&number, q->data, sizeof number);
-    if (!fx_th_tx.number || number != fx_th_tx.number) return FX_STALE;
-    if (fx_th_tx.kind && op != PORT_THEME_DATA && op != PORT_THEME_ABORT) return fx_th_refuse(a, op == PORT_THEME_COMMIT ? FX_STATE : FX_ARGUMENT, PORT_THEME_WHY_NONE);
-#define MESSAGE(type) type m; if (q->bytes != sizeof m) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE); memcpy(&m, q->data, sizeof m)
+    if (!fx_th_tx.number || number != fx_th_tx.number) { out = FX_STALE; goto done; }
+    if (fx_th_tx.kind && op != PORT_THEME_DATA && op != PORT_THEME_ABORT) { out = fx_th_refuse(a, op == PORT_THEME_COMMIT ? FX_STATE : FX_ARGUMENT, PORT_THEME_WHY_NONE); goto done; }
+#define MESSAGE(type) type m; if (q->bytes != sizeof m) { out = fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE); goto done; } memcpy(&m, q->data, sizeof m)
     switch (op) {
-    case PORT_THEME_COLOURS: return fx_th_colours(q, a);
-    case PORT_THEME_FONTS: return fx_th_font_list(q, a);
-    case PORT_THEME_ICON: { MESSAGE(PortThemeIcon); return fx_th_icon(owner, &m, a); }
-    case PORT_THEME_LAYOUT: { MESSAGE(PortThemeLayout); return fx_th_layout(owner, &m, a); }
-    case PORT_THEME_BACKGROUND: { MESSAGE(PortThemeBackground); return fx_th_background(owner, &m, a); }
-    case PORT_THEME_FONT: { MESSAGE(PortThemeFont); return fx_th_font(owner, &m, a); }
+    case PORT_THEME_COLOURS: out = fx_th_colours(q, a); break;
+    case PORT_THEME_FONTS: out = fx_th_font_list(q, a); break;
+    case PORT_THEME_ICON: { MESSAGE(PortThemeIcon); out = fx_th_icon(owner, &m, a); break; }
+    case PORT_THEME_LAYOUT: { MESSAGE(PortThemeLayout); out = fx_th_layout(owner, &m, a); break; }
+    case PORT_THEME_BACKGROUND: { MESSAGE(PortThemeBackground); out = fx_th_background(owner, &m, a); break; }
+    case PORT_THEME_FONT: { MESSAGE(PortThemeFont); out = fx_th_font(owner, &m, a); break; }
     case PORT_THEME_DATA: {
         MESSAGE(PortThemeData);
-        if (!fx_th_tx.kind || !m.piece.bytes) return fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE);
+        if (!fx_th_tx.kind || !m.piece.bytes) { out = fx_th_refuse(a, FX_ARGUMENT, PORT_THEME_WHY_NONE); break; }
         const FxResult e = fx_th_more(owner, &m.piece, a);
-        return e == FX_OK && fx_th_tx.got == fx_th_tx.bytes ? fx_th_arrived(a) : e; }
-    case PORT_THEME_COMMIT: { MESSAGE(PortThemeEnd); return commit(a); }
-    default: { MESSAGE(PortThemeEnd); fx_th_drop(); return FX_OK; }
+        out = e == FX_OK && fx_th_tx.got == fx_th_tx.bytes ? fx_th_arrived(a) : e; break; }
+    case PORT_THEME_COMMIT: { MESSAGE(PortThemeEnd); out = commit(a); break; }
+    default: { MESSAGE(PortThemeEnd); fx_th_drop(); out = FX_OK; break; }
     }
+done:
+    th_unlock();
+    return out;
 }
-void fx_theme_stop(void) { fx_th_drop(); clean(); revert(); collect(); }
+void fx_theme_stop(void) {
+    if (!th_lock()) return;
+    const int had = fx_th_shown != 0;
+    fx_th_drop(); clean(); revert(); collect();
+#ifdef FX_Z502_UI_THEME
+    if (had) fx_theme_changed();
+#else
+    (void)had;
+#endif
+    th_unlock();
+}
 
 /* ---- the camera's drawing code ---- */
 void fx_theme_before_icon(void)

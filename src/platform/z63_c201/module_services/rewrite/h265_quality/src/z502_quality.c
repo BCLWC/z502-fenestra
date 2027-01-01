@@ -54,6 +54,7 @@ _Static_assert(offsetof(Z502RateRow, bps) == 0x1cu, "rate bps offset");
 static _Atomic uint64_t s_ctrl = UINT64_C(1) << 32;
 static _Atomic uint64_t s_lease;
 static _Atomic uint32_t s_last_fail;
+static _Atomic uint32_t s_cfg_gen = 1u;
 
 typedef struct {
     uint32_t revision, result, row, width, height, bits, fps_num, fps_den, stock_bps, target_bps;
@@ -160,7 +161,8 @@ void *fx_z502_h265_copy_row_for(void *to, const void *from, uint64_t bytes, uint
     if (!table_index(from, &idx)) return res;
     uint64_t w = is_enc ? lock_encoder_session() : atomic_load(&s_ctrl);
     uint32_t pct = ctrl_pct(w), fmt = ctrl_fmt(w);
-    if (!pct || pct == RWHQ_PERCENT_STOCK || (!is_enc && (w & CTL_LEAVING))) return res;
+    if (!pct || pct == RWHQ_PERCENT_STOCK ||
+        ((w & CTL_LEAVING) && !is_enc && !(is_buf && ctrl_sess(w)))) return res;
     Z502RateRow row;
     memcpy(&row, from, sizeof(row));
     uint32_t bit = row_format_bit(&row);
@@ -175,7 +177,7 @@ void *fx_z502_h265_copy_row_for(void *to, const void *from, uint64_t bytes, uint
         memcpy((uint8_t *)to + offsetof(Z502RateRow, bps), &target, sizeof(target));
     if (is_enc) {
         SeenRow item = {
-            (uint32_t)(w >> 32), rcode, idx, row.width_bits >> 16, row.height,
+            atomic_load(&s_cfg_gen), rcode, idx, row.width_bits >> 16, row.height,
             row.width_bits & 0xFFFFu, row.fps_num, row.fps_den, row.bps, target
         };
         publish_seen(&item);
@@ -236,7 +238,10 @@ static uint32_t handle_set(uint64_t token, uint64_t w, const FxServiceRequest *q
     if (atomic_load(&s_lease) != token) return RWHQ_REASON_NO_LEASE;
     if (hw_recording()) return RWHQ_REASON_RECORDING;
     uint32_t low = (req.percent == RWHQ_PERCENT_STOCK) ? 0u : pack_setting(req.percent, req.formats);
-    if (atomic_compare_exchange_strong(&s_ctrl, &w, make_ctrl(w, 0u, low))) return RWHQ_REASON_NONE;
+    if (atomic_compare_exchange_strong(&s_ctrl, &w, make_ctrl(w, 0u, low))) {
+        atomic_fetch_add(&s_cfg_gen, 1u);
+        return RWHQ_REASON_NONE;
+    }
     return (hw_recording() || ctrl_sess(w)) ? RWHQ_REASON_RECORDING : RWHQ_REASON_OLD_REVISION;
 }
 
@@ -257,7 +262,7 @@ static void fill_status(FxServiceReply *a) {
     if (rw_snapshot_words(&s_seen.serial, &s_seen.slot[0][0], SEEN_WORDS, words)) {
         SeenRow item;
         memcpy(&item, words, sizeof(item));
-        if (item.revision == st.revision) {
+        if (item.revision == atomic_load(&s_cfg_gen)) {
             st.row_result = item.result;
             st.applied = (item.result == RWHQ_ROW_SCALED);
             st.row = item.row; st.width = item.width; st.height = item.height;

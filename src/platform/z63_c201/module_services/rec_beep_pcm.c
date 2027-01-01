@@ -168,6 +168,8 @@ FxResult rb_pcm_publish_wav(FxPlatformOwner *owner, uint32_t slot, uint64_t modu
         s_pcm.pcm[slot] = rb_align64(raw);
     }
     uint8_t *dst = s_pcm.pcm[slot];
+    s_pcm.custom_mask &= ~(1u << slot);
+    atomic_store_explicit(&s_slot_ready[slot], 0u, memory_order_release);
     FxResult e = fx_platform_module_transfer(owner, module_addr, dst, pcm_bytes, 0u);
     if (e != FX_OK) return e;
     s_pcm.custom_len[slot] = rb_pad_align(dst, pcm_bytes, RB_PLAY_MAX);

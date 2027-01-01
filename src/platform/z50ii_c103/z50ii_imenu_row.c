@@ -140,7 +140,7 @@ static void clear_all(const DsLayer *now)
 {
     for (uint32_t i = 0u; i < BUFFERS; ++i) {
         if (!buffers[i].scene.shown) continue;
-        if (!now || now->alpha_stride == buffers[i].layer.alpha_stride) redraw(&buffers[i].layer, &buffers[i].scene, 0);
+        if (now && now->alpha_stride == buffers[i].layer.alpha_stride) redraw(&buffers[i].layer, &buffers[i].scene, 0);
         buffers[i].scene.shown = 0u;
     }
     atomic_store(&painted, 0u);

@@ -16,7 +16,7 @@ typedef struct {
     uint64_t slot_va[AF_MODELS_SLOTS];
     char effective_name[AF_MODELS_SLOTS][AF_MODELS_NAME_BYTES];
     char requested_name[AF_MODELS_SLOTS][AF_MODELS_NAME_BYTES];
-    uint32_t pending_restore, rollback_mask, rollback_error[AF_MODELS_SLOTS];
+    uint32_t pending_restore, rollback_mask, rollback_error[AF_MODELS_SLOTS], restore_tries[AF_MODELS_SLOTS];
     uint32_t request_seq, applied_seq, last_slot, generation;
     uint32_t lock_tries, lock_wait_ms, lock_hold_max_us, flushes, transitions, busy_count;
     uint64_t flush_bytes;

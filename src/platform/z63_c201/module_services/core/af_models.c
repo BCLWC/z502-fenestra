@@ -68,6 +68,7 @@ static void schedule_restore(uint32_t slot, uint32_t rollback, uint32_t err)
 {
     const uint32_t bit = 1u << slot;
     fx_afm.pending_restore |= bit;
+    fx_afm.restore_tries[slot] = 0u;
     if (rollback) { fx_afm.rollback_mask |= bit; fx_afm.rollback_error[slot] = err; fx_afm.error[slot] = err; }
     else {
         fx_afm.rollback_mask &= ~bit;
@@ -272,7 +273,11 @@ static void step_apply_readback(void)
     const FxAfModelsStock *st = fx_afm_stock(fx_afm.cfg, slot);
     if (!st) { fail_request(AF_MODELS_ERR_ARGUMENT); return; }
     FxAfmIpu ipu;
-    if (!fx_afm_ipu_resolve(fx_afm.cfg, slot, &ipu)) { fail_request(ipu.reason); return; }
+    if (!fx_afm_ipu_resolve(fx_afm.cfg, slot, &ipu)) {
+        if (ipu.reason == AF_MODELS_ERR_NOT_READY) fail_request(ipu.reason);
+        else rollback_to_rom(slot, ipu.reason);
+        return;
+    }
     if ((fx_afm.last_sig && ipu.sig != fx_afm.last_sig) || ipu.slot_va != fx_afm.op_slot_va) {
         fail_request(AF_MODELS_ERR_CHANGED);
         return;

@@ -279,10 +279,6 @@ static void z63_shutdown_cleanup(void) {
     uint32_t ep = startup ? fx_startup_service_begin_shutdown(startup) : 0u;
     fx_card_port_notify_shutdown();
     fx_card_port_quiesce();
-    const FxPortHal *hal = fx_port_hal();
-    if (s && hal->features && hal->features->on_shutdown_stop)
-        hal->features->on_shutdown_stop(s);
-    if (s) fx_port_menu_uninstall(s);
     int loader_idle = 1;
     if (s) {
         FxWorkerWait *lw = fx_port_core_loader_wait(s);
@@ -298,6 +294,11 @@ static void z63_shutdown_cleanup(void) {
                 (void)fx_port_task_delay_ticks(5u);
             }
         }
+    }
+    const FxPortHal *hal = fx_port_hal();
+    if (s && hal->features && hal->features->on_shutdown_stop)
+        hal->features->on_shutdown_stop(s);
+    if (s) {
         fx_startup_service_end_cleanup(startup, ep);
         fx_port_menu_uninstall(s);
     }

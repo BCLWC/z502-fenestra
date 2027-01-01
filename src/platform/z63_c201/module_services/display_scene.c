@@ -14,17 +14,29 @@ _Static_assert(WIDTH % 2 == 0 && Z63_DS_COLOUR_STRIDE >= WIDTH * 2 && Z63_DS_ALP
 static uint32_t reg(uint64_t at) { return FW_AT(uint32_t, at); }
 static uint8_t *plane(uint64_t at, uint32_t bytes)
 {
+    static _Atomic uint32_t lock;
     static struct { uint64_t at; uint32_t bytes; } good[12];
     static uint32_t next;
     if (at < Z63_DS_DRAM_MIN || (at & 63u)) return 0;
 #ifdef Z63_DS_DRAM_MAX
     if (at > Z63_DS_DRAM_MAX - bytes) return 0;
 #endif
-    uint32_t i = 0u;
-    while (i < 12u && (good[i].at != at || good[i].bytes < bytes)) ++i;
-    if (i == 12u) {
-        if (!fw_view(at, bytes) || !fw_writable(at, bytes)) return 0;
-        good[next].at = at; good[next].bytes = bytes; next = (next + 1u) % 12u;
+    int hit = 0;
+    uint32_t zero = 0u;
+    if (atomic_compare_exchange_strong_explicit(&lock, &zero, 1u, memory_order_acquire, memory_order_relaxed)) {
+        for (uint32_t i = 0u; i < 12u; ++i) {
+            if (good[i].at == at && good[i].bytes >= bytes) { hit = 1; break; }
+        }
+        if (!hit) {
+            if (!fw_view(at, bytes) || !fw_writable(at, bytes)) {
+                atomic_store_explicit(&lock, 0u, memory_order_release);
+                return 0;
+            }
+            good[next].at = at; good[next].bytes = bytes; next = (next + 1u) % 12u;
+        }
+        atomic_store_explicit(&lock, 0u, memory_order_release);
+    } else if (!fw_view(at, bytes) || !fw_writable(at, bytes)) {
+        return 0;
     }
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
     return (uint8_t *)(uintptr_t)at;

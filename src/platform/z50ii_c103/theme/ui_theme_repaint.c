@@ -153,10 +153,21 @@ void fx_z502_theme_prepare_tree(uint64_t surface, int visible_only, const FxZ502
 /* as it was, once the camera has drawn them all, or if it does not */
 static void finish(uint64_t surface)
 {
+    if (!surface || surface != emptied_on) {
+        emptied_count = 0u;
+        emptied_on = 0u;
+        return;
+    }
     uint32_t waiting = 0u;
-    for (uint32_t i = 0u; i < emptied_count; ++i) waiting += ((volatile uint8_t *)(uintptr_t)emptied[i])[PART_DRAW] != 0u;
+    for (uint32_t i = 0u; i < emptied_count; ++i) {
+        if (!fw_writable(emptied[i], PART_BYTES)) continue;
+        waiting += ((volatile uint8_t *)(uintptr_t)emptied[i])[PART_DRAW] != 0u;
+    }
     if (waiting && ++looks < LOOKS_MAX) return;
-    for (uint32_t i = 0u; i < emptied_count; ++i) ((volatile uint8_t *)(uintptr_t)emptied[i])[PART_EMPTY] = 0u;
+    for (uint32_t i = 0u; i < emptied_count; ++i) {
+        if (!fw_writable(emptied[i], PART_BYTES)) continue;
+        ((volatile uint8_t *)(uintptr_t)emptied[i])[PART_EMPTY] = 0u;
+    }
     if (surface && surface == emptied_on) mark_icons(surface, 1);
     emptied_count = 0u;
 }

@@ -172,7 +172,7 @@ static void hot_begin_next(Z502HotReloadState *st, const Z502HotOps *ops, void *
         atomic_store_explicit(&st->state, FX_Z502_HOT_STOPPING, memory_order_release);
         return;
     }
-    hot_finish(st, ops, ctx, FX_Z502_HOT_RES_NONE);
+    hot_finish(st, ops, ctx, st->need_reboot ? FX_Z502_HOT_RES_NEED_REBOOT : FX_Z502_HOT_RES_NONE);
 }
 
 static uint32_t hot_scan_candidate(Z502HotReloadState *st, const Z502HotOps *ops, void *ctx,
@@ -232,6 +232,7 @@ static void hot_do_scan(Z502HotReloadState *st, const Z502HotOps *ops, void *ctx
     }
     st->q_head = 0u;
     st->q_count = 0u;
+    st->need_reboot = 0u;
     uint32_t next_new_slot = ops->module_count ? ops->module_count(ctx) : 0u;
 
     if (st->active_mode == FX_Z502_HOT_MODE_UNLOAD) {
@@ -273,7 +274,7 @@ static void hot_do_scan(Z502HotReloadState *st, const Z502HotOps *ops, void *ctx
             continue;
         target_seen = 1;
         uint32_t cr = hot_scan_candidate(st, ops, ctx, name, fsize, &next_new_slot);
-        if (cr == FX_Z502_HOT_RES_NEED_REBOOT) need_reboot = 1u;
+        if (cr == FX_Z502_HOT_RES_NEED_REBOOT) { need_reboot = 1u; st->need_reboot = 1u; }
     }
     ops->dir_close(ctx, dfd);
     if (!target_seen) {
@@ -291,7 +292,14 @@ void z502_hot_tick(Z502HotReloadState *st, const Z502HotOps *ops, void *ctx) {
     if (!st || !ops) return;
     uint32_t cur = atomic_load_explicit(&st->state, memory_order_acquire);
     if (atomic_exchange_explicit(&st->abort_req, 0u, memory_order_acq_rel) != 0u) {
-        uint32_t had_pending = atomic_exchange_explicit(&st->req_pending, 0u, memory_order_acq_rel);
+        uint32_t zero = 0u, had_pending = 0u;
+        if (atomic_compare_exchange_strong_explicit(&st->req_lock, &zero, 1u,
+                memory_order_acquire, memory_order_relaxed)) {
+            had_pending = atomic_exchange_explicit(&st->req_pending, 0u, memory_order_acq_rel);
+            atomic_store_explicit(&st->req_lock, 0u, memory_order_release);
+        } else {
+            had_pending = atomic_exchange_explicit(&st->req_pending, 0u, memory_order_acq_rel);
+        }
         if (cur != FX_Z502_HOT_IDLE || had_pending)
             hot_finish(st, ops, ctx, FX_Z502_HOT_RES_BUSY_STATE);
         return;
@@ -427,6 +435,11 @@ static void cam_hot_dir_close(void *ctx, int32_t dfd) {
 static FxResult cam_hot_inspect(void *ctx, const char *name, uint32_t size, FxDiscoveredModule *out) {
     (void)ctx;
     if (size < FX_MODULE_HEADER || size > FX_NATIVE_MODULE_PACKAGE_LIMIT) return FX_ARGUMENT;
+    extern void module_memory_pool(uint32_t *free_bytes, uint32_t *largest);
+    uint32_t left = 0u, largest = 0u;
+    module_memory_pool(&left, &largest);
+    if (left < (2u << 20) || left - (2u << 20) < size ||
+        largest < (1u << 20) || largest - (1u << 20) < size) return FX_BUDGET;
     char path[96]; fx_port_module_file_path(path, (uint32_t)sizeof(path), name);
     int32_t fd = fx_port_card_open(path, 0u, 0u);
     if (fd < 0) return FX_IO;
@@ -478,9 +491,7 @@ static const Z502HotOps k_cam_hot_ops = {
 void fx_z502_hot_init(FxPortState *s) { Z502HotReloadState *st = fx_z502_hot_state(s); if (st) z502_hot_init(st); }
 void fx_z502_hot_abort(FxPortState *s) {
     Z502HotReloadState *st = fx_z502_hot_state(s);
-    if (!st) return;
-    z502_hot_abort(st);
-    z502_hot_tick(st, &k_cam_hot_ops, s);
+    if (st) z502_hot_abort(st);
 }
 int fx_z502_hot_quiesced(FxPortState *s) {
     Z502HotReloadState *st = fx_z502_hot_state(s);

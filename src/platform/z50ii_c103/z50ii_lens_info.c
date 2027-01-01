@@ -358,7 +358,7 @@ static void redraw_layer(const DsLayer *l, const HudScene *from, const HudScene 
 static void clear_all(const DsLayer *now) {
     for (uint32_t i = 0u; i < BUFFERS; ++i) {
         if (!g_bufs[i].scene.shown) continue;
-        if (!now || now->alpha_stride == g_bufs[i].layer.alpha_stride)
+        if (now && now->alpha_stride == g_bufs[i].layer.alpha_stride)
             redraw_layer(&g_bufs[i].layer, &g_bufs[i].scene, 0);
         g_bufs[i].scene.shown = 0u;
     }

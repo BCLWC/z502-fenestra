@@ -517,7 +517,8 @@
     for (const [rawPath, bytes] of fileMap.entries()) {
       const rel = normalizeFenestraPath(rawPath);
       const up = rel.toUpperCase();
-      if (!rel || up.endsWith("/.DS_STORE") || up === ".DS_STORE") continue;
+      const base = rel.split("/").pop() || "";
+      if (!rel || !base || base.startsWith(".")) continue;
 
       if (up === "BOOT.BIN") {
         bootBin = bytes;
@@ -1337,7 +1338,7 @@
       `Source: ${state.source.label}`,
       `Target ID: ${state.source.identityHex}`,
       `BOOTPKG.BIN: ${bootpkg ? `included (${bootpkg.count} plugins, ${bootpkg.bytes.length} bytes)` : "not generated"}`,
-      `Estimated Camera RAM: ~${fmtMiB(mem.totalKb)} (Boot resident ${fmtMiB(mem.sessionKb)} + Active service peak ${fmtMiB(mem.serviceKb)}; Recommended <= 2.50 MiB, Cap 3.80 MiB)`,
+      `Estimated Camera RAM: ~${fmtMiB(mem.totalKb)} (${bootpkg && bootpkg.staticGates ? "On-demand 0 B disabled at boot; " : ""}EL0 session ${fmtMiB(mem.sessionKb)} + Active service peak ${fmtMiB(mem.serviceKb)}; Recommended <= ${fmtMiB(Catalog.MEMORY_BUDGET.recommendedKb)}, Caution ${fmtMiB(Catalog.MEMORY_BUDGET.cautionKb)})`,
       "",
       "Selected plugins:"
     ];

@@ -71,8 +71,9 @@ static void show(void)
 }
 const uint16_t *fx_z502_power_label(void)
 {
-    if (!shown[atomic_load(&shown_at)][0]) show();
-    return shown[atomic_load(&shown_at)];
+    static const uint16_t fallback[] = { 'P','o','w','e','r',':',' ','-','-',0u };
+    const uint32_t at = atomic_load(&shown_at);
+    return shown[at][0] ? shown[at] : fallback;
 }
 
 static void close_minute(uint32_t now_s)

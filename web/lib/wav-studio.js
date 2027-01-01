@@ -161,7 +161,7 @@
 
     cleaned = cleaned.replace(/^\.+/, "").replace(/[\s._]+$/, "");
     let reserved = false;
-    if (cleaned && DOS_RESERVED.has(cleaned.toLowerCase())) {
+    if (cleaned && DOS_RESERVED.has(cleaned.split(".")[0].trim().toLowerCase())) {
       cleaned = "SND_" + cleaned;
       reserved = true;
     }

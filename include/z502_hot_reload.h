@@ -63,6 +63,7 @@ typedef struct {
     char active_target[FX_Z502_HOT_NAME_MAX];
     uint32_t q_head;
     uint32_t q_count;
+    uint32_t need_reboot;
     uint64_t deadline_ms;
     Z502HotTask queue[FX_Z502_HOT_QUEUE_MAX];
 } Z502HotReloadState;

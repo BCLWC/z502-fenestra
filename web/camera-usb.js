@@ -562,8 +562,15 @@
     updateDockButton();
   }
 
+  function handleTransportError(err) {
+    if (st.conn && st.conn.transport && st.conn.transport.tainted) {
+      void disconnectCamera(true);
+    }
+    return formatConnectError(err);
+  }
+
   async function refreshStatus() {
-    if (!st.conn) return;
+    if (!st.conn || st.busy) return;
     st.busy = true;
     st.lastError = "";
     renderAll();
@@ -644,7 +651,7 @@
   }
 
   async function loadPoolsTab() {
-    if (!st.conn || !st.conn.status.devMode) return;
+    if (!st.conn || !st.conn.status.devMode || st.busy) return;
     st.busy = true;
     st.lastError = "";
     renderAll();
@@ -664,6 +671,7 @@
   }
 
   async function loadDir(subdir) {
+    if (st.busy) return;
     st.curDir = String(subdir || "");
     if (!st.conn || !st.conn.status.devMode || !st.conn.status.cardMounted) {
       renderAll();
@@ -801,6 +809,9 @@
         });
         sentBefore += u.data.length;
       }
+      if (!built.bootpkg) {
+        await st.conn.fdbg.deleteFile("BOOTPKG.BIN").catch(() => {});
+      }
 
       const elapsedSec = Math.max(0.001, (Date.now() - t0) / 1000);
       const kbps = (totalBytes / 1024 / elapsedSec).toFixed(1);
@@ -810,7 +821,7 @@
       setProgress(100, doneMsg);
       toast(doneMsg, "ok");
     } catch (err) {
-      st.lastError = formatConnectError(err);
+      st.lastError = handleTransportError(err);
       setProgress(0, "");
       toast(st.lastError, "err");
     } finally {
@@ -867,7 +878,15 @@
   }
 
   async function uploadFilesToDir(fileList) {
-    if (!st.conn || !st.conn.status.devMode || !fileList || !fileList.length) return;
+    if (!st.conn || !st.conn.status.devMode || st.busy || !fileList || !fileList.length) return;
+    if (String(st.curDir || "").toUpperCase() === "PORTS" || String(st.curDir || "").toUpperCase().startsWith("PORTS/")) {
+      st.lastError = st.lang === "zh"
+        ? "安全保护：禁止在文件管理器直接覆盖 PORTS/，请使用「同步当前卡包」。"
+        : "Safety: direct uploads into PORTS/ are disabled. Use Sync Package instead.";
+      toast(st.lastError, "err");
+      renderAll();
+      return;
+    }
     st.busy = true;
     st.lastError = "";
     renderAll();
@@ -913,6 +932,7 @@
 
     document.querySelectorAll("[data-usb-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (st.busy) return;
         st.tab = btn.getAttribute("data-usb-tab") || "sync";
         renderTabs();
         if (st.tab === "pools") loadPoolsTab();
@@ -971,7 +991,7 @@
     renderAll();
   }
 
-  async function uploadNamedFile(dir, filename, bytes) {
+  async function uploadNamedFile(dir, filename, bytes, opts) {
     if (!st.conn || !st.conn.status.devMode || st.busy || !filename || !bytes) {
       return null;
     }
@@ -983,15 +1003,15 @@
       const res = await st.conn.fdbg.writeFile(remote, bytes, (done, sz) => {
         setProgress(sz > 0 ? (done * 100 / sz) : 100, `${remote} (${fmtBytes(done)} / ${fmtBytes(sz)})`);
       });
-      toast(t("filesUploaded")(remote, res.crc32), "ok");
+      if (!opts || !opts.silent) toast(t("filesUploaded")(remote, res.crc32), "ok");
       if (st.tab === "files" && st.curDir === (dir || "")) {
         st.dirEntries = await st.conn.fdbg.listDir(st.curDir);
       }
       return { remote, crc32: res.crc32 };
     } catch (err) {
-      st.lastError = formatConnectError(err);
+      st.lastError = handleTransportError(err);
       setProgress(0, "");
-      toast(st.lastError, "err");
+      if (!opts || !opts.silent) toast(st.lastError, "err");
       return null;
     } finally {
       st.busy = false;

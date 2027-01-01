@@ -284,6 +284,11 @@ void fx_photo_finish_stop_all(void)
         atomic_store(&seats[i].phase, FREE);
         atomic_store(&seats[i].token, 0u);
     }
+    const uint32_t over = clock_ms();
+    for (uint32_t i = 0u; i < SEATS; ++i) {
+        while (atomic_load(&seats[i].copying) && clock_ms() - over < COPY_WAIT_MS && nap()) {}
+    }
+    (void)fx_lut_pair_leave();
 }
 
 int fx_photo_finish_wanted(void)

@@ -167,7 +167,7 @@
 
     const selDur = Math.min(Math.max(0, st.sel.end - st.sel.start), Studio.MAX_DURATION_SEC);
     const frameCount = Math.round(selDur * Studio.SAMPLE_RATE);
-    const cacheKey = `${st.sourceName}|${st.sampleRate}|${st.sel.start.toFixed(5)}|${st.sel.end.toFixed(5)}|${st.channelsOut}`;
+    const cacheKey = `${st.loadSeq || 0}|${st.sourceName}|${st.sampleRate}|${st.sel.start.toFixed(5)}|${st.sel.end.toFixed(5)}|${st.channelsOut}`;
     let resampledChannels = (resampledCacheKey === cacheKey) ? resampledCache : null;
 
     if (!resampledChannels && st.sampleRate !== Studio.SAMPLE_RATE && frameCount > 0 &&
@@ -211,6 +211,9 @@
 
   function loadAudioChannels(channels, sampleRate, label, opts) {
     stopPlayback();
+    st.loadSeq = (st.loadSeq || 0) + 1;
+    resampledCacheKey = "";
+    resampledCache = null;
     st.channels = channels;
     st.sampleRate = sampleRate;
     st.mono = Studio.mixChannelsToMono(channels);
@@ -832,7 +835,7 @@
         const fn = getFilenameInfo().filename;
         usbBtn.disabled = true;
         try {
-          const res = await window.Z502CameraUsb.uploadNamedFile("SND", fn, st.rendered.wavBytes.slice());
+          const res = await window.Z502CameraUsb.uploadNamedFile("SND", fn, st.rendered.wavBytes.slice(), { silent: true });
           if (res && res.crc32) toast(tr("usbUploaded")(fn, res.crc32), "ok");
         } finally {
           renderUsbButton();

@@ -25,7 +25,7 @@
       "feature_id": "z502.color_lut",
       "id": "z502_color_lut",
       "place": "cat_photo",
-      "order": 0,
+      "order": 15,
       "title_zh": "色彩 LUT",
       "title_en": "Color LUT",
       "help_zh": "直出 JPEG 套用 LUTS/RECIPES.TXT 配方",
@@ -163,7 +163,7 @@
     },
     "recbeep": {
       "feature_id": "z502.rec_beep",
-      "id": "z502_rec_beep",
+      "id": "z502_recbeep",
       "place": "cat_video",
       "order": 20,
       "title_zh": "录像提示音",
@@ -183,7 +183,7 @@
     },
     "shutrcnt": {
       "feature_id": "z502.shutter_count",
-      "id": "z502_shutter_count",
+      "id": "z502_shutrcnt",
       "place": "cat_system",
       "order": 25,
       "title_zh": "快门次数 (总/机)",

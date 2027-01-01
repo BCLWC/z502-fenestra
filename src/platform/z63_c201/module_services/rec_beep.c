@@ -300,7 +300,7 @@ static void rb_step_queue(uint32_t mv, uint32_t audio_rec, uint32_t audio_busy) 
         }
     } else if (s.q_state == Q_PAUSING_LV) {
         if (atomic_load_explicit(&s_lv_done, memory_order_acquire) == RECBEEP_MSG_LV_STOP) {
-            if (s.q_cancel) rb_begin_lv_resume();
+            if (s.q_cancel || mv || audio_rec) rb_begin_lv_resume();
             else if (rb_fire_one(s.q_slot, rb_done_cb)) { s.q_state = Q_PLAYING; s.q_deadline = RECBEEP_PLAY_DEADLINE_TICKS; }
             else { atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed); rb_begin_lv_resume(); }
         } else if (s.q_deadline == 0u) { atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed); rb_begin_lv_resume(); }
@@ -410,19 +410,15 @@ static FxResult rb_publish_wav(FxPlatformOwner *owner, const FxServiceRequest *q
     if (s_waiting || s.q_lv_paused) { rb_unlock(); return FX_BUSY; }
     FxResult e = rb_pcm_publish_wav(owner, p.slot, p.module_address, p.pcm_bytes,
                                     atomic_load_explicit(&s_tone, memory_order_acquire));
-    rb_unlock();
-    return (e == FX_OK) ? rb_reply_status(a) : e;
+    rb_unlock(); return (e == FX_OK) ? rb_reply_status(a) : e;
 }
-
 static FxResult rb_stream_wav(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
     if (!rb_ready()) return FX_STATE;
     if (!rb_lock()) return FX_BUSY;
     if (s_waiting || s.q_lv_paused) { rb_unlock(); return FX_BUSY; }
     FxResult e = rb_pcm_stream_op(op, q, atomic_load_explicit(&s_tone, memory_order_acquire));
-    rb_unlock();
-    return (e == FX_OK && op == FX_Z502_REC_BEEP_OP_WAV_COMMIT) ? rb_reply_status(a) : e;
+    rb_unlock(); return (e == FX_OK && op == FX_Z502_REC_BEEP_OP_WAV_COMMIT) ? rb_reply_status(a) : e;
 }
-
 static FxResult rb_clear_wav(const FxServiceRequest *q, FxServiceReply *a) {
     FxZ502RecBeepClearWav c;
     if (q->bytes != sizeof(c)) return FX_ARGUMENT;
@@ -431,10 +427,8 @@ static FxResult rb_clear_wav(const FxServiceRequest *q, FxServiceReply *a) {
     if (!rb_lock()) return FX_BUSY;
     if (s_waiting || s.q_lv_paused) { rb_unlock(); return FX_BUSY; }
     rb_pcm_clear_wav(c.slot, atomic_load_explicit(&s_tone, memory_order_acquire));
-    rb_unlock();
-    return rb_reply_status(a);
+    rb_unlock(); return rb_reply_status(a);
 }
-
 static FxResult rb_preview_op(const FxServiceRequest *q) {
     FxZ502RecBeepPreview p;
     if (q->bytes != sizeof(p)) return FX_ARGUMENT;
@@ -444,12 +438,7 @@ static FxResult rb_preview_op(const FxServiceRequest *q) {
     if (!rb_lock()) return FX_BUSY;
     if (s_waiting) { rb_unlock(); return FX_BUSY; }
     const uint32_t pslot = (p.kind == FX_Z502_REC_BEEP_PREVIEW_STOP) ? 1u : 0u;
-    if (s.q_lv_paused) {
-        s.pending_preview = 1u;
-        s.pending_preview_slot = pslot;
-        rb_unlock();
-        return FX_OK;
-    }
+    if (s.q_lv_paused) { s.pending_preview = 1u; s.pending_preview_slot = pslot; rb_unlock(); return FX_OK; }
     const uint32_t tone = atomic_load_explicit(&s_tone, memory_order_acquire);
     if (!rb_pcm_ensure_builtin(tone)) { rb_unlock(); return FX_BUDGET; }
     rb_pcm_refresh_slots(tone);
@@ -457,31 +446,26 @@ static FxResult rb_preview_op(const FxServiceRequest *q) {
     rb_step_queue(rb_read_u32(Z502_RECBEEP_MOVIE_STATE),
                   rb_read_u32(Z502_RECBEEP_AUDIO_REC_STATE),
                   rb_read_u32(Z502_RECBEEP_AUDIO_BUSY_STATE));
-    rb_unlock();
-    return FX_OK;
+    rb_unlock(); return FX_OK;
 }
-
 void fx_z502_rec_beep_start_cmd(uint32_t id, uint32_t a1, uint32_t a2, uint32_t a3) {
     const uint32_t mode = atomic_load_explicit(&s_mode, memory_order_acquire);
-    if (id == RECBEEP_CMD_START && fx_z63_service_master_allowed() &&
-        (mode == FX_Z502_REC_BEEP_BOTH || mode == FX_Z502_REC_BEEP_START_ONLY) && rb_ready()) {
+    const int want_start = fx_z63_service_master_allowed() &&
+                           (mode == FX_Z502_REC_BEEP_BOTH || mode == FX_Z502_REC_BEEP_START_ONLY);
+    if (id == RECBEEP_CMD_START && rb_ready()) {
         if (!rb_try_lock()) {
-            atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
-            rb_stock_movie_cmd(id, a1, a2, a3);
-            return;
+            if (want_start) atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
+            rb_stock_movie_cmd(id, a1, a2, a3); return;
         }
-        if (s_waiting || atomic_load_explicit(&s_mode, memory_order_acquire) != mode) {
-            rb_unlock();
-            rb_stock_movie_cmd(id, a1, a2, a3);
-            return;
-        }
-        if (s.q_state == Q_PENDING) {
-            s.q_state = Q_IDLE;
-        } else if (s.q_state != Q_IDLE) {
+        if (s_waiting) { rb_unlock(); rb_stock_movie_cmd(id, a1, a2, a3); return; }
+        if (s.q_state == Q_PENDING) s.q_state = Q_IDLE;
+        else if (s.q_state != Q_IDLE) {
             rb_abort_inflight_for_start();
-            atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
-            rb_stock_movie_cmd(id, a1, a2, a3);
-            return;
+            if (want_start) atomic_fetch_add_explicit(&s_skipped, 1u, memory_order_relaxed);
+            rb_stock_movie_cmd(id, a1, a2, a3); return;
+        }
+        if (!want_start || atomic_load_explicit(&s_mode, memory_order_acquire) != mode) {
+            rb_unlock(); rb_stock_movie_cmd(id, a1, a2, a3); return;
         }
         rb_pcm_refresh_slots(atomic_load_explicit(&s_tone, memory_order_acquire));
         if (rb_play_sync_one(0u)) atomic_fetch_add_explicit(&s_start_plays, 1u, memory_order_relaxed);
@@ -489,7 +473,6 @@ void fx_z502_rec_beep_start_cmd(uint32_t id, uint32_t a1, uint32_t a2, uint32_t 
     }
     rb_stock_movie_cmd(id, a1, a2, a3);
 }
-
 FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a) return FX_ARGUMENT;
     if (op == FX_Z502_REC_BEEP_OP_CONFIG_SET) return rb_config_set(q, a);
@@ -503,24 +486,25 @@ FxResult fx_z502_rec_beep_call(FxPlatformOwner *owner, uint32_t op, const FxServ
     if (op == FX_Z502_REC_BEEP_OP_CLEAR) {
         if (!rb_lock()) return FX_BUSY;
         atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
-        if (!s.q_lv_paused) s.q_state = Q_IDLE;
-        rb_unlock();
-        return FX_OK;
+        s.pending_preview = 0u;
+        if (s.q_lv_paused) { if (s.q_state == Q_PAUSING_LV || s.q_state == Q_PLAYING) s.q_cancel = 1u; }
+        else { s.q_cancel = 0u; s.q_state = Q_IDLE; }
+        rb_unlock(); return FX_OK;
     }
     return FX_ARGUMENT;
 }
-
 void fx_z502_rec_beep_stop(void) {
     const int locked = rb_lock();
     atomic_store_explicit(&s_mode, FX_Z502_REC_BEEP_OFF, memory_order_release);
     atomic_store_explicit(&s_tone, FX_Z502_REC_BEEP_TONE_CLASSIC, memory_order_release);
     atomic_store_explicit(&s_volume, FX_Z502_REC_BEEP_VOL_DEFAULT, memory_order_release);
-    rb_pcm_stop_slots();
-    if (!locked) return;
-    rb_pcm_reset_custom();
-    s.was_recording = 0u; s.pending_preview = 0u; s.pcm_dirty = 0u;
-    if (s.q_lv_paused) { if (s.q_state == Q_PAUSING_LV || s.q_state == Q_PLAYING) s.q_cancel = 1u; }
+    for (uint32_t i = 0u; i < RECBEEP_PLAY_DEADLINE_TICKS &&
+         atomic_load_explicit(&s_waiting, memory_order_acquire); ++i) rb_delay_ms(RECBEEP_STEP_MS);
+    if (!locked) { rb_pcm_stop_slots(); return; }
+    if (s.q_lv_paused) { rb_abort_inflight_for_start(); if (!rb_lock()) { rb_pcm_stop_slots(); return; } }
     else { s.q_cancel = 0u; s.q_state = Q_IDLE; }
+    rb_pcm_stop_slots(); rb_pcm_reset_custom();
+    s.was_recording = 0u; s.pending_preview = 0u; s.pcm_dirty = 0u;
     rb_unlock();
 }
 

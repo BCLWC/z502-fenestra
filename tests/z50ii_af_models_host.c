@@ -462,15 +462,13 @@ int main(void)
     assert(st.state[1] == AF_MODELS_RESTORED && st.effective_crc[1] == g_stock[1].crc && st.effective_name[1][0] == '\0');
     assert(st.state[2] == AF_MODELS_APPLIED && st.effective_crc[2] == crc_p0);
 
-    /* 7. A request and a detach that arrive during a card read wait for the tick; the detach is finished by it. */
+    /* 7. A request and a detach arriving during a card read wait for the tick; afm_leave() drains the stop immediately. */
     const uint32_t frees = g_frees;
     req.slot = 0u; req.flags = AF_MODELS_REQ_FORCE; strcpy(req.filename, "BIRD_V4.BIN");
     assert(svc_call(AF_MODELS_APPLY, &req, (uint32_t)sizeof(req), &st, (uint32_t)sizeof(st)) == FX_OK);
     g_during_read = other_task_during_read;
     for (int i = 0; i < 400 && g_during_read; ++i) fx_z63_module_services_tick();
-    assert(!g_during_read && g_frees == frees);
-    fx_z63_module_services_tick();
-    assert(g_frees == frees + 1u);
+    assert(!g_during_read && g_frees == frees + 1u);
     for (int fd = 0; fd < 8; ++fd) assert(!g_fds[fd].used);
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b, 0, 1u, &g_cookie, 0, 0) == FX_OK);
     st = get_status();
