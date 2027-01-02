@@ -40,6 +40,14 @@ FxNativeMenuProfile fx_port_make_menu_profile(const FxPortState *s, const FxNati
     FxNativeMenuProfile q; memset(&q, 0, sizeof(q)); q.back = back; q.stay = 0xffffu; return q;
 }
 void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload) { (void)s; (void)idx; (void)allow_unload; }
+void fx_z63_catalog_toggle_autostart(FxPortState *s, uint32_t idx) { (void)s; (void)idx; }
+void fx_z63_catalog_unload_now(FxPortState *s, uint32_t idx, int clear_autostart) { (void)s; (void)idx; (void)clear_autostart; }
+uint32_t fx_z63_sub_autostart_action(void *p) { (void)p; return 1u; }
+uint32_t fx_z63_sub_unload_action(void *p) { (void)p; return 1u; }
+int fx_z63_append_sub_controls(FxPortState *s, FxZ63FeatureState *fs, uint32_t owner,
+                               uint64_t stay, uint64_t back, FxNativeEntry *entries, uint32_t *n) {
+    (void)s; (void)fs; (void)owner; (void)stay; (void)back; (void)entries; (void)n; return 0;
+}
 void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePage *cur, uint64_t stay) { (void)s; (void)fs; (void)cur; (void)stay; }
 FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs, const FxNativeMenuProfile *p, const uintptr_t cb[5]) { (void)s; (void)fs; (void)p; (void)cb; return 0; }
 FxResult fx_z63_menu_refresh(FxNativeMenu *menu, const FxNativeMenuProfile *p, uint32_t id, uint32_t title,
@@ -72,6 +80,8 @@ int fx_z63_gate_set_dev_mode(FxPortState *s, int on) { (void)s; (void)on; return
 uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *f, uint32_t o, FxZ63Menu2Slot **out, uint32_t n) { (void)f; (void)o; (void)out; (void)n; return 0; }
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *f, uint32_t p, FxZ63Menu2Slot **out, uint32_t n) { (void)f; (void)p; (void)out; (void)n; return 0; }
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *q, uint32_t e, uint32_t v) { (void)q; (void)e; (void)v; }
+void fx_z63_menu_vg_attach_page(FxNativePage *page) { (void)page; }
+void fx_z63_menu_vg_detach_page(FxNativePage *page) { (void)page; }
 
 static void open_page(uint32_t id) {
     int handled = 0;

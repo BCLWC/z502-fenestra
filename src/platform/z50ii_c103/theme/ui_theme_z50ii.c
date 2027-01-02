@@ -146,6 +146,9 @@ int fx_theme_font_cached(uint32_t slot, uint64_t font)
 void *fx_theme_alloc(uint32_t bytes)
 {
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
+    extern void *fx_port_cave_alloc(uint32_t bytes);
+    void *cp = fx_port_cave_alloc(bytes);
+    if (cp) return cp;
     uint32_t left = 0u, largest = 0u;
     module_memory_pool(&left, &largest);
     if (left < PORT_MEMORY_RESERVE || left - PORT_MEMORY_RESERVE < bytes ||
@@ -159,7 +162,8 @@ void *fx_theme_alloc(uint32_t bytes)
 void fx_theme_free(void *block)
 {
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-    fx_port_release(block);
+    extern int fx_port_cave_free(void *ptr);
+    if (block && !fx_port_cave_free(block)) fx_port_release(block);
 #else
     free(block);
 #endif

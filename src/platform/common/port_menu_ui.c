@@ -129,6 +129,8 @@ uint32_t fx_port_page_opened(void *context) {
         (void)fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], value, enabled, u);
     }
     if (u) (void)fx_native_row_reflow(hal->ui.layout, page);
+    if (hal->features && hal->features->on_page_opened)
+        hal->features->on_page_opened(s, page);
     return 1u;
 }
 

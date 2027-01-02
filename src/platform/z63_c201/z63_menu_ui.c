@@ -125,11 +125,12 @@ static uint32_t m2_row_action(void *p) {
     (void)p;
     if (row_id < Z63_ROW_M2_BASE || row_id >= Z63_ROW_M2_BASE + Z63_MENU2_SLOTS)
         return 1u;
-    uint32_t m2_idx = row_id - Z63_ROW_M2_BASE;
+    uint32_t m2_idx = fx_z63_menu2_resolve_idx(fs, row_id - Z63_ROW_M2_BASE);
     FxZ63Menu2Slot *sl = &fs->menu2.slots[m2_idx];
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
     if (!sl->in_use || !sl->enabled) return 1u;
     atomic_store_explicit(&fs->menu2.menu_task, current_task(), memory_order_release);
-    if (m2_idx < atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire)) {
+    if (m2_idx < cat_n) {
         if (atomic_load_explicit(&fs->menu2.cat_state[m2_idx], memory_order_acquire) == Z63_CAT_RUNNING) {
             uint32_t live_idx = fx_z63_catalog_live_slot(fs, m2_idx);
             if (live_idx < Z63_MENU2_SLOTS) {
@@ -326,7 +327,6 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
 
 static FxNativePage *build_own_page(FxPortState *s, FxZ63FeatureState *fs) {
     const uint32_t back = fs->menu2.own_parent ? fs->menu2.own_parent : FX_PORT_FENESTRA_ID;
-    const uint32_t title = fs->menu2.own_title ? fs->menu2.own_title : FX_PORT_TEXT_BASE;
     FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, back);
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t sn = fx_z63_menu2_own_slots(fs, fs->menu2.own_page_owner, slots, Z63_MENU2_SLOTS);
@@ -336,7 +336,10 @@ static FxNativePage *build_own_page(FxPortState *s, FxZ63FeatureState *fs) {
         sn = 0u;
     }
     FxNativeEntry entries[FX_NATIVE_ROWS];
-    uint32_t n = append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS);
+    uint32_t n = append_m2_entries(fs, &profile, slots, sn, entries, FX_NATIVE_ROWS - 2u);
+    int show_sub = n && fx_z63_append_sub_controls(s, fs, fs->menu2.own_page_owner, profile.stay, back, entries, &n);
+    const uint32_t title = show_sub ? Z63_TEXT_SUB_TITLE
+                                    : (fs->menu2.own_title ? fs->menu2.own_title : FX_PORT_TEXT_BASE);
     if (!n) entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_EMPTY, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
     uintptr_t cb[5];
     fill_callbacks(cb);
@@ -371,9 +374,12 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs, uint
         entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_BASE + i, Z63_ROW_LIST_BASE + i, 0u, 0u, (uintptr_t)list_item_action, profile.stay};
     if (start + Z63_LIST_PAGE_ITEMS < sl->list_total)
         entries[n++] = (FxNativeEntry){Z63_TEXT_LIST_NEXT, Z63_ROW_LIST_NEXT, 0u, 0u, (uintptr_t)list_next_action, other};
+    int show_sub = (sl->in_use && fs->menu2.list_parent != Z63_PAGE_OWN) &&
+                   fx_z63_append_sub_controls(s, fs, sl->owner, profile.stay, back, entries, &n);
     if (!n)
         entries[n++] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_LIST_BACK, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
-    uint32_t title_id = Z63_TEXT_M2_BASE + fs->menu2.list_slot_idx * Z63_TEXT_M2_STRIDE;
+    uint32_t title_id = show_sub ? Z63_TEXT_SUB_TITLE
+                                 : (Z63_TEXT_M2_BASE + fs->menu2.list_slot_idx * Z63_TEXT_M2_STRIDE);
     uintptr_t cb[5];
     fill_callbacks(cb);
     FxNativeMenu *menu = &fs->list_menus[which];
@@ -419,8 +425,10 @@ static FxNativePage *refresh_cat_page(FxPortState *s, FxZ63FeatureState *fs, uin
     FxNativeMenu *menu = &fs->cat_menus[c];
     uint8_t bit = (uint8_t)(1u << c);
     uint8_t stale = atomic_load_explicit(&fs->cat_stale, memory_order_acquire);
-    if (fs->cat_built[c] && (!(stale & bit) || page_in_use(&menu->page)))
+    if (fs->cat_built[c] && (!(stale & bit) || page_in_use(&menu->page))) {
+        fx_z63_catalog_sync_page(s, fs, &menu->page, fx_port_make_menu_profile(s, 0, 0, 0).stay);
         return &menu->page;
+    }
     /* First build zeroes a never-published page; later refreshes keep every
      * engine-owned byte. On failure the stale bit is set again for the next lookup. */
     atomic_fetch_and_explicit(&fs->cat_stale, (uint8_t)~bit, memory_order_acq_rel);
@@ -511,13 +519,14 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
         return FX_PORT_TEXT_BASE + (atomic_load(&fx_port_core_ptp(s)->enabled) ? 14u : 15u);
     }
     if (row_id == Z63_ROW_CATALOG_ENTRY ||
+        row_id == Z63_ROW_SUB_AUTOSTART || row_id == Z63_ROW_SUB_UNLOAD ||
         (row_id >= Z63_ROW_CATALOG_BASE && row_id < Z63_ROW_CATALOG_BASE + Z63_MENU2_SLOTS)) {
         *enabled = master_on;
         *handled = 1;
         return 0u;
     }
     if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS) {
-        const FxZ63Menu2Slot *sl = &fs->menu2.slots[row_id - Z63_ROW_M2_BASE];
+        const FxZ63Menu2Slot *sl = &fs->menu2.slots[fx_z63_menu2_resolve_idx(fs, row_id - Z63_ROW_M2_BASE)];
         *enabled = master_on && sl->in_use && sl->enabled &&
                    sl->control != FX_Z63_MENU2_CONTROL_STATUS;
         *handled = 1;

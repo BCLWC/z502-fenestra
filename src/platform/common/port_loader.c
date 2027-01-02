@@ -109,8 +109,8 @@ static int start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModule *e
     FxResult mod_r = fx_port_split_layout(entry->bytes, entry->image_bytes, entry->stacks, &layout);
     if (mod_r != FX_OK) { if (!hot) publish_module_slot(s, i); return 0; }
     uint32_t bytes = fx_port_worker_bytes(), session_bytes = layout.bytes + 4096u, stack_bytes = entry->stacks.native_bytes + 8192u;
-    void *w = fx_port_allocate(bytes), *session = fx_port_allocate_session(s, session_bytes), *stack = fx_port_allocate(stack_bytes);
-    FxPortServices *services = fx_port_allocate((uint32_t)sizeof(*services));
+    void *w = fx_port_alloc_ext(bytes), *session = fx_port_allocate_session(s, session_bytes), *stack = fx_port_allocate(stack_bytes);
+    FxPortServices *services = fx_port_alloc_ext((uint32_t)sizeof(*services));
     if (!w || !session || !stack || !services) {
         if (w) fx_port_release(w); if (session) fx_port_release_session(s, session, session_bytes);
         if (stack) fx_port_release(stack); if (services) fx_port_release(services);
@@ -230,7 +230,7 @@ static FxResult alloc_module_tables(FxPortState *s, FxSharedAccounts *acc, uint3
     uint32_t cap = count + 8u;
     if (cap > FX_MODULE_OWNER_LIMIT) cap = FX_MODULE_OWNER_LIMIT;
     uint32_t bytes = cap * 4u * (uint32_t)sizeof(uintptr_t);
-    s->workers = fx_port_allocate(bytes);
+    s->workers = fx_port_alloc_ext(bytes);
     if (!s->workers) return FX_BUDGET;
     FxAllocationObserver observer = fx_account_observer(&acc->loader);
     fx_allocation_observe(observer, bytes, FX_ALLOC_REQUESTED);

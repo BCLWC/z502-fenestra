@@ -1,6 +1,7 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "../common/port_cave_pool.h"
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
 
@@ -209,6 +210,15 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
     }
     pos = append_ascii(buf, 64u, pos, " M");
     pos = append_u32(buf, 64u, pos, m2_n);
+#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_Z502_ENGLISH_FALLBACK)
+    FxPortCaveStat cs;
+    fx_port_cave_stat(&cs);
+    if (cs.ready) {
+        pos = append_ascii(buf, 64u, pos, " C");
+        pos = append_u32(buf, 64u, pos, cs.free_bytes >> 10);
+        pos = append_ascii(buf, 64u, pos, "K");
+    }
+#endif
     (void)append_ascii(buf, 64u, pos, ")");
 }
 
@@ -240,6 +250,34 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     if (off == Z63_TEXT_IMENU_ROW - Z63_TEXT_BASE) return (int)set_out(u"LUT", text, bytes);
     if (off == Z63_TEXT_CATALOG_ENTRY - Z63_TEXT_BASE)
         return (int)set_out(li == 2u ? u"Plugin Switches" : (li ? u"插件開關" : u"插件开关"), text, bytes);
+    if (off == Z63_TEXT_SUB_AUTOSTART - Z63_TEXT_BASE) {
+        int on = fx_z63_catalog_autostart_on(fs, fs->menu2.sub_cat_idx);
+        const uint16_t *p = li == 2u ? (on ? u"Auto-start: On" : u"Auto-start: Off")
+                                     : (on ? (li ? u"開機自啟: 開啟" : u"开机自启: 开启")
+                                           : (li ? u"開機自啟: 關閉" : u"开机自启: 关闭"));
+        return (int)set_out(p, text, bytes);
+    }
+    if (off == Z63_TEXT_SUB_UNLOAD - Z63_TEXT_BASE) {
+        uint32_t ci = fs->menu2.sub_cat_idx;
+        uint32_t cnt = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+        uint8_t st = ci < cnt ? atomic_load_explicit(&fs->menu2.cat_state[ci], memory_order_acquire) : Z63_CAT_OFF;
+        int live = (st == Z63_CAT_RUNNING || st == Z63_CAT_LOADING);
+        const uint16_t *p = li == 2u ? (live ? u"Unload (0 B RAM)" : u"Unloaded (Back)")
+                                     : (live ? (li ? u"關閉並釋放記憶體" : u"关闭并释放内存")
+                                             : (li ? u"已關閉 (按返回)" : u"已关闭 (按返回)"));
+        return (int)set_out(p, text, bytes);
+    }
+    if (off == Z63_TEXT_SUB_TITLE - Z63_TEXT_BASE) {
+        uint32_t ci = fs->menu2.sub_cat_idx;
+        uint32_t cnt = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+        if (ci < cnt) {
+            uint32_t t_idx = (li == 2u) ? 1u : 0u;
+            const uint16_t *t = fs->menu2.slots[ci].title[t_idx][0]
+                ? fs->menu2.slots[ci].title[t_idx] : fs->menu2.slots[ci].title[0];
+            return (int)set_out(t, text, bytes);
+        }
+        return (int)set_out(u"", text, bytes);
+    }
 #ifdef Z502_LUT_PAIR
     if (off == Z63_TEXT_LUT_PAIR - Z63_TEXT_BASE) return (int)set_out(fx_z502_lut_pair_label(), text, bytes);
     if (off == Z63_TEXT_LUT_POWER - Z63_TEXT_BASE) return (int)set_out(fx_z502_power_label(), text, bytes);
@@ -375,17 +413,33 @@ static const uint16_t *cat_state_label(uint8_t st, uint32_t li) {
     return li ? u"關閉" : u"关闭";
 }
 
+static const uint16_t *cat_switch_label(const FxZ63FeatureState *fs, uint32_t idx, uint32_t sub,
+                                        uint8_t cst, uint32_t li) {
+    if (sub != 2u || cst != Z63_CAT_RUNNING) return cat_state_label(cst, li);
+    int auto_on = fx_z63_catalog_autostart_on(fs, idx);
+    if (li == 2u) return auto_on ? u"Auto" : u"Once";
+    return auto_on ? (li ? u"自啟" : u"自启")
+                   : (li ? u"僅本次" : u"本次");
+}
+
+static const uint16_t *toggle_state_label(uint32_t on, uint32_t li) {
+    if (li == 2u) return on ? u"On" : u"Off";
+    return on ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭");
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - 64u) / Z63_TEXT_M2_STRIDE;
     uint32_t sub = (off - 64u) % Z63_TEXT_M2_STRIDE;
     if (idx >= Z63_MENU2_SLOTS) return 0;
+    idx = fx_z63_menu2_resolve_idx(fs, idx);
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
-    if (!sl->in_use) return (int)set_out(u"", text, bytes);
+    if (!sl->in_use)
+        return (int)set_out((sub == 0u) ? toggle_state_label(0u, li) : u" ", text, bytes);
     /* title[0]/help[0] hold Chinese (zh); title[1]/help[1] hold English (en).
      * li: 0 = Simplified Chinese, 1 = Traditional Chinese, 2 = English fallback. */
     uint32_t t_idx = (li == 2u) ? 1u : 0u;
-    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
     if (idx < cat_n && (sub == 0u || sub == 2u)) {
         uint8_t cst = atomic_load_explicit(&fs->menu2.cat_state[idx], memory_order_acquire);
         if (sub == 0u && cst == Z63_CAT_RUNNING) {
@@ -396,18 +450,10 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                 uint32_t pos = append_u16(sl->text_buf, 64u, 0u, lt);
                 if (lsl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
                     pos = append_u16(sl->text_buf, 64u, pos, u": ");
-                    const uint16_t *st = (li == 2u)
-                        ? (lsl->value ? u"On" : u"Off")
-                        : (lsl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
-                    (void)append_u16(sl->text_buf, 64u, pos, st);
+                    (void)append_u16(sl->text_buf, 64u, pos, toggle_state_label(lsl->value, li));
                 } else if (lsl->option_count > 0u && lsl->value < lsl->option_count) {
                     pos = append_u16(sl->text_buf, 64u, pos, u": ");
                     (void)append_u16(sl->text_buf, 64u, pos, lsl->options[lsl->value]);
-                } else if (lsl->control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
-                           lsl->control == FX_Z63_MENU2_CONTROL_LIST) {
-                    pos = append_u16(sl->text_buf, 64u, pos, u": ");
-                    pos = append_u16(sl->text_buf, 64u, pos, cat_state_label(cst, li));
-                    (void)append_u16(sl->text_buf, 64u, pos, u" >");
                 }
                 return (int)set_out(sl->text_buf, text, bytes);
             }
@@ -415,7 +461,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         const uint16_t *t = sl->title[t_idx][0] ? sl->title[t_idx] : sl->title[0];
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         pos = append_u16(sl->text_buf, 64u, pos, u": ");
-        (void)append_u16(sl->text_buf, 64u, pos, cat_state_label(cst, li));
+        (void)append_u16(sl->text_buf, 64u, pos, cat_switch_label(fs, idx, sub, cst, li));
         return (int)set_out(sl->text_buf, text, bytes);
     }
     if (sub == 0u) {
@@ -423,10 +469,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);
         if (sl->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            const uint16_t *state = (li == 2u)
-                ? (sl->value ? u"On" : u"Off")
-                : (sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
-            (void)append_u16(sl->text_buf, 64u, pos, state);
+            (void)append_u16(sl->text_buf, 64u, pos, toggle_state_label(sl->value, li));
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS ||
                     sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE ||
@@ -469,6 +512,10 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16] = sl->list_labels;
         if (in_use && labels && item < total)
             return (int)set_out(labels[item], text, bytes);
+        if (!in_use && s->static_gates && item == 0u)
+            return (int)set_out(li == 2u ? u"* Off (0 B RAM, Back)"
+                                         : (li ? u"* 已關閉 (已釋放記憶體)" : u"* 已关闭 (已释放内存)"),
+                                text, bytes);
     }
     return (int)set_out(u"", text, bytes);
 }

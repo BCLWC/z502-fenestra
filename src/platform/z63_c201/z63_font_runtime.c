@@ -135,9 +135,12 @@ static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontB
     fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
 }
 
-static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_handle) {
-    if (!bytes || bytes > Z63_FONT_HIF_MAX_BYTES) return 0;
-    uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 64u;
+static void *font_alloc_mem(uint32_t total) {
+#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_Z502_ENGLISH_FALLBACK)
+    extern void *fx_port_cave_alloc(uint32_t bytes);
+    void *cp = fx_port_cave_alloc(total);
+    if (cp) return cp;
+#endif
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
     extern void module_memory_pool(uint32_t *free_bytes, uint32_t *largest);
     uint32_t free_b = 0u, largest_b = 0u;
@@ -145,9 +148,23 @@ static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_hand
     if (free_b < 0x200000u || free_b - 0x200000u < total ||
         largest_b < 0x100000u || largest_b - 0x100000u < total) return 0;
 #endif
+    return fx_port_allocate(total);
+}
+static void font_free_mem(void *p) {
+    if (!p) return;
+#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_Z502_ENGLISH_FALLBACK)
+    extern int fx_port_cave_free(void *ptr);
+    if (fx_port_cave_free(p)) return;
+#endif
+    fx_port_release(p);
+}
+
+static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_handle) {
+    if (!bytes || bytes > Z63_FONT_HIF_MAX_BYTES) return 0;
+    uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 64u;
     for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
         if (f->blocks[i].used) continue;
-        void *raw = fx_port_allocate(total);
+        void *raw = font_alloc_mem(total);
         if (!raw) return 0;
         uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
         struct z63_font_block_hdr *blk = (struct z63_font_block_hdr *)aligned;
@@ -230,7 +247,7 @@ void fx_z63_font_autoload(FxPortState *s) {
     }
     (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
     if (!total || !font_prepare_block(b, total)) {
-        fx_port_release(b->raw);
+        font_free_mem(b->raw);
         memset(b, 0, sizeof(*b));
         return;
     }
@@ -334,7 +351,7 @@ static FxResult font_block_op(FxPortState *s, FxZ63FeatureState *fs, uint32_t cm
         FxZ63FontBlock *b = block_of(&fs->font, req.handle);
         if (!b) return FX_ARGUMENT;
         if (cache_holds_hw((uint64_t)(uintptr_t)b->hif)) return FX_BUSY;
-        fx_port_release(b->raw);
+        font_free_mem(b->raw);
         memset(b, 0, sizeof(*b));
         return FX_OK;
     }

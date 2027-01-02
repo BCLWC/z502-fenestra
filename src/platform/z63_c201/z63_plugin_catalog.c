@@ -167,6 +167,48 @@ void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload) {
     wake_loader(s);
 }
 
+void fx_z63_catalog_toggle_autostart(FxPortState *s, uint32_t idx) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) ||
+        !atomic_load_explicit(&fs->gate.booted, memory_order_acquire))
+        return;
+    uint32_t cnt = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (idx >= cnt) return;
+    uint64_t bit = UINT64_C(1) << fs->menu2.boot_bits[idx];
+    uint64_t prev = atomic_load_explicit(&fs->gate.enabled_mask, memory_order_acquire);
+    if (prev & bit) atomic_fetch_and_explicit(&fs->gate.enabled_mask, ~bit, memory_order_acq_rel);
+    else atomic_fetch_or_explicit(&fs->gate.enabled_mask, bit, memory_order_acq_rel);
+    atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+    wake_loader(s);
+}
+
+void fx_z63_catalog_unload_now(FxPortState *s, uint32_t idx, int clear_autostart) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !s->static_gates || !atomic_load_explicit(&fs->gate.booted, memory_order_acquire))
+        return;
+    uint32_t cnt = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (idx >= cnt) return;
+    if (clear_autostart) {
+        uint64_t gate_bit = UINT64_C(1) << fs->menu2.boot_bits[idx];
+        atomic_fetch_and_explicit(&fs->gate.enabled_mask, ~gate_bit, memory_order_acq_rel);
+        atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
+    }
+    uint8_t cur = atomic_load_explicit(&fs->menu2.cat_state[idx], memory_order_acquire);
+    if (cur == Z63_CAT_RUNNING || cur == Z63_CAT_LOADING) {
+        uint64_t slot_bit = UINT64_C(1) << idx;
+        fs->menu2.slots[idx].value = 0u;
+        atomic_store_explicit(&fs->menu2.cat_state[idx], Z63_CAT_STOPPING, memory_order_release);
+        atomic_fetch_and_explicit(&s->demand_load_mask, ~slot_bit, memory_order_acq_rel);
+        atomic_fetch_or_explicit(&s->demand_unload_mask, slot_bit, memory_order_acq_rel);
+    }
+    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.redraw, 1u, memory_order_release);
+    atomic_store_explicit(&fs->catalog_stale, 1u, memory_order_release);
+    wake_loader(s);
+}
+
 static uintptr_t cat_current_task(void) {
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
     uintptr_t context;
@@ -265,12 +307,54 @@ static uint32_t catalog_row_action(void *p) {
     return 1u;
 }
 
+uint32_t fx_z63_sub_autostart_action(void *p) {
+    (void)p;
+    FxPortState *s = fx_port_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return 1u;
+    uint32_t ci = fs->menu2.sub_cat_idx;
+    if (ci < atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire)) {
+        atomic_store_explicit(&fs->menu2.menu_task, cat_current_task(), memory_order_release);
+        fx_z63_catalog_toggle_autostart(s, ci);
+        const FxNativePage *cur = fx_port_hal()->ui.current_page();
+        if (cur) fx_port_refresh_page(s, (FxNativePage *)cur);
+    }
+    return 1u;
+}
+
+uint32_t fx_z63_sub_unload_action(void *p) {
+    (void)p;
+    FxPortState *s = fx_port_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return 1u;
+    uint32_t ci = fs->menu2.sub_cat_idx;
+    if (ci < atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire)) {
+        atomic_store_explicit(&fs->menu2.menu_task, cat_current_task(), memory_order_release);
+        fx_z63_catalog_unload_now(s, ci, 1);
+        fx_z63_catalog_sync_page(s, fs, 0, fs->menu2.sub_stay);
+    }
+    return 1u;
+}
+
+int fx_z63_append_sub_controls(FxPortState *s, FxZ63FeatureState *fs, uint32_t owner,
+                               uint64_t stay, uint64_t back, FxNativeEntry *entries, uint32_t *n) {
+    uint32_t cat_n = s->static_gates ? atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire) : 0u;
+    if (!cat_n || !owner || owner > cat_n || *n + 2u > FX_NATIVE_ROWS) return 0;
+    fs->menu2.sub_cat_idx = owner - 1u;
+    fs->menu2.sub_stay = stay;
+    entries[(*n)++] = (FxNativeEntry){Z63_TEXT_SUB_AUTOSTART, Z63_ROW_SUB_AUTOSTART, 0u, 0u,
+                                      (uintptr_t)fx_z63_sub_autostart_action, stay};
+    entries[(*n)++] = (FxNativeEntry){Z63_TEXT_SUB_UNLOAD, Z63_ROW_SUB_UNLOAD, 0u, 0u,
+                                      (uintptr_t)fx_z63_sub_unload_action, back};
+    return 1;
+}
+
 FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs,
                                   const FxNativeMenuProfile *profile,
                                   const uintptr_t cb[5]) {
     (void)s;
     if (!fs->catalog_menu) {
-        fs->catalog_menu = fx_port_allocate((uint32_t)sizeof(FxNativeMenu));
+        fs->catalog_menu = fx_port_alloc_ext((uint32_t)sizeof(FxNativeMenu));
         if (!fs->catalog_menu) return 0;
         memset(fs->catalog_menu, 0, sizeof(FxNativeMenu));
     }
@@ -299,21 +383,41 @@ FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs,
     return &menu->page;
 }
 
-void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePage *cur, uint64_t stay) {
-    if (!s || !fs || !cur) return;
-    FxNativeMenu *menu = 0;
-    for (uint32_t c = 0u; c < 6u; ++c)
-        if (fs->cat_built[c] && cur == &fs->cat_menus[c].page) { menu = &fs->cat_menus[c]; break; }
-    if (!menu) return;
-    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
-    if (!cat_n) return;
-    const FxPortMenuBundle *mb = &fx_port_hal()->menu;
+static void sync_one_cat_menu(FxZ63FeatureState *fs, FxNativeMenu *menu, uint32_t cat_n,
+                              const FxPortMenuBundle *mb, uint64_t stay) {
     uint32_t count = menu->descriptor.count;
     if (count > FX_NATIVE_ROWS) count = FX_NATIVE_ROWS;
     for (uint32_t r = 0u; r < count; ++r) {
         uint32_t row_id = menu->rows[r].word[6];
-        if (row_id < Z63_ROW_M2_BASE || row_id >= Z63_ROW_M2_BASE + cat_n) continue;
-        uint32_t ci = row_id - Z63_ROW_M2_BASE;
+        uint32_t ci = UINT32_MAX;
+        if (row_id >= Z63_ROW_M2_BASE + cat_n && row_id < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS) {
+            uint32_t m2 = row_id - Z63_ROW_M2_BASE;
+            uint32_t sc = fs->menu2.slot_cat[m2];
+            if (!sc || sc > cat_n) continue;
+            uint32_t cand = sc - 1u;
+            if (fs->menu2.slots[m2].in_use &&
+                atomic_load_explicit(&fs->menu2.cat_state[cand], memory_order_acquire) == Z63_CAT_RUNNING)
+                continue;
+            /* Never mutate word[0]/word[6] in place: Nikon's live row widget still holds the original
+             * row ID, so mutating word[6] breaks row_lookup() in fx_native_text_prepare() and skips
+             * release_text(). fx_z63_menu2_resolve_idx() dynamically maps dead m2 -> cand instead. */
+            if (fs->menu2.slot_primary[m2]) {
+                ci = cand;
+            } else {
+                menu->rows[r].word[4] &= ~UINT32_C(0x40);
+                for (uint32_t j = 0u; j < FX_NATIVE_EVENTS; ++j) {
+                    uint32_t ev = (uint32_t)menu->handlers[r][j].event & 65535u;
+                    for (uint32_t k = 0u; k < 4u; ++k)
+                        if (ev == mb->nav_select_events[k]) menu->handlers[r][j].next = stay;
+                    if (ev == mb->nav_terminal) break;
+                }
+                continue;
+            }
+        } else if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + cat_n) {
+            ci = row_id - Z63_ROW_M2_BASE;
+        } else {
+            continue;
+        }
         uint32_t is_sub = 0u;
         uint64_t next = stay;
         if (atomic_load_explicit(&fs->menu2.cat_state[ci], memory_order_acquire) == Z63_CAT_RUNNING) {
@@ -332,6 +436,16 @@ void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePag
             if (ev == mb->nav_terminal) break;
         }
     }
+}
+
+void fx_z63_catalog_sync_page(FxPortState *s, FxZ63FeatureState *fs, FxNativePage *cur, uint64_t stay) {
+    (void)cur;
+    if (!s || !fs) return;
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (!cat_n) return;
+    const FxPortMenuBundle *mb = &fx_port_hal()->menu;
+    for (uint32_t c = 0u; c < 6u; ++c)
+        if (fs->cat_built[c]) sync_one_cat_menu(fs, &fs->cat_menus[c], cat_n, mb, stay);
     atomic_thread_fence(memory_order_release);
 }
 

@@ -365,11 +365,16 @@ int main(int argc, char **argv) {
     fx_z63_catalog_tick(&g_state); /* FX_BUSY -> stays stopping */
     if (atomic_load(&g_fs.menu2.cat_state[0]) != Z63_CAT_STOPPING) return 26;
     /* Worker detaches its menu lease during shutdown, then reclaims on next tick. */
+    uint32_t freed_live_idx = (uint32_t)a.value[0] - 1u;
     if (fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own0, 100u, &cookie, 0, 0) != FX_OK) return 27;
     fx_z63_catalog_tick(&g_state);
     if (g_unload_calls != 2u || atomic_load(&g_fs.menu2.cat_state[0]) != Z63_CAT_OFF) return 28;
     if (g_fs.menu2.slots[0].visible != 1u) return 29;
     if (atomic_load(&g_fs.gate.enabled_mask) & (UINT64_C(1) << g_fs.menu2.boot_bits[0])) return 30;
+    /* Freed primary live slot resolves seamlessly back to catalog slot 0 (no blank row on parent page). */
+    const uint16_t *ftxt = 0; uint32_t fbytes = 0;
+    if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)(Z63_TEXT_M2_BASE + freed_live_idx * Z63_TEXT_M2_STRIDE), &ftxt, &fbytes) || !fbytes)
+        return 54;
 
     /* 6a. Transient FX_BUSY during demand load marks CAT_FAILED but preserves enabled_mask. */
     atomic_store(&g_fs.gate.dirty, 0u);
@@ -398,6 +403,36 @@ int main(int argc, char **argv) {
     const uint16_t *txt = 0; uint32_t tbytes = 0;
     if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)Z63_TEXT_CATALOG_ENTRY, &txt, &tbytes) || !tbytes) return 35;
     if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)(Z63_TEXT_M2_BASE + 2u), &txt, &tbytes) || !tbytes) return 36;
+
+    /* 9. Per-plugin auto-start toggle flips ONLY GATE.CFG enabled_mask without unloading the worker,
+     *    and FX_Z63_MENU2_UNLOAD_SELF clears auto-start + queues demand unload to 0 B RAM. */
+    atomic_store(&g_fs.menu2.cat_state[2], Z63_CAT_RUNNING);
+    g_fs.menu2.sub_cat_idx = 2u;
+    if (!fx_z63_catalog_autostart_on(&g_fs, 2u)) return 40;
+    fx_z63_catalog_toggle_autostart(&g_state, 2u);
+    if (fx_z63_catalog_autostart_on(&g_fs, 2u)) return 41;
+    if (atomic_load(&g_fs.menu2.cat_state[2]) != Z63_CAT_RUNNING) return 42;
+    if (atomic_load(&g_state.demand_unload_mask) & (UINT64_C(1) << 2)) return 43;
+    if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)Z63_TEXT_SUB_AUTOSTART, &txt, &tbytes) || !tbytes) return 44;
+    if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)Z63_TEXT_SUB_UNLOAD, &txt, &tbytes) || !tbytes) return 45;
+    if (!fx_z63_lookup_text_lang(&g_state, 8, (int32_t)Z63_TEXT_SUB_TITLE, &txt, &tbytes) || !tbytes) return 46;
+    /* Re-enable auto-start, then trigger FX_Z63_MENU2_UNLOAD_SELF from owner=3 (slot 2). */
+    fx_z63_catalog_toggle_autostart(&g_state, 2u);
+    if (!fx_z63_catalog_autostart_on(&g_fs, 2u)) return 47;
+    FxPlatformOwner own2 = {.owner = 3u, .generation = 1u};
+    uint64_t cookie2 = 0;
+    FxServiceRequest uq = {0};
+    FxServiceReply ua = {0};
+    if (fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &own2, 200u, &cookie2, 0, 0) != FX_OK) return 48;
+    uq.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UNLOAD_SELF;
+    if (fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own2, 200u, &cookie2, &uq, &ua) != FX_OK) return 49;
+    if (fx_z63_catalog_autostart_on(&g_fs, 2u)) return 50;
+    if (atomic_load(&g_fs.menu2.cat_state[2]) != Z63_CAT_STOPPING) return 51;
+    if (!(atomic_load(&g_state.demand_unload_mask) & (UINT64_C(1) << 2))) return 52;
+    /* When static_gates == 0, FX_Z63_MENU2_UNLOAD_SELF returns FX_CAPABILITY cleanly. */
+    g_state.static_gates = 0u;
+    if (fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own2, 200u, &cookie2, &uq, &ua) != FX_CAPABILITY) return 53;
+    g_state.static_gates = 1u;
 
     free(pkg_buf);
     printf("CATALOG_ON_DEMAND_PASS\n");

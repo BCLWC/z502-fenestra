@@ -321,6 +321,8 @@
       "z63_plugin_catalog.c",
       "z63_core_svcs.c",
       "z63_menu_ui.c",
+      "z63_menu_vg.c",
+      "z63_menu_vg_call.S",
       "z63_menu_text.c",
       "z63_features.c"
     ],

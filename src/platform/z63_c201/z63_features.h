@@ -45,6 +45,8 @@
 #define Z63_ROW_LIST_NEXT   0x7ef1u
 #define Z63_ROW_LIST_BACK   0x7ef2u
 #define Z63_ROW_EMPTY       0x7ef3u
+#define Z63_ROW_SUB_AUTOSTART 0x7ef4u
+#define Z63_ROW_SUB_UNLOAD  0x7ef5u
 #define Z63_ROW_CATALOG_BASE 0x7f00u
 #define Z63_LIST_PAGE_ITEMS 10u
 
@@ -77,6 +79,9 @@
 #define Z63_TEXT_CATALOG_ENTRY (Z63_TEXT_BASE + 43u)
 #define Z63_TEXT_LUT_PAIR     (Z63_TEXT_BASE + 44u)
 #define Z63_TEXT_LUT_POWER    (Z63_TEXT_BASE + 45u)
+#define Z63_TEXT_SUB_AUTOSTART (Z63_TEXT_BASE + 46u)
+#define Z63_TEXT_SUB_UNLOAD   (Z63_TEXT_BASE + 47u)
+#define Z63_TEXT_SUB_TITLE    (Z63_TEXT_BASE + 48u)
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 64 * 6 = 384 IDs inside 64..447 */
 #define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
@@ -111,9 +116,10 @@ typedef struct {
     uint16_t title[2][FX_Z63_MENU2_TEXT_UTF16];
     uint16_t help[2][FX_Z63_MENU2_HELP_UTF16];
     uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
-    uint16_t text_buf[64];
     struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
     uint32_t list_total, list_selected;
+    /* Tail fields preserved across reset_slot() for lock-free GUI reads. */
+    uint16_t text_buf[64];
     uint16_t (*list_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
 } FxZ63Menu2Slot;
 
@@ -186,12 +192,16 @@ typedef struct {
     uint64_t gate_used;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     uint32_t own_title, own_parent; /* text of the SUBPAGE row that opened the own page, and the page it is on */
+    uint32_t sub_cat_idx; /* catalog index of active LIST/OWN subpage, or Z63_MENU2_SLOTS */
+    uint64_t sub_stay;
     _Atomic uint32_t dirty;
     /* A module changed something that may be on the screen. Only the menu task draws, see fx_z63_menu_repaint(). */
     _Atomic uint32_t redraw;
     _Atomic uintptr_t menu_task;
     _Atomic uint32_t catalog_count;
     uint8_t boot_bits[Z63_MENU2_SLOTS];
+    uint8_t slot_cat[Z63_MENU2_SLOTS];
+    uint8_t slot_primary[Z63_MENU2_SLOTS];
     _Atomic uint8_t cat_state[Z63_MENU2_SLOTS];
 } FxZ63Menu2State;
 
@@ -284,6 +294,12 @@ void fx_z63_menu2_unlock(FxZ63Menu2State *m);
 FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count,
                                  uint64_t *launch);
 void fx_z63_catalog_toggle(FxPortState *s, uint32_t idx, int allow_unload);
+void fx_z63_catalog_toggle_autostart(FxPortState *s, uint32_t idx);
+void fx_z63_catalog_unload_now(FxPortState *s, uint32_t idx, int clear_autostart);
+uint32_t fx_z63_sub_autostart_action(void *p);
+uint32_t fx_z63_sub_unload_action(void *p);
+int fx_z63_append_sub_controls(FxPortState *s, FxZ63FeatureState *fs, uint32_t owner,
+                               uint64_t stay, uint64_t back, FxNativeEntry *entries, uint32_t *n);
 void fx_z63_catalog_tick(FxPortState *s);
 FxResult fx_z63_menu_refresh(FxNativeMenu *out, const FxNativeMenuProfile *p,
                              uint32_t page, uint32_t title,
@@ -305,6 +321,23 @@ static inline uint32_t fx_z63_catalog_live_slot(const FxZ63FeatureState *fs, uin
         if (best == Z63_MENU2_SLOTS || sl->order < fs->menu2.slots[best].order) best = i;
     }
     return best;
+}
+
+static inline int fx_z63_catalog_autostart_on(const FxZ63FeatureState *fs, uint32_t cat_idx) {
+    if (!fs) return 0;
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (cat_idx >= cat_n) return 0;
+    uint64_t mask = atomic_load_explicit(&fs->gate.enabled_mask, memory_order_acquire);
+    return ((mask >> fs->menu2.boot_bits[cat_idx]) & 1u) != 0u;
+}
+
+static inline uint32_t fx_z63_menu2_resolve_idx(const FxZ63FeatureState *fs, uint32_t idx) {
+    uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+    if (idx < Z63_MENU2_SLOTS && idx >= cat_n && !fs->menu2.slots[idx].in_use &&
+        fs->menu2.slot_primary[idx] && fs->menu2.slot_cat[idx] >= 1u &&
+        fs->menu2.slot_cat[idx] <= cat_n)
+        return fs->menu2.slot_cat[idx] - 1u;
+    return idx;
 }
 
 /* --- z63_core_svcs.c --- */

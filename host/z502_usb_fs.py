@@ -24,9 +24,13 @@ FDBG_VERSION = 2
 FDBG_HEADER = struct.Struct('<4s7I')
 FDBG_STATUS_FMT = struct.Struct('<8I')
 FDBG_DIR_RECORD = struct.Struct('<48sQII')
+FDBG_CAVE_RECORD = struct.Struct('<QQIIQQIIIIII')
+CAVE_NAMES = ('cave_primary', 'cave_secondary', 'solid_rwdata_tail')
 
 OP_STATUS = 1
 OP_POOL_STAT = 2
+OP_CAVE_PROBE = 3
+OP_CAVE_STAT = 4
 OP_FS_LIST = 20
 OP_FS_READ_BEGIN = 21
 OP_FS_READ_CHUNK = 22
@@ -150,6 +154,52 @@ class FdbgClient:
                 'used_kib': round((h_bud - h_left) / 1024.0, 1) if h_bud >= h_left else 0.0,
                 'left_kib': round(h_left / 1024.0, 1),
             },
+        }
+
+    def cave_probe(self):
+        count, rec_bytes, data = self.call(OP_CAVE_PROBE)
+        if rec_bytes != FDBG_CAVE_RECORD.size or len(data) != count * FDBG_CAVE_RECORD.size:
+            raise ValueError('unexpected FDBG cave_probe payload size')
+        rows = []
+        for i in range(count):
+            (rx_va, rw_va, pages, flags, par_rx0, par_rw0,
+             mapped_rw, nz_pages, first_nz, last_nz, hash32, par_rww) = FDBG_CAVE_RECORD.unpack_from(
+                data, i * FDBG_CAVE_RECORD.size)
+            rows.append({
+                'name': CAVE_NAMES[i] if i < len(CAVE_NAMES) else f'region_{i}',
+                'rx_va': f'{rx_va:#x}' if rx_va else None,
+                'rw_va': f'{rw_va:#x}',
+                'total_pages': pages,
+                'total_kib': pages * 4,
+                'mapped_rw_pages': mapped_rw,
+                'rx_mapped_ok': bool(flags & 1),
+                'rx_end_mapped_ok': bool(flags & 2),
+                'rw_all_mapped_wb_rw': bool(flags & 4),
+                'rw_all_zero': bool(flags & 8),
+                'nonzero_pages': nz_pages,
+                'first_nz_off': None if first_nz == 0xffffffff else f'{first_nz:#x}',
+                'last_nz_off': None if last_nz == 0xffffffff else f'{last_nz:#x}',
+                'hash32': f'{hash32:08x}',
+                'par_rx_first': f'{par_rx0:#018x}',
+                'par_rw_first': f'{par_rw0:#018x}',
+                'par_rw_w_first': f'{par_rww:#010x}',
+            })
+        return {'regions': rows}
+
+    def cave_stat(self):
+        _, _, data = self.call(OP_CAVE_STAT)
+        if len(data) != FDBG_STATUS_FMT.size:
+            raise ValueError('unexpected FDBG cave_stat length')
+        ready, tot, free_b, lrg, used, peak, active, allocs = FDBG_STATUS_FMT.unpack(data)
+        return {
+            'ready': bool(ready),
+            'total_kib': round(tot / 1024.0, 1),
+            'free_kib': round(free_b / 1024.0, 1),
+            'largest_kib': round(lrg / 1024.0, 1),
+            'used_kib': round(used / 1024.0, 1),
+            'peak_used_kib': round(peak / 1024.0, 1),
+            'active_blocks': active,
+            'alloc_total': allocs,
         }
 
     def list_dir(self, subdir=''):
@@ -314,6 +364,7 @@ def run_cli(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
     sub.add_parser('status')
     sub.add_parser('pools')
+    sub.add_parser('probe-caves')
     p_ls = sub.add_parser('ls')
     p_ls.add_argument('subdir', nargs='?', default='')
     p_get = sub.add_parser('get')
@@ -349,7 +400,14 @@ def run_cli(argv=None):
             st['capabilities'] = hello['capabilities']
             print(json.dumps(st, indent=2))
         elif args.cmd == 'pools':
-            print(json.dumps(fdbg.pool_stat(), indent=2))
+            out = fdbg.pool_stat()
+            try:
+                out['cave_pool'] = fdbg.cave_stat()
+            except FdbgError:
+                pass
+            print(json.dumps(out, indent=2))
+        elif args.cmd == 'probe-caves':
+            print(json.dumps(fdbg.cave_probe(), indent=2))
         elif args.cmd == 'ls':
             print(json.dumps(fdbg.list_dir(args.subdir), indent=2))
         elif args.cmd == 'get':

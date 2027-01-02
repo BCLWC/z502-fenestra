@@ -2,6 +2,7 @@
  * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "z63_menu_vg.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 
@@ -169,7 +170,7 @@ static FxResult z63_startup_io_remove(void *context, uint32_t id) {
 }
 
 static int z63_on_state_init(FxPortState *s) {
-    FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
+    FxZ63FeatureState *fs = fx_port_alloc_ext((uint32_t)sizeof(*fs));
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
@@ -367,6 +368,7 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     fx_z502_fdbg_on_revoke(s);
     fx_z502_hot_abort(s);
 #endif
+    fx_z63_menu_vg_detach_all(fs);
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 }
@@ -407,6 +409,11 @@ void fx_z502_menu_mark_dirty(FxPortState *s) {
 }
 #endif
 
+static void z63_on_page_opened(FxPortState *s, FxNativePage *page) {
+    (void)s;
+    fx_z63_menu_vg_attach_page(page);
+}
+
 const FxPortFeatureHooks fx_z63_feature_hooks = {
     .on_state_init = z63_on_state_init,
     .on_state_free = z63_on_state_free,
@@ -414,6 +421,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .override_core_menu = fx_z63_override_core_menu,
     .lookup_page = fx_z63_lookup_page,
     .row_value = fx_z63_row_value,
+    .on_page_opened = z63_on_page_opened,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
     .install_switches = fx_z63_install_switches,

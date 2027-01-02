@@ -8,6 +8,7 @@
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "../../common/port_card_dma.h"
+#include "../../common/port_cave_pool.h"
 #include "port_state.h"
 #include "fenestra_port_card_shim.h"
 #else
@@ -43,6 +44,8 @@ static int dev_writable(uint64_t at, uint64_t bytes) { return fw_writable(at, by
 static void dev_flush(uint64_t at, uint64_t bytes) { fw_flush(at, bytes); }
 static void *dev_alloc(uint32_t bytes)
 {
+    void *cp = fx_port_cave_alloc(bytes);
+    if (cp) return cp;
     static const uint32_t k_res[2] = { 0x200000u, 0x80000u };
     for (uint32_t pool = 0u; pool < 2u; ++pool) {
         const uint32_t largest = ((FxAfmHeapStat)(uintptr_t)Z502_AFM_HEAP_LARGEST_FN)(pool);
@@ -52,7 +55,10 @@ static void *dev_alloc(uint32_t bytes)
     }
     return 0;
 }
-static void dev_free(void *p) { ((FxAfmHeapFree)(uintptr_t)Z502_AFM_HEAP_FREE_FN)(p); }
+static void dev_free(void *p)
+{
+    if (p && !fx_port_cave_free(p)) ((FxAfmHeapFree)(uintptr_t)Z502_AFM_HEAP_FREE_FN)(p);
+}
 static int32_t dev_open(const char *path, uint32_t flags, uint32_t attr) { return fx_port_card_open(path, flags, attr); }
 static uint32_t dev_read(int32_t fd, void *dst, uint32_t bytes, uint32_t *done)
 {

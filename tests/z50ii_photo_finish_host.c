@@ -28,8 +28,10 @@ void fx_z502_lens_info_tick(void) {}
 void fx_z63_display_scene_stop_all(void) {}
 int fx_z63_port_master_on(void) { return 1; }
 void fx_z502_photo_finished(uint64_t, uint32_t, uint32_t, uint64_t, uint64_t);
+void fx_z502_photo_finish_encoded(uint32_t, uint64_t, const void *);
 
 enum { CTX = 0x10000, TAIL = 0x20000, MAIN = 0x30000, STATUS = 0x40000,
+       PREVIEW_DESC = 0x50000, PARAMS_ADDR = 0x60000,
        W = 320, H = 240, LEFT = 6, TOP = 3, YS = 336, CS = 352, STORED_H = 248 };
 typedef struct {
     uint32_t format, layout;
@@ -39,13 +41,13 @@ typedef struct {
 
 static const Source valid = {1, 0, YS, CS, 330, STORED_H, W, H, LEFT, TOP,
                              UINT64_C(0x850000000), UINT64_C(0x851000000)};
-static Source src;
-static uint64_t main_ptr = MAIN, stat_ptr = STATUS, desc = MAIN + 0x30, blocked, uncached;
-static uint32_t branch = Z502_PHOTO_BEFORE, drive, mode, posture, rtc_sec;
+static Source src, prev_src;
+static uint64_t main_ptr = MAIN, stat_ptr = STATUS, desc = MAIN + 0x30, prev_desc = PREVIEW_DESC, blocked, uncached;
+static uint32_t branch = Z502_PHOTO_BEFORE, drive, mode, posture, rtc_sec, expected_step;
 static uint64_t rtc_active;
 static int16_t rtc_tz;
 static uint8_t done, known = 1, rtc_dst;
-static uint8_t y[YS * STORED_H], c[CS * STORED_H], my_y[2 * W], my_c[2 * W];
+static uint8_t y[YS * STORED_H], c[CS * STORED_H], prev_y[YS * STORED_H], prev_c[CS * STORED_H], my_y[2 * W], my_c[2 * W];
 static uint32_t reads, maps, syncs, waits, rights[2];
 static uint64_t ms = 10000;
 uint64_t fx_test_ticks(void) { return ms * 24000u; }
@@ -68,6 +70,8 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes)
     VIEW(STATUS + 0x18, done);
     VIEW(TAIL - 0x18, desc);
     VIEW(MAIN + 0x30, src);
+    VIEW(PARAMS_ADDR + 8, prev_desc);
+    VIEW(PREVIEW_DESC, prev_src);
 #undef VIEW
     return NULL;
 }
@@ -75,17 +79,23 @@ uint8_t *fx_test_cached(uint64_t dma, uint64_t bytes)
 {
     ++maps;
     if (dma == uncached) return NULL;
-    if (dma == src.y && bytes == sizeof y) return y;
-    if (dma == src.c && bytes == sizeof c) return c;
+    if (dma == src.y && (bytes == sizeof y || bytes == (uint64_t)YS * (TOP + H))) return y;
+    if (dma == src.c && (bytes == sizeof c || bytes == (uint64_t)CS * (TOP + H))) return c;
+    if (dma == prev_src.y && bytes == (uint64_t)prev_src.ys * (prev_src.top + prev_src.height)) return prev_y;
+    if (dma == prev_src.c && bytes == (uint64_t)prev_src.cs * (prev_src.top + prev_src.height)) return prev_c;
     return NULL;
 }
 void fx_test_sync(void *memory, uint64_t bytes)
 {
     /* The flushed span starts at the crop, not at the start of the allocation. */
+    const uint8_t *ey = expected_step ? prev_y + prev_src.top * prev_src.ys + prev_src.left : y + TOP * YS + LEFT;
+    const uint8_t *ec = expected_step ? prev_c + prev_src.top * prev_src.cs + prev_src.left : c + TOP * CS + LEFT;
+    const uint64_t eyn = expected_step ? (uint64_t)prev_src.ys * (prev_src.height - 1u) + prev_src.width : YS * (H - 1) + W;
+    const uint64_t ecn = expected_step ? (uint64_t)prev_src.cs * (prev_src.height - 1u) + prev_src.width : CS * (H - 1) + W;
     if (syncs++ & 1u) {
-        assert(memory == c + TOP * CS + LEFT && bytes == CS * (H - 1) + W);
+        assert(memory == ec && bytes == ecn);
     } else {
-        assert(memory == y + TOP * YS + LEFT && bytes == YS * (H - 1) + W);
+        assert(memory == ey && bytes == eyn);
     }
 }
 
@@ -135,7 +145,7 @@ static FxPhotoPicture take(uint32_t id)
     FxPhotoPicture pic;
     assert(POLL(id) == FX_OK && reply.bytes == sizeof pic);
     memcpy(&pic, reply.data, sizeof pic);
-    assert(pic.sequence && !pic.step && !pic.format);
+    assert(pic.sequence && pic.step == expected_step && !pic.format);
     assert(!(pic.reserved[0] | pic.reserved[1] | pic.reserved[2]));
     return pic;
 }
@@ -392,6 +402,38 @@ static void time_checks(void)
     rtc_active = 0u; rtc_sec = 0u; rtc_tz = 0; rtc_dst = 0u;
 }
 
+static void preview_checks(void)
+{
+    /* Main photo records (main, src.y); lut_preview sharing the same Y buffer is skipped without double-FX. */
+    src = valid;
+    expected_step = 0u;
+    run(OBSERVE);
+    prev_src = valid;
+    reset_counts();
+    ms -= 900; /* stay within TWICE_LIFE_MS (5000 ms) of main */
+    expected_step = 2u;
+    fx_z502_photo_finish_encoded(2u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+    assert(!waits && !syncs && maps == 2 && POLL(FILM) == FX_EMPTY);
+
+    /* Distinct lut_preview / lut_medium / lut_small DMA buffers (including outside EXT/BUFFER) are processed. */
+    prev_src = (Source){1, 0, YS, CS, 330, STORED_H, W, H, LEFT, TOP,
+                        UINT64_C(0x810000000), UINT64_C(0x811000000)};
+    for (uint32_t path = 2u; path <= 4u; ++path) {
+        reset_counts();
+        action = OBSERVE;
+        expected_step = path;
+        fx_z502_photo_finish_encoded(path, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+        assert(maps == 2 && waits == 1 && syncs == 2);
+    }
+
+    /* High-speed burst skips previews silently without clobbering refused reports. */
+    drive = 1u; mode = 6u;
+    reset_counts();
+    fx_z502_photo_finish_encoded(3u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+    assert(!waits && !maps && !syncs && POLL(FILM) == FX_EMPTY);
+    drive = 0u; mode = 0u; expected_step = 0u;
+}
+
 int main(void)
 {
     src = valid;
@@ -408,6 +450,7 @@ int main(void)
     time_checks();
     metadata_checks();
     lease_checks();
+    preview_checks();
     assert(invoke(FILM, FX_RESOURCE_CALL, FX_PHOTO_UNREGISTER, NULL, 0) == FX_OK);
     assert(!fx_photo_finish_wanted() && POLL(FILM) == FX_STATE);
     assert(LINK(FILM, DETACH) == FX_OK && POLL(FILM) == FX_STALE);

@@ -185,6 +185,10 @@ static uint64_t logged(uint32_t engine, void *params, uint32_t path, int has)
     return r;
 }
 
+#ifdef FX_Z502_PHOTO_FINISH
+void fx_z502_photo_finish_encoded(uint32_t path, uint64_t ctx, const void *params);
+#endif
+
 /* The picture is encoded in any case. A photo that has its colours from the hardware never gets the table too. The two
  * places for smaller pictures have the photo in another register than the rest. */
 __attribute__((used)) uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t x19, uint64_t x21);
@@ -196,6 +200,10 @@ uint64_t fx_z502_color_lut_encode_photo(uint32_t engine, void *params, uint64_t 
     atomic_fetch_add(&photos, 1u);
     if (path == COLOR_LUT_PATH_MAIN || path == COLOR_LUT_PATH_MAIN_ALT) atomic_fetch_add(&made, 1u);
     fx_z502_boot_report_photo(PHOTO_IN);
+#ifdef FX_Z502_PHOTO_FINISH
+    if (path == COLOR_LUT_PATH_PREVIEW || path == COLOR_LUT_PATH_MEDIUM || path == COLOR_LUT_PATH_SMALL)
+        fx_z502_photo_finish_encoded(path, photo, params);
+#endif
     if (!log && !has && fx_color_lut_wanted()) (void)coloured(picture(params));
     const uint64_t r = log ? logged(engine, params, path, has) : encode(engine, params);
     const uint32_t done = clock_ms();

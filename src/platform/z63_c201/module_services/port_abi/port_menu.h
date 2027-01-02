@@ -66,7 +66,8 @@ enum {
     FX_Z63_MENU2_PLACE_INFO = 3u,
     FX_Z63_MENU2_EVENT = 4u,
     FX_Z63_MENU2_LIST_SET = 5u,
-    FX_Z63_MENU2_LIST_CLEAR = 6u
+    FX_Z63_MENU2_LIST_CLEAR = 6u,
+    FX_Z63_MENU2_UNLOAD_SELF = 7u
 };
 typedef struct {
     uint32_t handle, total, offset, count, selected, reserved;

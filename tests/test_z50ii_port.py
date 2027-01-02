@@ -93,7 +93,7 @@ class Z50IIPortContractTests(unittest.TestCase):
     def test_z50ii_port_sources_clean_and_thin(self) -> None:
         z50_dir = ROOT / 'src' / 'platform' / 'z50ii_c103'
         files = sorted(p for p in z50_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 26)
+        self.assertEqual(len(files), 28)
         banned = ('FZ9W', 'FZ9S', 'C 5.32', 'C5.32', 'C 2.01', 'C2.01', '0x880000000')
         for p in files:
             text = p.read_text(encoding='utf-8')
@@ -1472,6 +1472,14 @@ class Z50IIPortContractTests(unittest.TestCase):
         m_busy = re.search(r'FX_Z502_HOT_RES_BUSY_STATE.*?:\s*u"([^"]+)"\s*\)', menu_txt, re.S)
         self.assertIsNotNone(m_busy)
         check_text('z63_menu_text.c:HOT_RES_BUSY_STATE', m_busy.group(1), errors)
+        for tag in ('Z63_TEXT_SUB_AUTOSTART', 'Z63_TEXT_SUB_UNLOAD'):
+            m_sub = re.search(rf'{tag}.*?\n(.*?)\n\s*\}}', menu_txt, re.S)
+            self.assertIsNotNone(m_sub, tag)
+            for s_zh in re.findall(r':\s*u"([^"]+)"', m_sub.group(1)):
+                check_text(f'z63_menu_text.c:{tag}', s_zh, errors)
+        for s_zh in ('自启', '本次', '* 已关闭 (已释放内存)'):
+            self.assertIn(f'u"{s_zh}"', menu_txt)
+            check_text('z63_menu_text.c:subpage', s_zh, errors)
 
         plug_root = ROOT.parent / 'z502-plugins'
         if plug_root.is_dir():

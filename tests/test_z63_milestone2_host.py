@@ -70,6 +70,7 @@ void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) {
     ++g_refreshed;
 }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
+void fx_z63_catalog_unload_now(FxPortState *s, uint32_t idx, int clear_autostart) { (void)s; (void)idx; (void)clear_autostart; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
 
@@ -1037,6 +1038,9 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t i, int *h)
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *p, uint32_t r, int *e, int *h) { (void)s;(void)p;(void)r;(void)e;(void)h; return 0u; }
 FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *r, uint32_t c, uint64_t *l) { (void)s;(void)r;(void)c;(void)l; return FX_OK; }
 void fx_z63_catalog_tick(FxPortState *s) { (void)s; }
+void fx_z63_menu_vg_attach_page(FxNativePage *page) { (void)page; }
+void fx_z63_menu_vg_detach_current(void) {}
+void fx_z63_menu_vg_detach_all(FxZ63FeatureState *fs) { (void)fs; }
 
 int main(void) {
     g_base_bindings[0].name = "camera.dummy";

@@ -237,11 +237,27 @@ static void v_pool_stat(void *ctx, uint32_t out[8]) {
     out[4] = 1048576u; out[5] = 786432u;
     out[6] = 11u << 20; out[7] = 4u << 20;
 }
+static uint32_t v_cave_probe(void *ctx, uint8_t *out, uint32_t out_cap, uint32_t *out_count) {
+    (void)ctx;
+    uint32_t need = 3u * FX_Z502_FDBG_CAVE_RECORD;
+    if (out_cap < need) return 0u;
+    memset(out, 0, need);
+    put32(out + 16, 819u); put32(out + 20, 0xfu);
+    put32(out + 64 + 16, 910u); put32(out + 64 + 20, 0xfu);
+    put32(out + 128 + 16, 6912u); put32(out + 128 + 20, 0u);
+    *out_count = 3u;
+    return need;
+}
+static void v_cave_stat(void *ctx, uint32_t out[8]) {
+    (void)ctx;
+    out[0] = 1u; out[1] = 3604480u; out[2] = 3500000u; out[3] = 3499936u;
+    out[4] = 104480u; out[5] = 200000u; out[6] = 2u; out[7] = 5u;
+}
 static Z502FdbgIO make_io(void) {
     return (Z502FdbgIO){
         v_open, v_read, v_write, v_close, v_unlink, v_rename,
         v_dir_open, v_dir_next, v_dir_close, v_drive, v_dev, v_mounted, v_limit,
-        v_hot_req, v_hot_stat, 0, v_mkdir, v_pool_stat
+        v_hot_req, v_hot_stat, 0, v_mkdir, v_pool_stat, v_cave_probe, v_cave_stat
     };
 }
 
@@ -456,6 +472,13 @@ int main(void) {
     /* POOL_STAT returns Pool 0 + Pool 1 watermarks and session_heap_left. */
     assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_POOL_STAT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
     assert(pn == 32u && get32(out + 32) == 6000000u && get32(out + 40) == 3000000u && get32(out + 52) == 786432u);
+
+    /* CAVE_PROBE returns read-only MMU/memory probe records (rejects non-zero args). */
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_CAVE_PROBE, 1, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_ERR_ARGUMENT);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_CAVE_PROBE, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(a0 == 3u && a1 == FX_Z502_FDBG_CAVE_RECORD && pn == 192u && get32(out + 32 + 16) == 819u && get32(out + 32 + 64 + 16) == 910u);
+    assert(send_cmd(&st, &io, &v, FX_Z502_FDBG_CAVE_STAT, 0, 0, 0, 0, out, sizeof(out), &a0, &a1, &pn) == FX_Z502_FDBG_OK);
+    assert(pn == 32u && get32(out + 32) == 1u && get32(out + 36) == 3604480u);
 
     puts("z50ii_fdbg_host PASS");
     return 0;

@@ -88,6 +88,15 @@ void *fx_port_allocate(uint32_t bytes);
 void *fx_port_allocate_session(FxPortState *s, uint32_t bytes);
 void fx_port_release(void *memory);
 void fx_port_release_session(FxPortState *s, void *memory, uint32_t bytes);
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+extern void *fx_port_cave_alloc(uint32_t bytes);
+static inline void *fx_port_alloc_ext(uint32_t bytes) {
+    void *p = fx_port_cave_alloc(bytes);
+    return p ? p : fx_port_allocate(bytes);
+}
+#else
+static inline void *fx_port_alloc_ext(uint32_t bytes) { return fx_port_allocate(bytes); }
+#endif
 void *fx_port_map_allocate(void *context, uint32_t bytes);
 void fx_port_map_release(void *context, void *memory);
 uint32_t fx_port_noop(void *p);

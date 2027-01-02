@@ -27,6 +27,7 @@ typedef struct FxPortFeatureHooks {
     int (*lookup_text)(FxPortState *s, int32_t id, const uint16_t **text, uint32_t *bytes);
     uint32_t (*row_value)(FxPortState *s, const FxNativePage *page, uint32_t row_id,
                           int *enabled, int *handled);
+    void (*on_page_opened)(FxPortState *s, FxNativePage *page);
     void (*on_page_closed)(FxPortState *s, FxNativePage *page);
     void (*on_modules_started)(FxPortState *s);
     void (*on_shutdown_stop)(FxPortState *s);

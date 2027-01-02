@@ -89,6 +89,8 @@ static FxNativePage *g_opened_last;
 static uint32_t sentinel_action(void *p) { (void)p; return 1u; }
 
 FxPortState *fx_port_state(void) { return &g_port; }
+void fx_z63_menu_vg_attach_page(FxNativePage *page) { (void)page; }
+void fx_z63_menu_vg_detach_page(FxNativePage *page) { (void)page; }
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }

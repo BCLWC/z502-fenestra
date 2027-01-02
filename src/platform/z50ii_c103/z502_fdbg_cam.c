@@ -6,7 +6,9 @@
 #include "fenestra_memory.h"
 #include "../common/port_state.h"
 #include "../common/port_card_dma.h"
+#include "../common/port_cave_pool.h"
 #include "card_port_generated_data.h"
+#include "z50ii_caves.h"
 
 extern Z502FdbgState *fx_z502_fdbg_state(FxPortState *s);
 extern int fx_z502_dev_mode_on(FxPortState *s);
@@ -125,13 +127,102 @@ static void cam_pool_stat(void *ctx, uint32_t out[8]) {
     out[6] = 11u << 20;
     out[7] = 4u << 20;
 }
+static void cam_put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static void cam_put64(uint8_t *p, uint64_t v) {
+    cam_put32(p, (uint32_t)v); cam_put32(p + 4u, (uint32_t)(v >> 32));
+}
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+static uint64_t cam_at_s1e1r(uint64_t va) {
+    uint64_t par = 1u, daif = 0u;
+    __asm__ volatile("mrs %1, daif; msr daifset, #3; at s1e1r, %2; isb; mrs %0, par_el1; msr daif, %1"
+                     : "=&r"(par), "=&r"(daif) : "r"(va) : "memory");
+    return par;
+}
+static uint64_t cam_at_s1e1w(uint64_t va) {
+    uint64_t par = 1u, daif = 0u;
+    __asm__ volatile("mrs %1, daif; msr daifset, #3; at s1e1w, %2; isb; mrs %0, par_el1; msr daif, %1"
+                     : "=&r"(par), "=&r"(daif) : "r"(va) : "memory");
+    return par;
+}
+static void cam_probe_one_cave(const Z50iiCaveDesc *d, uint8_t *rec) {
+    uint64_t par_rx0 = d->rx_va ? cam_at_s1e1r(d->rx_va) : 1u;
+    uint64_t par_rx1 = d->rx_va ? cam_at_s1e1r(d->rx_va + ((uint64_t)d->pages - 1u) * Z50II_CAVE_PAGE_BYTES) : 1u;
+    uint64_t par_rw0 = cam_at_s1e1r(d->rw_va);
+    uint64_t par_rww = cam_at_s1e1w(d->rw_va);
+    uint32_t flags = 0u, mapped_rw = 0u, nz_pages = 0u;
+    uint32_t first_nz = UINT32_MAX, last_nz = UINT32_MAX, hash = 2166136261u;
+    if (d->rx_va && !(par_rx0 & 1u) && (par_rx0 & Z50II_CAVE_PA_MASK) == d->rw_va) flags |= 1u;
+    if (d->rx_va && !(par_rx1 & 1u) &&
+        (par_rx1 & Z50II_CAVE_PA_MASK) == d->rw_va + ((uint64_t)d->pages - 1u) * Z50II_CAVE_PAGE_BYTES) flags |= 2u;
+    for (uint32_t pg = 0u; pg < d->pages; ++pg) {
+        uint64_t va = d->rw_va + (uint64_t)pg * Z50II_CAVE_PAGE_BYTES;
+        uint64_t pr = cam_at_s1e1r(va), pw = cam_at_s1e1w(va);
+        if ((pr & 1u) || (pw & 1u)) continue;
+        if ((uint32_t)(pr >> 56) != Z50II_CAVE_MAIR_WB || (pr & Z50II_CAVE_PA_MASK) != va) continue;
+        ++mapped_rw;
+        const volatile uint64_t *p = (const volatile uint64_t *)(uintptr_t)va;
+        uint32_t page_nz = 0u;
+        for (uint32_t w = 0u; w < (Z50II_CAVE_PAGE_BYTES / 8u); ++w) {
+            uint64_t v = p[w];
+            hash ^= (uint32_t)v; hash *= 16777619u;
+            hash ^= (uint32_t)(v >> 32); hash *= 16777619u;
+            if (v != 0u) {
+                uint32_t off = pg * (uint32_t)Z50II_CAVE_PAGE_BYTES + w * 8u;
+                if (first_nz == UINT32_MAX) first_nz = off;
+                last_nz = off;
+                page_nz = 1u;
+            }
+        }
+        nz_pages += page_nz;
+    }
+    if (mapped_rw == d->pages) flags |= 4u;
+    if (mapped_rw == d->pages && nz_pages == 0u) flags |= 8u;
+    cam_put64(rec + 0u, d->rx_va); cam_put64(rec + 8u, d->rw_va);
+    cam_put32(rec + 16u, d->pages); cam_put32(rec + 20u, flags);
+    cam_put64(rec + 24u, par_rx0); cam_put64(rec + 32u, par_rw0);
+    cam_put32(rec + 40u, mapped_rw); cam_put32(rec + 44u, nz_pages);
+    cam_put32(rec + 48u, first_nz); cam_put32(rec + 52u, last_nz);
+    cam_put32(rec + 56u, hash); cam_put32(rec + 60u, (uint32_t)par_rww);
+}
+#endif
+static uint32_t cam_cave_probe(void *ctx, uint8_t *out, uint32_t out_cap, uint32_t *out_count) {
+    (void)ctx;
+    uint32_t need = Z50II_CAVE_COUNT * FX_Z502_FDBG_CAVE_RECORD;
+    if (!out || !out_count || out_cap < need) return 0u;
+    memset(out, 0, need);
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    static const Z50iiCaveDesc descs[Z50II_CAVE_COUNT] = Z50II_CAVE_DESCS;
+    for (uint32_t i = 0u; i < Z50II_CAVE_COUNT; ++i)
+        cam_probe_one_cave(&descs[i], out + i * FX_Z502_FDBG_CAVE_RECORD);
+#endif
+    *out_count = Z50II_CAVE_COUNT;
+    return need;
+}
+static void cam_cave_stat(void *ctx, uint32_t out[8]) {
+    (void)ctx;
+    FxPortCaveStat st;
+    fx_port_cave_stat(&st);
+    out[0] = st.ready; out[1] = st.total_bytes; out[2] = st.free_bytes; out[3] = st.largest_bytes;
+    out[4] = st.used_bytes; out[5] = st.peak_used; out[6] = st.active_blocks; out[7] = st.alloc_total;
+}
 static void cam_fill_io(Z502FdbgIO *io) {
     *io = (Z502FdbgIO){
         cam_open, cam_read, cam_write, cam_close, cam_unlink, cam_rename,
         cam_dir_open, cam_dir_next, cam_dir_close, cam_drive, cam_dev_mode,
         cam_mounted, cam_payload_limit, cam_hot_req, cam_hot_stat, cam_hot_lst,
-        cam_mkdir, cam_pool_stat,
+        cam_mkdir, cam_pool_stat, cam_cave_probe, cam_cave_stat,
     };
+}
+
+static void *fdbg_alloc_buf(uint32_t n) {
+    void *p = fx_port_cave_alloc(n);
+    return p ? p : fx_port_allocate(n);
+}
+static void fdbg_free_buf(void *p) {
+    if (p && !fx_port_cave_free(p)) fx_port_release(p);
 }
 
 void fx_z502_fdbg_maybe_attach_buffers(FxPortState *s) {
@@ -140,20 +231,18 @@ void fx_z502_fdbg_maybe_attach_buffers(FxPortState *s) {
     FxPtp *ptp = fx_port_core_ptp(s);
     if (!ptp) return;
     uint32_t fl = FX_PTP_HEADER + FX_Z502_PTP_EXT_PAYLOAD;
-    uint8_t *req = fx_port_allocate(fl);
-    uint8_t *res = fx_port_allocate(fl);
-    uint8_t *cmp = fx_port_allocate(fl);
+    uint8_t *req = fdbg_alloc_buf(fl);
+    uint8_t *res = fdbg_alloc_buf(fl);
+    uint8_t *cmp = fdbg_alloc_buf(fl);
     if (!req || !res || !cmp) {
-        if (req) fx_port_release(req);
-        if (res) fx_port_release(res);
-        if (cmp) fx_port_release(cmp);
+        fdbg_free_buf(req); fdbg_free_buf(res); fdbg_free_buf(cmp);
         fdbg->ext_oom = 1u;
         return;
     }
     if (fx_ptp_attach_buffers(ptp, req, res, cmp, FX_Z502_PTP_EXT_PAYLOAD) == FX_PTP_OK) {
         fdbg->ext_attached = 1u;
     } else {
-        fx_port_release(req); fx_port_release(res); fx_port_release(cmp);
+        fdbg_free_buf(req); fdbg_free_buf(res); fdbg_free_buf(cmp);
     }
 }
 

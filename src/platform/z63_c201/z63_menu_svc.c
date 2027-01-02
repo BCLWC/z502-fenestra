@@ -27,15 +27,13 @@ static int place_ok(uint32_t place) {
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
 }
 
-/* The GUI task looks labels up without the lock and draws from the pointer it got, so a slot keeps its label buffer
- * when its module goes away. fx_z63_menu_svc_free() releases it after the menu is uninstalled. */
+/* The GUI task looks labels up without the lock and draws from the pointer it got, so a slot keeps text_buf and
+ * list_labels intact across reset_slot(). fx_z63_menu_svc_free() releases list_labels after the menu is uninstalled. */
 static void reset_slot(FxZ63Menu2Slot *sl) {
-    uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16] = sl->list_labels;
     sl->in_use = 0u;
     sl->list_total = 0u;
     atomic_thread_fence(memory_order_release);
-    memset(sl, 0, sizeof(*sl));
-    sl->list_labels = labels;
+    memset(sl, 0, offsetof(FxZ63Menu2Slot, text_buf));
 }
 
 static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
@@ -174,6 +172,21 @@ uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code) {
     return found;
 }
 
+static int pick_m2_slot(const FxZ63FeatureState *fs, uint32_t cat_n,
+                        uint32_t owner_id, int is_cat_row, int has_other) {
+    if (is_cat_row && !has_other && cat_n + (owner_id - 1u) < Z63_MENU2_SLOTS &&
+        !fs->menu2.slots[cat_n + (owner_id - 1u)].in_use)
+        return (int)(cat_n + (owner_id - 1u));
+    uint32_t sec_start = (cat_n * 2u < Z63_MENU2_SLOTS) ? (cat_n * 2u) : cat_n;
+    for (uint32_t i = sec_start; i < Z63_MENU2_SLOTS; ++i)
+        if (!fs->menu2.slots[i].in_use) return (int)i;
+    for (uint32_t i = cat_n; i < sec_start; ++i)
+        if (!fs->menu2.slots[i].in_use && !fs->menu2.slot_primary[i]) return (int)i;
+    for (uint32_t i = cat_n; i < sec_start; ++i)
+        if (!fs->menu2.slots[i].in_use) return (int)i;
+    return -1;
+}
+
 static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, uint64_t token,
                                const FxServiceRequest *q, FxServiceReply *a) {
     if (q->bytes != sizeof(FxZ63Menu2Row)) return FX_ARGUMENT;
@@ -189,22 +202,32 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     uint32_t cat_code = fx_z63_gate_lookup_code(fs, row.id);
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
     uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
-    int idx = -1;
+    uint32_t owner_id = owner ? owner->owner : 0u;
+    int is_cat_row = (row.visible && row.place != FX_Z63_MENU_PLACE_OWN_PAGE && owner_id && owner_id <= cat_n);
+    int has_other = 0;
     for (uint32_t i = cat_n; i < Z63_MENU2_SLOTS; ++i) {
-        if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, row.id)) {
+        if (!fs->menu2.slots[i].in_use) continue;
+        if (id_eq(fs->menu2.slots[i].id, row.id)) {
             menu2_unlock(&fs->menu2);
             return FX_STATE;
         }
-        if (idx < 0 && !fs->menu2.slots[i].in_use) idx = (int)i;
+        if (is_cat_row && fs->menu2.slots[i].owner == owner_id &&
+            fs->menu2.slots[i].place != FX_Z63_MENU_PLACE_OWN_PAGE)
+            has_other = 1;
     }
+    /* Reserve stable 1:1 primary live slot (cat_n + ci) so unloading Plugin A and loading
+     * Plugin B can never hijack Plugin A's row on an open category page. */
+    int idx = pick_m2_slot(fs, cat_n, owner_id, is_cat_row, has_other);
     if (idx < 0) {
         menu2_unlock(&fs->menu2);
         return FX_BUDGET;
     }
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+    fs->menu2.slot_cat[idx] = 0u;
+    fs->menu2.slot_primary[idx] = 0u;
     reset_slot(sl);
     if (sl->list_labels) memset(sl->list_labels, 0, Z63_MENU2_LABEL_BYTES);
-    sl->owner = owner ? owner->owner : 0u;
+    sl->owner = owner_id;
     sl->generation = owner ? owner->generation : 0u;
     sl->token = token;
     sl->place = row.place;
@@ -224,8 +247,10 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->title[0][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->title[1][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->in_use = 1u;
-    if (sl->visible && sl->place != FX_Z63_MENU_PLACE_OWN_PAGE && sl->owner && sl->owner <= cat_n) {
-        uint32_t ci = sl->owner - 1u;
+    if (is_cat_row) {
+        uint32_t ci = owner_id - 1u;
+        fs->menu2.slot_cat[idx] = (uint8_t)(ci + 1u);
+        fs->menu2.slot_primary[idx] = has_other ? 0u : 1u;
         fs->menu2.slots[ci].visible = 0u;
         fs->menu2.slots[ci].value = 1u;
         atomic_store_explicit(&fs->menu2.cat_state[ci], Z63_CAT_RUNNING, memory_order_release);
@@ -298,7 +323,7 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
         return FX_OK;
     }
     if (!sl->list_labels) {
-        sl->list_labels = fx_port_allocate(Z63_MENU2_LABEL_BYTES);
+        sl->list_labels = fx_port_alloc_ext(Z63_MENU2_LABEL_BYTES);
         if (!sl->list_labels) {
             menu2_unlock(&fs->menu2);
             return FX_BUDGET;
@@ -324,7 +349,6 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
 static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwner *owner,
                            uint64_t token, uint32_t sub, const FxServiceRequest *q,
                            FxServiceReply *a) {
-    (void)s;
     if (sub == FX_Z63_MENU2_REGISTER) return menu2_register(fs, owner, token, q, a);
     if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(fs, token, q);
     if (sub == FX_Z63_MENU2_UNREGISTER && q->bytes == 8u) {
@@ -382,6 +406,13 @@ static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwne
         sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
         atomic_thread_fence(memory_order_release);
         menu2_unlock(&fs->menu2);
+        return FX_OK;
+    }
+    if (sub == FX_Z63_MENU2_UNLOAD_SELF && q->bytes == 0u) {
+        uint32_t cat_n = atomic_load_explicit(&fs->menu2.catalog_count, memory_order_acquire);
+        if (!s->static_gates || !owner || !owner->owner || owner->owner > cat_n)
+            return FX_CAPABILITY;
+        fx_z63_catalog_unload_now(s, owner->owner - 1u, 1);
         return FX_OK;
     }
     return FX_ARGUMENT;

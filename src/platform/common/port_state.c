@@ -1,4 +1,5 @@
 #include "port_state.h"
+#include "port_cave_pool.h"
 #include "fenestra_memory.h"
 #include "fenestra_nvm_guard.h"
 #ifdef FX_CARD_PORT_INPUTS
@@ -23,11 +24,13 @@ FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     return root ? (FxNativePage *)(root + (id & 65535u) * sizeof(FxNativePage)) : 0;
 }
 
-void *fx_port_allocate(uint32_t bytes) {
-    return FX_PORT_FN(FX_PORT_HEAP_ALLOCATE, void *(*)(uint32_t, uint32_t))(bytes, 0u);
-}
+__attribute__((weak)) void *fx_port_cave_alloc(uint32_t bytes) { (void)bytes; return 0; }
+__attribute__((weak)) int fx_port_cave_free(void *ptr) { (void)ptr; return 0; }
+__attribute__((weak)) void fx_port_cave_stat(FxPortCaveStat *out) { if (out) memset(out, 0, sizeof(*out)); }
 
+void *fx_port_allocate(uint32_t bytes) { return FX_PORT_FN(FX_PORT_HEAP_ALLOCATE, void *(*)(uint32_t, uint32_t))(bytes, 0u); }
 void fx_port_release(void *memory) {
+    if (memory && fx_port_cave_free(memory)) return;
     FX_PORT_FN(FX_PORT_HEAP_RELEASE, void (*)(void *))(memory);
 }
 

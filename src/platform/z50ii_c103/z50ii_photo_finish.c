@@ -119,7 +119,7 @@ static uint32_t posture(void)
            value : FX_PHOTO_POSTURE_UNKNOWN;
 }
 
-static uint32_t picture(FxPhotoFound *f, const Descriptor *d)
+static uint32_t picture(FxPhotoFound *f, const Descriptor *d, int strict_window)
 {
     f->picture.width = d->width;
     f->picture.height = d->height;
@@ -131,9 +131,13 @@ static uint32_t picture(FxPhotoFound *f, const Descriptor *d)
         d->stored_width > 8192u || d->stored_height > 4608u ||
         d->y_stride < d->stored_width || d->c_stride < d->stored_width ||
         d->y_stride > 16384u || d->c_stride > 16384u) return FX_PHOTO_SIZE;
-    const uint64_t yn = (uint64_t)d->y_stride * d->stored_height;
-    const uint64_t cn = (uint64_t)d->c_stride * d->stored_height;
-    if (!plane(d->y, yn) || !plane(d->c, cn) || (d->y < d->c + cn && d->c < d->y + yn))
+    const uint64_t rows = strict_window ? (uint64_t)d->stored_height : (uint64_t)d->top + d->height;
+    const uint64_t yn = (uint64_t)d->y_stride * rows;
+    const uint64_t cn = (uint64_t)d->c_stride * rows;
+    const int ok_mem = strict_window
+        ? (plane(d->y, yn) && plane(d->c, cn))
+        : (d->y && d->c && !((d->y | d->c) & 15u) && d->y < (UINT64_C(1) << 36) && d->c < (UINT64_C(1) << 36));
+    if (!ok_mem || (d->y < d->c + cn && d->c < d->y + yn))
         return FX_PHOTO_MEMORY;
     uint8_t *y = cached(d->y, yn);
     uint8_t *c = y ? cached(d->c, cn) : 0;
@@ -146,16 +150,21 @@ static uint32_t picture(FxPhotoFound *f, const Descriptor *d)
     return 0;
 }
 
-static void primary(uint64_t ctx, uint64_t tail)
+static int burst_mode(void)
 {
-    FxPhotoFound f = {.picture = {.step = 0u, .posture = FX_PHOTO_POSTURE_UNKNOWN},
-                      .pass = FX_PHOTO_ONCE};
     uint32_t drive, mode;
     /* Allow Single (drive 0), Self-timer (drive 2), and CL single taps (drive 1, mode <= 1).
      * Skip high-speed continuous modes (CH / CH+ / C15 / C30: drive 1, mode >= 2) and unknown
      * or unreadable release state; sustained CL streaks are still capped by core STREAK_MS. */
-    if (!read_at(Z502_PHOTO_DRIVE, 0, &drive, 4) || drive > 2u ||
-        (drive == 1u && (!read_at(Z502_PHOTO_MODE, 0, &mode, 4) || mode >= 2u))) {
+    return !read_at(Z502_PHOTO_DRIVE, 0, &drive, 4) || drive > 2u ||
+           (drive == 1u && (!read_at(Z502_PHOTO_MODE, 0, &mode, 4) || mode >= 2u));
+}
+
+static void primary(uint64_t ctx, uint64_t tail)
+{
+    FxPhotoFound f = {.picture = {.step = 0u, .posture = FX_PHOTO_POSTURE_UNKNOWN},
+                      .pass = FX_PHOTO_FIRST};
+    if (burst_mode()) {
         f.burst = 1u;
     } else {
         uint64_t main, status, desc;
@@ -168,7 +177,7 @@ static void primary(uint64_t ctx, uint64_t tail)
                 tail > 0x18u && !(tail & 7u) && read_at(tail - 0x18u, 0, &desc, 8) &&
                 desc == main + 0x30u && !(desc & 3u) && read_at(desc, 0, &d, sizeof d)) {
                 f.photo = main;
-                f.picture.refused = picture(&f, &d);
+                f.picture.refused = picture(&f, &d, 1);
             }
         }
     }
@@ -185,6 +194,27 @@ void fx_z502_photo_finished(uint64_t ctx, uint32_t type, uint32_t variant, uint6
         atomic_exchange(&in_finish, 1u)) return;
     primary(ctx, tail);
     atomic_store(&in_finish, 0u);
+}
+
+/* Playback preview/medium/small JPEG paths routed through z50ii_color_lut.c.
+ * Serialized with primary() via core picture_lock; FX_PHOTO_AGAIN skips lut_preview when it
+ * falls back to the already-processed main YUV buffer. */
+void fx_z502_photo_finish_encoded(uint32_t path, uint64_t ctx, const void *params);
+void fx_z502_photo_finish_encoded(uint32_t path, uint64_t ctx, const void *params)
+{
+    if (!fx_z63_port_master_on() || !fx_photo_finish_wanted() || !params || burst_mode()) return;
+    uint64_t at = 0u, main = 0u;
+    Descriptor d;
+    if (!read_at((uint64_t)(uintptr_t)params, 8u, &at, 8u) || !at || (at & 3u) ||
+        !read_at(at, 0u, &d, sizeof d)) return;
+    if (ctx && !(ctx & 7u)) (void)read_at(ctx, 0x480u, &main, 8u);
+    FxPhotoFound f = {
+        .picture = {.step = path, .posture = FX_PHOTO_POSTURE_UNKNOWN},
+        .photo = main ? main : ctx,
+        .pass = FX_PHOTO_AGAIN,
+    };
+    if (picture(&f, &d, 0)) return;
+    fx_photo_finished(&f);
 }
 
 const FxZ63ModuleService fx_z63_photo_finish_service = {.stop = fx_photo_finish_stop_all, .shared = fx_photo_finish};
