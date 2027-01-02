@@ -18,6 +18,7 @@ typedef struct {
 
 int fx_port_cave_ready(void);
 int fx_port_cave_owns(const void *ptr);
+void fx_port_cave_disable(void);
 void *fx_port_cave_alloc(uint32_t bytes);
 int fx_port_cave_free(void *ptr);
 void fx_port_cave_stat(FxPortCaveStat *out);
@@ -25,6 +26,7 @@ void fx_port_cave_stat(FxPortCaveStat *out);
 #ifndef FX_FREESTANDING
 void fx_port_cave_init_host(void *arena, uint32_t bytes);
 void fx_port_cave_init_host2(void *a0, uint32_t s0, void *a1, uint32_t s1);
+int fx_port_cave_init_host_checked(void *a0, uint32_t s0, void *a1, uint32_t s1);
 #endif
 
 #endif

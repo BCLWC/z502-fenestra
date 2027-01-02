@@ -354,7 +354,7 @@ FxNativePage *fx_z63_catalog_page(FxPortState *s, FxZ63FeatureState *fs,
                                   const uintptr_t cb[5]) {
     (void)s;
     if (!fs->catalog_menu) {
-        fs->catalog_menu = fx_port_alloc_ext((uint32_t)sizeof(FxNativeMenu));
+        fs->catalog_menu = fx_port_allocate((uint32_t)sizeof(FxNativeMenu));
         if (!fs->catalog_menu) return 0;
         memset(fs->catalog_menu, 0, sizeof(FxNativeMenu));
     }

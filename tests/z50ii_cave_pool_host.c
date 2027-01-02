@@ -67,6 +67,35 @@ int main(void) {
     assert(fx_port_cave_free(x0) == 1 && fx_port_cave_free(x1) == 1);
     fx_port_cave_stat(&st);
     assert(st.free_bytes == st.total_bytes && st.active_blocks == 0u);
+
+    /* Checked init rejects non-zero arena and accepts zeroed arena. */
+    memset(arena, 0, sizeof(arena));
+    memset(arena2, 0, sizeof(arena2));
+    arena[4096u] = 0x5au;
+    assert(fx_port_cave_init_host_checked(arena, 512u * 1024u, arena2, 256u * 1024u) == 1);
+    fx_port_cave_stat(&st);
+    assert(st.ready == 1u && st.total_bytes == 256u * 1024u);
+
+    /* Corrupt block header quarantines ONLY the corrupted arena and updates free/total honestly. */
+    memset(arena, 0, sizeof(arena));
+    memset(arena2, 0, sizeof(arena2));
+    assert(fx_port_cave_init_host_checked(arena, 512u * 1024u, arena2, 256u * 1024u) == 2);
+    void *k0 = fx_port_cave_alloc(64u * 1024u);
+    assert(k0 != NULL);
+    /* Smash magic in arena 0's trailing free block header. */
+    ((uint32_t *)((uint8_t *)k0 + 64u * 1024u))[0] = 0xdeadbeefu;
+    void *k1 = fx_port_cave_alloc(128u * 1024u); /* detects corruption in arena 0, quarantines it, spills to arena 1 */
+    assert(k1 != NULL && fx_port_cave_owns(k1));
+    fx_port_cave_stat(&st);
+    assert(st.ready == 1u && st.total_bytes == 256u * 1024u && st.free_bytes < 256u * 1024u);
+    assert(fx_port_cave_free(k1) == 1);
+
+    /* Runtime kill switch disables new allocations cleanly while preserving free() ownership. */
+    void *k2 = fx_port_cave_alloc(4096u);
+    assert(k2 != NULL);
+    fx_port_cave_disable();
+    assert(!fx_port_cave_ready() && fx_port_cave_alloc(64u) == NULL);
+    assert(fx_port_cave_free(k2) == 1);
     puts("z50ii_cave_pool_host PASS");
     return 0;
 }

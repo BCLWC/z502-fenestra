@@ -96,7 +96,7 @@ static int extract_entry_name(const uint8_t raw[0x220], char out[FX_SAFE_FORMAT_
         uint16_t ch = (uint16_t)((uint16_t)raw[14u + u16_len * 2u] |
                                  ((uint16_t)raw[15u + u16_len * 2u] << 8u));
         if (!ch) break;
-        if (ch < 0x20u || ch == 0x7fu || ch == '\\' || ch == '/' || ch > 0xffu) {
+        if (ch < 0x20u || ch >= 0x7fu || ch == '\\' || ch == '/') {
             lfn_ok = 0;
             break;
         }

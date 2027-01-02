@@ -233,6 +233,8 @@ void fx_z63_gate_init(FxZ63FeatureState *fs) {
 void fx_z63_font_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_menu_vg_attach_page(FxNativePage *page) { (void)page; }
+void fx_z63_menu_vg_detach_all(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
 FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch) {

@@ -24,6 +24,7 @@ FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     return root ? (FxNativePage *)(root + (id & 65535u) * sizeof(FxNativePage)) : 0;
 }
 
+__attribute__((weak)) void fx_port_cave_disable(void) {}
 __attribute__((weak)) void *fx_port_cave_alloc(uint32_t bytes) { (void)bytes; return 0; }
 __attribute__((weak)) int fx_port_cave_free(void *ptr) { (void)ptr; return 0; }
 __attribute__((weak)) void fx_port_cave_stat(FxPortCaveStat *out) { if (out) memset(out, 0, sizeof(*out)); }

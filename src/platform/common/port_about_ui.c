@@ -25,7 +25,7 @@ FxAboutState *fx_port_about_ensure(FxPortState *s) {
     if (!s) return 0;
     FxAboutState *ab = atomic_load_explicit(&s->about, memory_order_acquire);
     if (ab) return about_register(s, ab);
-    ab = fx_port_alloc_ext((uint32_t)sizeof(*ab));
+    ab = fx_port_allocate((uint32_t)sizeof(*ab));
     if (!ab) return 0;
     memset(ab, 0, sizeof(*ab));
     const FxPortHal *hal = fx_port_hal();

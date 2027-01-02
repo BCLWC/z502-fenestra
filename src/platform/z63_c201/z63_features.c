@@ -170,7 +170,7 @@ static FxResult z63_startup_io_remove(void *context, uint32_t id) {
 }
 
 static int z63_on_state_init(FxPortState *s) {
-    FxZ63FeatureState *fs = fx_port_alloc_ext((uint32_t)sizeof(*fs));
+    FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();

@@ -323,7 +323,7 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token,
         return FX_OK;
     }
     if (!sl->list_labels) {
-        sl->list_labels = fx_port_alloc_ext(Z63_MENU2_LABEL_BYTES);
+        sl->list_labels = fx_port_allocate(Z63_MENU2_LABEL_BYTES);
         if (!sl->list_labels) {
             menu2_unlock(&fs->menu2);
             return FX_BUDGET;

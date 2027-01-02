@@ -93,4 +93,16 @@ FxResult fx_th_font(FxPlatformOwner *owner, const PortThemeFont *m, FxServiceRep
 FxResult fx_th_colours(const FxServiceRequest *q, FxServiceReply *a);
 FxResult fx_th_query(FxServiceReply *a);
 
+static inline void fx_th_notify_changed(void) {
+#ifdef FX_Z502_UI_THEME
+    fx_theme_changed();
+#endif
+}
+static inline void fx_th_delay_one(void) {
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
+    (void)fx_port_task_delay_ticks(1u);
+#endif
+}
+
 #endif

@@ -419,7 +419,7 @@ static int vg_fit_spec(void *row, int32_t x0, int32_t x1, int32_t rh, int32_t ma
     return avail >= 14;
 }
 
-static void paint_row_vg(void *row) {
+static void paint_row_vg(void *row, const void *clip) {
     if (!vg_profile_ready()) return;
     FxPortState *s = fx_port_state(); FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
@@ -432,6 +432,10 @@ static void paint_row_vg(void *row) {
     const uint16_t *rc = (const uint16_t *)((const uint8_t *)row + 0x10u);
     int32_t x0 = rc[0], y0 = rc[1], x1 = rc[2], y1 = rc[3], rh = y1 - y0;
     if (x1 - x0 < 220 || rh < 24 || rh > 120) return;
+    if (clip && !((uintptr_t)clip & 1u)) {
+        const uint16_t *cl = (const uint16_t *)clip;
+        if (x1 <= cl[0] || x0 >= cl[2] || y1 <= cl[1] || y0 >= cl[3]) return;
+    }
     int32_t margin = sp.has_arrow ? 44 : 18, seg_max_w = 84;
     if (!vg_fit_spec(row, x0, x1, rh, margin, &sp, &seg_max_w)) return;
     VG_FN(gui_bind_target, void (*)(void *))(row);
@@ -477,11 +481,10 @@ static void paint_row_vg(void *row) {
 }
 
 static uint32_t z63_menu_vg_row_draw(void *row, void *clip, void *progress) {
-    (void)clip;
     if (!row || !*((const uint8_t *)row + 0x28u)) return row ? 1u : 0u;
     uintptr_t draw = *(const uintptr_t *)((const uint8_t *)row + 0x48u);
     uint32_t rc = draw ? ((uint32_t (*)(void *, void *))draw)(row, progress) : 0u;
-    if (rc) paint_row_vg(row);
+    if (rc) paint_row_vg(row, clip);
     return rc;
 }
 

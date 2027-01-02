@@ -33,12 +33,15 @@ typedef struct {
     uintptr_t base;
     uint32_t size;
     uint32_t free_bytes;
+    uint32_t corrupt;
 } CaveArena;
 
 static _Atomic uint32_t s_state;
+static _Atomic uint32_t s_disabled;
 static _Atomic uint32_t s_lock;
 static CaveArena s_arenas[Z50II_CAVE_ARENA_COUNT];
 static uint32_t s_arena_n;
+static uint32_t s_corrupt_arenas;
 static uint32_t s_total;
 static uint32_t s_free;
 static uint32_t s_peak;
@@ -62,6 +65,14 @@ static void cave_lock(void) {
 }
 static void cave_unlock(void) { atomic_store_explicit(&s_lock, 0u, memory_order_release); }
 
+static int region_all_zero(uintptr_t base, uint32_t bytes) {
+    const uint64_t *p = (const uint64_t *)base;
+    uint32_t words = bytes / 8u;
+    for (uint32_t i = 0u; i < words; ++i)
+        if (p[i] != 0u) return 0;
+    return 1;
+}
+
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 static uint64_t at_r(uint64_t va) {
     uint64_t par = 1u, daif = 0u;
@@ -77,25 +88,32 @@ static uint64_t at_w(uint64_t va) {
 }
 static int preflight_region(uint64_t rx0, uint64_t rw0, uint32_t bytes) {
     uint64_t last_off = (uint64_t)bytes - Z50II_CAVE_PAGE_BYTES;
-    uint64_t mid_off = ((uint64_t)bytes / 2u) & ~(Z50II_CAVE_PAGE_BYTES - 1u);
     uint64_t pr0 = at_r(rx0), pr1 = at_r(rx0 + last_off);
     if ((pr0 & 1u) || (pr0 & Z50II_CAVE_PA_MASK) != rw0) return 0;
     if ((pr1 & 1u) || (pr1 & Z50II_CAVE_PA_MASK) != rw0 + last_off) return 0;
-    uint64_t offs[3] = {0u, mid_off, last_off};
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        uint64_t va = rw0 + offs[i];
+    for (uint64_t off = 0u; off < bytes; off += Z50II_CAVE_PAGE_BYTES) {
+        uint64_t va = rw0 + off;
         uint64_t r = at_r(va), w = at_w(va);
         if ((r & 1u) || (w & 1u)) return 0;
         if ((uint32_t)(r >> 56) != Z50II_CAVE_MAIR_WB || ((r >> 7) & 3u) != 3u ||
             (r & Z50II_CAVE_PA_MASK) != va) return 0;
     }
-    return 1;
+    return region_all_zero((uintptr_t)rw0, bytes);
 }
 #endif
 
 static void reset_meta(void) {
     memset(s_arenas, 0, sizeof(s_arenas));
-    s_arena_n = s_total = s_free = s_peak = s_active = s_allocs = 0u;
+    s_arena_n = s_corrupt_arenas = s_total = s_free = s_peak = s_active = s_allocs = 0u;
+}
+
+static void quarantine_arena(CaveArena *ar) {
+    if (ar->corrupt) return;
+    ar->corrupt = 1u;
+    s_free = (s_free >= ar->free_bytes) ? (s_free - ar->free_bytes) : 0u;
+    ar->free_bytes = 0u;
+    s_total = (s_total >= ar->size) ? (s_total - ar->size) : 0u;
+    ++s_corrupt_arenas;
 }
 
 static void add_arena(uintptr_t base, uint32_t bytes) {
@@ -106,12 +124,17 @@ static void add_arena(uintptr_t base, uint32_t bytes) {
     head->size = bytes;
     head->prev_size = 0u;
     head->used = 0u;
-    s_arenas[s_arena_n++] = (CaveArena){base, bytes, bytes};
+    s_arenas[s_arena_n++] = (CaveArena){base, bytes, bytes, 0u};
     s_total += bytes;
     s_free += bytes;
 }
 
+void fx_port_cave_disable(void) {
+    atomic_store_explicit(&s_disabled, 1u, memory_order_release);
+}
+
 static int ensure_ready(void) {
+    if (atomic_load_explicit(&s_disabled, memory_order_acquire)) return 0;
     uint32_t st = atomic_load_explicit(&s_state, memory_order_acquire);
     if (st == CAVE_ST_READY) return 1;
     if (st == CAVE_ST_DISABLED) return 0;
@@ -120,10 +143,12 @@ static int ensure_ready(void) {
             memory_order_acq_rel, memory_order_acquire)) {
         reset_meta();
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-        if (preflight_region(Z50II_CAVE_POOL0_RX_START, Z50II_CAVE_POOL0_RW_START, Z50II_CAVE_POOL0_BYTES))
-            add_arena((uintptr_t)Z50II_CAVE_POOL0_RW_START, Z50II_CAVE_POOL0_BYTES);
-        if (preflight_region(Z50II_CAVE_POOL1_RX_START, Z50II_CAVE_POOL1_RW_START, Z50II_CAVE_POOL1_BYTES))
-            add_arena((uintptr_t)Z50II_CAVE_POOL1_RW_START, Z50II_CAVE_POOL1_BYTES);
+        if (!atomic_load_explicit(&s_disabled, memory_order_acquire)) {
+            if (preflight_region(Z50II_CAVE_POOL0_RX_START, Z50II_CAVE_POOL0_RW_START, Z50II_CAVE_POOL0_BYTES))
+                add_arena((uintptr_t)Z50II_CAVE_POOL0_RW_START, Z50II_CAVE_POOL0_BYTES);
+            if (preflight_region(Z50II_CAVE_POOL1_RX_START, Z50II_CAVE_POOL1_RW_START, Z50II_CAVE_POOL1_BYTES))
+                add_arena((uintptr_t)Z50II_CAVE_POOL1_RW_START, Z50II_CAVE_POOL1_BYTES);
+        }
         if (s_arena_n > 0u) {
             atomic_store_explicit(&s_state, CAVE_ST_READY, memory_order_release);
             return 1;
@@ -135,23 +160,35 @@ static int ensure_ready(void) {
     uint32_t spins = 0u;
     while ((st = atomic_load_explicit(&s_state, memory_order_acquire)) == CAVE_ST_INITING)
         cave_yield(&spins);
-    return st == CAVE_ST_READY;
+    return st == CAVE_ST_READY && !atomic_load_explicit(&s_disabled, memory_order_acquire);
 }
 
 #ifndef FX_FREESTANDING
-static void host_add_one(void *arena, uint32_t bytes) {
+static void host_add_one(void *arena, uint32_t bytes, int require_zero) {
     if (!arena) return;
     uintptr_t a = ((uintptr_t)arena + (CAVE_ALIGN - 1u)) & ~(uintptr_t)(CAVE_ALIGN - 1u);
     uint32_t skew = (uint32_t)(a - (uintptr_t)arena);
     uint32_t usable = (bytes > skew) ? ((bytes - skew) & ~(CAVE_ALIGN - 1u)) : 0u;
+    if (usable < CAVE_MIN_SPLIT) return;
+    if (require_zero && !region_all_zero(a, usable)) return;
     add_arena(a, usable);
 }
 void fx_port_cave_init_host2(void *a0, uint32_t s0, void *a1, uint32_t s1) {
+    atomic_store_explicit(&s_disabled, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_lock, 0u, memory_order_relaxed);
     reset_meta();
-    host_add_one(a0, s0);
-    host_add_one(a1, s1);
+    host_add_one(a0, s0, 0);
+    host_add_one(a1, s1, 0);
     atomic_store_explicit(&s_state, s_arena_n ? CAVE_ST_READY : CAVE_ST_DISABLED, memory_order_release);
+}
+int fx_port_cave_init_host_checked(void *a0, uint32_t s0, void *a1, uint32_t s1) {
+    atomic_store_explicit(&s_disabled, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_lock, 0u, memory_order_relaxed);
+    reset_meta();
+    host_add_one(a0, s0, 1);
+    host_add_one(a1, s1, 1);
+    atomic_store_explicit(&s_state, s_arena_n ? CAVE_ST_READY : CAVE_ST_DISABLED, memory_order_release);
+    return (int)s_arena_n;
 }
 void fx_port_cave_init_host(void *arena, uint32_t bytes) { fx_port_cave_init_host2(arena, bytes, 0, 0u); }
 #endif
@@ -165,15 +202,19 @@ static int find_owner_arena(const void *ptr) {
     return -1;
 }
 
-int fx_port_cave_ready(void) { return ensure_ready(); }
+int fx_port_cave_ready(void) { return ensure_ready() && s_arena_n > s_corrupt_arenas; }
 int fx_port_cave_owns(const void *ptr) { return find_owner_arena(ptr) >= 0; }
 
 static void *alloc_in_arena(CaveArena *ar, uint32_t need) {
-    if (ar->free_bytes < need) return 0;
+    if (ar->corrupt || ar->free_bytes < need) return 0;
     uintptr_t end = ar->base + (uintptr_t)ar->size, cur = ar->base;
     while (cur < end) {
         CaveBlk *b = (CaveBlk *)cur;
-        if (b->magic != CAVE_MAGIC || b->size < CAVE_ALIGN || cur + b->size > end) break;
+        if (b->magic != CAVE_MAGIC || b->size < CAVE_ALIGN || (b->size & (CAVE_ALIGN - 1u)) ||
+            cur + b->size > end) {
+            quarantine_arena(ar);
+            return 0;
+        }
         if (!b->used && b->size >= need) {
             uint32_t rem_sz = b->size - need;
             if (rem_sz >= CAVE_MIN_SPLIT) {
@@ -216,24 +257,30 @@ int fx_port_cave_free(void *ptr) {
     uintptr_t blk_addr = (uintptr_t)ptr - CAVE_ALIGN;
     if ((blk_addr - ar->base) & (CAVE_ALIGN - 1u)) return 1;
     cave_lock();
+    if (ar->corrupt) { cave_unlock(); return 1; }
     uintptr_t end = ar->base + (uintptr_t)ar->size;
     CaveBlk *b = (CaveBlk *)blk_addr;
-    if (b->magic == CAVE_MAGIC && b->used == 1u && b->size >= CAVE_ALIGN && blk_addr + b->size <= end) {
+    if (b->magic != CAVE_MAGIC || b->size < CAVE_ALIGN || (b->size & (CAVE_ALIGN - 1u)) ||
+        blk_addr + b->size > end) {
+        quarantine_arena(ar);
+    } else if (b->used == 1u) {
         b->used = 0u;
         ar->free_bytes += b->size;
         s_free += b->size;
         if (s_active) --s_active;
         if (blk_addr + b->size < end) {
             CaveBlk *nxt = (CaveBlk *)(blk_addr + b->size);
-            if (nxt->magic == CAVE_MAGIC && !nxt->used) {
+            if (nxt->magic != CAVE_MAGIC) { quarantine_arena(ar); }
+            else if (!nxt->used) {
                 b->size += nxt->size; nxt->magic = 0u;
                 if (blk_addr + b->size < end)
                     ((CaveBlk *)(blk_addr + b->size))->prev_size = b->size;
             }
         }
-        if (b->prev_size >= CAVE_ALIGN && blk_addr >= ar->base + b->prev_size) {
+        if (!ar->corrupt && b->prev_size >= CAVE_ALIGN && blk_addr >= ar->base + b->prev_size) {
             CaveBlk *prv = (CaveBlk *)(blk_addr - b->prev_size);
-            if (prv->magic == CAVE_MAGIC && !prv->used) {
+            if (prv->magic != CAVE_MAGIC) { quarantine_arena(ar); }
+            else if (!prv->used) {
                 prv->size += b->size; b->magic = 0u;
                 uintptr_t paddr = (uintptr_t)prv;
                 if (paddr + prv->size < end)
@@ -252,10 +299,15 @@ void fx_port_cave_stat(FxPortCaveStat *out) {
     cave_lock();
     uint32_t largest = 0u;
     for (uint32_t i = 0u; i < s_arena_n; ++i) {
+        if (s_arenas[i].corrupt) continue;
         uintptr_t end = s_arenas[i].base + (uintptr_t)s_arenas[i].size, cur = s_arenas[i].base;
         while (cur < end) {
             CaveBlk *b = (CaveBlk *)cur;
-            if (b->magic != CAVE_MAGIC || b->size < CAVE_ALIGN || cur + b->size > end) break;
+            if (b->magic != CAVE_MAGIC || b->size < CAVE_ALIGN || (b->size & (CAVE_ALIGN - 1u)) ||
+                cur + b->size > end) {
+                quarantine_arena(&s_arenas[i]);
+                break;
+            }
             if (!b->used && b->size > CAVE_ALIGN) {
                 uint32_t pay = b->size - CAVE_ALIGN;
                 if (pay > largest) largest = pay;
@@ -263,11 +315,11 @@ void fx_port_cave_stat(FxPortCaveStat *out) {
             cur += b->size;
         }
     }
-    out->ready = 1u;
+    out->ready = (s_arena_n > s_corrupt_arenas) ? 1u : 0u;
     out->total_bytes = s_total;
     out->free_bytes = s_free;
     out->largest_bytes = largest;
-    out->used_bytes = s_total - s_free;
+    out->used_bytes = (s_total >= s_free) ? (s_total - s_free) : 0u;
     out->peak_used = s_peak;
     out->active_blocks = s_active;
     out->alloc_total = s_allocs;

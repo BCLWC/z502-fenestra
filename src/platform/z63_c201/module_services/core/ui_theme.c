@@ -330,14 +330,12 @@ static FxResult commit(FxServiceReply *a)
 
 
 static _Atomic uint32_t th_lock_word;
-extern FxResult fx_port_task_delay_ticks(uint32_t ticks);
-static void th_delay_one(void) { (void)fx_port_task_delay_ticks(1u); }
 static int th_lock(void) {
     for (uint32_t i = 0u; i < 500u; ++i) {
         uint32_t zero = 0u;
         if (atomic_compare_exchange_strong_explicit(&th_lock_word, &zero, 1u,
                 memory_order_acquire, memory_order_relaxed)) return 1;
-        th_delay_one();
+        fx_th_delay_one();
     }
     return 0;
 }
@@ -355,7 +353,7 @@ FxResult fx_theme_call(FxPlatformOwner *owner, uint32_t op, const FxServiceReque
         if (q->bytes) { out = FX_ARGUMENT; goto done; }
         if (op == PORT_THEME_QUERY) { out = fx_th_query(a); goto done; }
         fx_th_drop(); clean(); revert(); collect();
-        fx_theme_changed();
+        fx_th_notify_changed();
         out = FX_OK; goto done;
     }
     if (op == PORT_THEME_BEGIN) {

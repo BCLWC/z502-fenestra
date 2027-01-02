@@ -9,9 +9,8 @@
 
 enum { SEATS = 8u, SHOTS = 16u, HANDLED = 8u,
        SHOT_LIFE_MS = 60000u,                  /* development to the last step; an older mark is of another photo */
-       TWICE_LIFE_MS = 5000u,                  /* from one last step of a photo to the other */
        STREAK_MS = 10000u, STREAK_GAP_MS = 500u, /* photos that wait behind each other: no longer than this in all */
-       COPY_WAIT_MS = 1000u };                 /* a copy takes a few ms; longer: its task is gone */
+       COPY_WAIT_MS = 5000u };                 /* allow an in-flight copy/apply_fx to finish before encoder reads */
 
 /* FREE: not registered. OFFERED and TAKEN are ended by the photo task (time over), the module (DONE, UNREGISTER) or
  * its removal; whoever changes the word first decides. */
@@ -26,7 +25,7 @@ static Seat seats[SEATS];
 static _Atomic uint32_t picture_lock, ages, leases, sequence, reports;
 /* the picture the photo task waits with (picture_lock held) */
 static struct { uint8_t *y, *c; uint32_t y_stride, c_stride, width, height, written; } now;
-static struct { uint64_t photo, memory; uint32_t at_ms; } handled[HANDLED];
+static struct { uint64_t photo, memory; uint32_t at_ms; uint8_t changed; } handled[HANDLED];
 static uint32_t handled_next;
 static _Atomic uint64_t lender;                          /* the last module whose tables the second core still had after its call */
 static uint32_t held_ms, held_until;                     /* how long the photo task was held without a pause, and until when */
@@ -298,22 +297,46 @@ int fx_photo_finish_wanted(void)
     return any != 0u;
 }
 
+static void record_handled(uint64_t photo, uint64_t memory, uint8_t changed)
+{
+    if (!photo) return;
+    for (uint32_t i = 0u; i < HANDLED; ++i) {
+        if (handled[i].photo == photo) {
+            handled[i].memory = memory;
+            handled[i].at_ms = clock_ms();
+            handled[i].changed = changed;
+            return;
+        }
+    }
+    const uint32_t at = handled_next++ % HANDLED;
+    handled[at].photo = photo;
+    handled[at].memory = memory;
+    handled[at].at_ms = clock_ms();
+    handled[at].changed = changed;
+}
+
+static int preview_allowed(uint64_t photo, uint64_t memory)
+{
+    if (!photo) return 0;
+    for (uint32_t i = 0u; i < HANDLED; ++i) {
+        if (handled[i].photo != photo) continue;
+        return handled[i].changed && handled[i].memory != memory;
+    }
+    return 0;
+}
+
 void fx_photo_finished(const FxPhotoFound *f)
 {
     FxPhotoPicture p = f->picture;
     if (developed_as_log(f->photo)) p.flags |= FX_PHOTO_LOG;
     if (!alone()) { atomic_fetch_add(&sequence, 1u); return; }               /* it goes on as the camera made it */
-    int twice = 0;
-    for (uint32_t i = 0u; i < HANDLED; ++i) {
-        if (!f->photo || handled[i].photo != f->photo || handled[i].memory != f->memory) continue;
-        if (f->pass == FX_PHOTO_AGAIN && clock_ms() - handled[i].at_ms < TWICE_LIFE_MS) twice = 1;
-        handled[i].photo = 0u;
-    }
+    const int skip = (f->pass == FX_PHOTO_AGAIN) && !preview_allowed(f->photo, f->memory);
+    if (f->pass == FX_PHOTO_FIRST) record_handled(f->photo, f->memory, 0u);
     /* A series piles up behind a module that needs seconds for one photo: the camera then seems to hang, and what
      * still waits is lost when it is switched off. */
     if (clock_ms() - held_until >= STREAK_GAP_MS) held_ms = 0u;
     if (!p.refused && (f->burst || held_ms >= STREAK_MS)) p.refused = FX_PHOTO_BURST;
-    if (!twice) {
+    if (!skip) {
         const uint32_t from = clock_ms();
         p.sequence = atomic_fetch_add(&sequence, 1u) + 1u;
         now.y = f->y; now.c = f->c; now.y_stride = f->y_stride; now.c_stride = f->c_stride;
@@ -341,10 +364,8 @@ void fx_photo_finished(const FxPhotoFound *f)
         if (!p.refused) {
             held_until = clock_ms(); held_ms += held_until - from;
             if (now.written) flush();                                        /* the hardware reads it next */
-            if (f->pass == FX_PHOTO_FIRST) {
-                const uint32_t at = handled_next++ % HANDLED;
-                handled[at].photo = f->photo; handled[at].memory = f->memory; handled[at].at_ms = clock_ms();
-            }
+            if (f->pass == FX_PHOTO_FIRST)
+                record_handled(f->photo, f->memory, (now.written || (p.flags & FX_PHOTO_CHANGED)) ? 1u : 0u);
         }
     }
     atomic_store(&picture_lock, 0u);

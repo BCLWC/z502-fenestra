@@ -188,7 +188,9 @@ uint32_t fx_face_dpad_filter_switch(FxFaceDpadKeyState *ks, uint8_t *msg,
 
     uint32_t cmd = FX_FACE_DPAD_CMD_NONE;
     if (can_intercept && (hints & FX_FACE_DPAD_HINT_ACTIVE)) {
-        const uint32_t rising = (g0_down & ~prev_down) | (g0_prs & ~ks->swallowed_g0);
+        /* Never intercept a key already physically held before this message (prev_down),
+         * otherwise swallowing its eventual release would leave the camera stuck down. */
+        const uint32_t rising = (g0_down & ~prev_down) | (g0_prs & ~prev_down);
         const uint32_t new_ok = rising & FX_FACE_DPAD_G0_OK & ~ks->swallowed_g0;
         const uint32_t new_dir = rising & FX_FACE_DPAD_G0_DIRS & ~ks->swallowed_g0;
 

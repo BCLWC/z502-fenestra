@@ -44,7 +44,7 @@ static uint32_t g_cur_paint = 77u;
 static uint32_t g_cur_mat[9] = {0x3f800000u, 0, 0, 0, 0x3f800000u, 0, 0, 0, 0x3f800000u};
 static uint32_t g_last_rgba;
 static float g_min_x = 1e9f, g_max_x = -1e9f, g_min_y = 1e9f, g_max_y = -1e9f;
-static uint8_t g_row_obj[0x140];
+static _Alignas(8) uint8_t g_row_obj[0x140];
 
 static void *mock_cur_page(void) { return 0; }
 static uint32_t mock_row_draw(void *row, void *progress) {
@@ -285,6 +285,12 @@ static void test_attach_draw_and_state_restore(void) {
     reset_vg_counters();
     r = ((uint32_t (*)(void *, void *, void *))ext)(g_row_obj, 0, 0);
     assert(r == 1u && g_draw_calls == 2u && g_last_colors[0] == 0x181818FFu);
+
+    /* Disjoint clip rect skips VG draw even when stock draw returns 1 */
+    uint16_t off_clip[4] = {0u, 300u, 640u, 400u};
+    reset_vg_counters();
+    r = ((uint32_t (*)(void *, void *, void *))ext)(g_row_obj, off_clip, 0);
+    assert(r == 1u && g_orig_draws == 1u && g_draw_calls == 0u);
 
     /* Detach restores +0xb0 back to 0 */
     fx_z63_menu_vg_detach_page(&page);

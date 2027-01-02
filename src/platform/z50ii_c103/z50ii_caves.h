@@ -4,7 +4,9 @@
 
 /* Z50II C1.03 static ROM-shadow DDR caves & candidate unused regions.
  * Derived from ROM remap routine 0x41152508 and memory table 0x44d5eb98..0x44d5f1c0.
- * Keep READ-ONLY until physically verified across boot/LV/burst/4K/playback/sleep. */
+ * Static ROM analysis + read-only FDBG cave probes confirm both ROM-shadow caves are
+ * zero-filled and untouched by ROM copy; z50ii_cave_pool.c performs a full-range
+ * AT S1E1R/W + all-zero preflight before enabling each arena and honors NOCAVE.CFG. */
 typedef struct {
     uint64_t rx_va;
     uint64_t rw_va;

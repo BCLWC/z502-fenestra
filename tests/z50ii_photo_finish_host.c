@@ -404,16 +404,36 @@ static void time_checks(void)
 
 static void preview_checks(void)
 {
-    /* Main photo records (main, src.y); lut_preview sharing the same Y buffer is skipped without double-FX. */
+    /* Main photo unmodified (changed=0) -> distinct preview is skipped for main/preview consistency. */
     src = valid;
     expected_step = 0u;
     run(OBSERVE);
-    prev_src = valid;
+    prev_src = (Source){1, 0, YS, CS, 330, STORED_H, W, H, LEFT, TOP,
+                        UINT64_C(0x810000000), UINT64_C(0x811000000)};
     reset_counts();
-    ms -= 900; /* stay within TWICE_LIFE_MS (5000 ms) of main */
-    expected_step = 2u;
-    fx_z502_photo_finish_encoded(2u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+    expected_step = 3u;
+    fx_z502_photo_finish_encoded(3u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
     assert(!waits && !syncs && maps == 2 && POLL(FILM) == FX_EMPTY);
+
+    /* Main photo modified (LENS sets changed=1) -> same-address preview skipped on 1st call,
+     * 2nd call, AND >5s later (no double-FX). */
+    y[(TOP + 1) * YS + LEFT] = 19;
+    y[(TOP + H - 1) * YS + LEFT + W - 1] = 23;
+    c[(TOP + H - 1) * CS + LEFT] = 31;
+    c[(TOP + 1) * CS + LEFT + W - 1] = 37;
+    assert(LINK(LENS, ATTACH) == FX_OK);
+    subscribe(LENS);
+    expected_step = 0u;
+    run(BOTH);
+    assert(LINK(LENS, DETACH) == FX_OK);
+    prev_src = valid;
+    for (uint32_t k = 0u; k < 3u; ++k) {
+        reset_counts();
+        if (k == 2u) ms += 6000u; /* exceed old 5 s TWICE_LIFE_MS */
+        expected_step = 2u;
+        fx_z502_photo_finish_encoded(2u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+        assert(!waits && !syncs && maps == 2 && POLL(FILM) == FX_EMPTY);
+    }
 
     /* Distinct lut_preview / lut_medium / lut_small DMA buffers (including outside EXT/BUFFER) are processed. */
     prev_src = (Source){1, 0, YS, CS, 330, STORED_H, W, H, LEFT, TOP,
@@ -425,6 +445,16 @@ static void preview_checks(void)
         fx_z502_photo_finish_encoded(path, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
         assert(maps == 2 && waits == 1 && syncs == 2);
     }
+
+    /* Main photo refused (memory failure or burst reusing same MAIN ctx) -> preview skipped cleanly. */
+    uncached = src.y;
+    expected_step = 0u;
+    refused(FX_PHOTO_MEMORY, 1);
+    uncached = 0u;
+    reset_counts();
+    expected_step = 3u;
+    fx_z502_photo_finish_encoded(3u, CTX, (const void *)(uintptr_t)PARAMS_ADDR);
+    assert(!waits && !syncs && maps == 2 && POLL(FILM) == FX_EMPTY);
 
     /* High-speed burst skips previews silently without clobbering refused reports. */
     drive = 1u; mode = 6u;

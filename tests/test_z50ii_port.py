@@ -403,6 +403,23 @@ class Z50IIPortContractTests(unittest.TestCase):
             res = subprocess.run([str(bin_path)], capture_output=True, text=True, check=True)
             self.assertIn('z50ii_fdbg_host PASS', res.stdout)
 
+    def test_cave_pool_allocator_and_safety(self) -> None:
+        cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('host C compiler required')
+        with tempfile.TemporaryDirectory(prefix='fx-z502-cave-') as td:
+            bin_path = Path(td) / 'z50ii_cave_pool_host'
+            cmd = [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                   '-I', str(ROOT / 'include'),
+                   '-I', str(ROOT / 'src' / 'platform' / 'common'),
+                   '-I', str(ROOT / 'src' / 'platform' / 'z50ii_c103'),
+                   str(ROOT / 'tests' / 'z50ii_cave_pool_host.c'),
+                   str(ROOT / 'src' / 'platform' / 'z50ii_c103' / 'z50ii_cave_pool.c'),
+                   '-o', str(bin_path)]
+            subprocess.run(cmd, check=True)
+            res = subprocess.run([str(bin_path)], capture_output=True, text=True, check=True)
+            self.assertIn('z50ii_cave_pool_host PASS', res.stdout)
+
     def test_hot_reload_state_machine(self) -> None:
         cc = shutil.which('clang') or shutil.which('cc') or shutil.which('gcc')
         if not cc:

@@ -177,7 +177,7 @@ static FxNativeUi *instance_ui(FxPortState *s, uint32_t index, const FxNativePag
     if (!s->ui) {
         uint32_t count = s->capacity > FX_NATIVE_UI_OWNERS ? FX_NATIVE_UI_OWNERS : s->capacity;
         if (!count) return 0;
-        s->ui = fx_port_alloc_ext(count * (uint32_t)sizeof(*s->ui));
+        s->ui = fx_port_allocate(count * (uint32_t)sizeof(*s->ui));
         if (!s->ui) return 0;
         memset(s->ui, 0, count * sizeof(*s->ui));
         s->ui_capacity = count;
@@ -190,7 +190,7 @@ static FxNativeUi *instance_ui(FxPortState *s, uint32_t index, const FxNativePag
     if (slot >= s->ui_capacity || !fx_port_text_ensure(s, mod_base + (slot + 1u) * FX_PORT_MODULE_TEXT_STRIDE))
         return 0;
     FxAllocationObserver observer = fx_platform_account_observer(owner, "ui.native");
-    FxNativeUi *u = fx_port_alloc_ext((uint32_t)sizeof(*u));
+    FxNativeUi *u = fx_port_allocate((uint32_t)sizeof(*u));
     if (!u) return 0;
     memset(u, 0, sizeof(*u));
     fx_allocation_observe(observer, (uint32_t)sizeof(*u), FX_ALLOC_REQUESTED);
@@ -462,7 +462,7 @@ uint32_t fx_port_manage_modules(void *p) {
     if (!s || fx_startup_service_shutting_down(fx_port_core_startup(s))) return 0u;
     FxNativeModules *m = atomic_load_explicit(&s->management, memory_order_acquire);
     if (!m) {
-        m = fx_port_alloc_ext((uint32_t)sizeof(*m));
+        m = fx_port_allocate((uint32_t)sizeof(*m));
         if (!m) return 0u;
         FxNativeMenuProfile profile = fx_port_make_menu_profile(
             s, &fx_port_core_menu(s)->page, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], FX_PORT_FENESTRA_ID);

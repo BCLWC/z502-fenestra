@@ -253,6 +253,16 @@ static int try_read_gate_file(const char *name, uint8_t raw[32], uint32_t *out_d
 void fx_z63_gate_boot_from_card(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) return;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    extern void fx_port_cave_disable(void);
+    char nc_path[32];
+    build_gate_path(nc_path, "NOCAVE.CFG");
+    int32_t ncfd = fx_port_card_open(nc_path, 0u, 0u);
+    if (ncfd >= 0) {
+        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(ncfd);
+        fx_port_cave_disable();
+    }
+#endif
     uint8_t raw[32];
     uint32_t done = 0u;
     int master_on = 1;

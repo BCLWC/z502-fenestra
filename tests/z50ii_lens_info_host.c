@@ -188,6 +188,13 @@ int main(void) {
     assert((st.flags & (FX_LENS_FLAG_FOCAL | FX_LENS_FLAG_EXACT_FOCAL |
                         FX_LENS_FLAG_DIST_INF | FX_LENS_FLAG_DIST_ACTIVE)) != 0u);
 
+    /* 1b. Stale distance when dist_valid (dist[2]) == 0 must NOT set DIST_MM / DIST_INF / DIST_ACTIVE */
+    g_dist[0] = 2500u; g_dist[1] = 8200u; g_dist[2] = 0u;
+    assert(call_slot(FX_RESOURCE_CALL, &owner, 77u, &cookie, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(!(st.flags & (FX_LENS_FLAG_DIST_ACTIVE | FX_LENS_FLAG_DIST_MM | FX_LENS_FLAG_DIST_INF)));
+    assert(st.dist_mm == 0u && st.dist_mft == 0u);
+
     /* 2. Invalid config & missing layer hook refusal */
     FxLensInfoConfig bad = {1u, 2u, 0u, 0u};
     q.arg[2] = FX_LENS_INFO_SET; q.bytes = sizeof(bad); memcpy(q.data, &bad, sizeof(bad));

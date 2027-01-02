@@ -182,10 +182,10 @@ static int read_status(FxLensInfoStatus *st) {
     if (read_u32_stable(Z502_LENS_MF_BAR_ADDR, &bar)) st->mf_bar = (int32_t)bar;
 
     uint32_t dist[3] = {0u, 0u, 0u};
-    if (read_u32_block(Z502_LENS_DIST_MM_ADDR, dist, 3u)) {
+    if (read_u32_block(Z502_LENS_DIST_MM_ADDR, dist, 3u) && dist[2]) {
         st->dist_mm = dist[0];
         st->dist_mft = dist[1];
-        if (dist[2]) st->flags |= FX_LENS_FLAG_DIST_ACTIVE;
+        st->flags |= FX_LENS_FLAG_DIST_ACTIVE;
         if (dist[0] == 0xffffffffu) st->flags |= FX_LENS_FLAG_DIST_INF;
         else if (dist[0] != 0u) st->flags |= FX_LENS_FLAG_DIST_MM;
     }

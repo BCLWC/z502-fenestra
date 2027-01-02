@@ -165,6 +165,9 @@ static void primary(uint64_t ctx, uint64_t tail)
     FxPhotoFound f = {.picture = {.step = 0u, .posture = FX_PHOTO_POSTURE_UNKNOWN},
                       .pass = FX_PHOTO_FIRST};
     if (burst_mode()) {
+        uint64_t main = 0u;
+        if (!(ctx & 7u)) (void)read_at(ctx, 0x480u, &main, 8u);
+        f.photo = main;
         f.burst = 1u;
     } else {
         uint64_t main, status, desc;

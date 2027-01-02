@@ -381,15 +381,22 @@ int main(void) {
     assert(get32(msg, 0x08u) == FX_FACE_DPAD_G0_RIGHT);
     send_switch(msg, 0u, FX_FACE_DPAD_G0_RIGHT, FX_FACE_DPAD_G0_RIGHT, 0u);
 
-    /* Menu / non-shooting screen -> passes D-pad untouched even in Auto-area AF! */
+    /* Menu / non-shooting screen -> passes D-pad untouched even in Auto-area AF!
+     * Also: if key is ALREADY held when entering shooting screen, do NOT intercept mid-hold
+     * so its eventual release reaches the camera cleanly (no stuck key). */
     g_now_ms += 20u;
     make_auto_copy(0u);
     run_af(copy);
     g_screen = 0u;
     send_switch(msg, FX_FACE_DPAD_G0_LEFT, 0u, FX_FACE_DPAD_G0_LEFT, FX_FACE_DPAD_G0_LEFT);
     assert(get32(msg, 0x08u) == FX_FACE_DPAD_G0_LEFT);
-    send_switch(msg, 0u, FX_FACE_DPAD_G0_LEFT, FX_FACE_DPAD_G0_LEFT, 0u);
     g_screen = 1u;
+    /* Key still held with spurious repeat press bit -> must NOT be swallowed */
+    send_switch(msg, FX_FACE_DPAD_G0_LEFT, 0u, 0u, FX_FACE_DPAD_G0_LEFT);
+    assert(get32(msg, 0x08u) == FX_FACE_DPAD_G0_LEFT);
+    /* Physical release must reach camera intact (g0_up preserved) */
+    send_switch(msg, 0u, FX_FACE_DPAD_G0_LEFT, FX_FACE_DPAD_G0_LEFT, 0u);
+    assert(get32(msg, 0x0cu) == FX_FACE_DPAD_G0_LEFT);
 
     /* Check status counters & restore. */
     PortFaceDpadStatus st = get_status(&owner, tok, &cookie);
