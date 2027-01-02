@@ -118,12 +118,12 @@
       id: "photofx",
       name: "photofx",
       category: "photo",
-      status: "tested",
+      status: "verified",
       recommended: false,
       titleZh: "照片特效 PhotoFX（Zf 颗粒/黑柔 HDF/日期）",
       titleEn: "PhotoFX (Zf Film Grain / Black Mist & HDF / Date)",
-      descZh: "机内直出 JPEG 后期特效 v0.3.0：真尼康 Zf 银盐扭曲环面颗粒（3 大小 × 6 强度）、纯 Y 32 行极速 16×16 黑柔/HDF 高光柔焦、姿态感知实时 RTC 石英日期水印。",
-      descEn: "In-camera JPEG finishing v0.3.0: Nikon Zf twisted-torus silver-halide grain (3 sizes x 6 levels), fast Y-only 16x16 Black Mist / HDF highlight diffusion, and posture-aware RTC quartz date stamp.",
+      descZh: "机内直出 JPEG 后期特效 v0.4.0：真尼康 Zf 银盐扭曲环面颗粒（3 大小 × 6 强度）、EL1 加速 16×16 黑柔/HDF 高光柔焦、姿态感知 RTC 石英日期水印，支持相册回放全屏/缩略图实时可见效果。",
+      descEn: "In-camera JPEG finishing v0.4.0: Nikon Zf twisted-torus silver-halide grain (3 sizes x 6 levels), EL1-accelerated 16x16 Black Mist / HDF highlight diffusion, posture-aware RTC quartz date stamp, with full-screen & thumbnail playback preview.",
       cfg: "PHOTOFX.CFG"
     },
     {

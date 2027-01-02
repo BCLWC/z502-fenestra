@@ -48,7 +48,9 @@
       pool0Name: "Pool 0（主通用池）",
       pool1Name: "Pool 1（4 MiB 堆）",
       borrowName: "Pool 1 会话借用额度",
+      caveName: "双 Cave 扩展池（6.53 MiB DDR）",
       poolFree: (f, t, l) => `可用 ${f} / ${t} KiB（最大连续块 ${l} KiB）`,
+      caveFree: (f, t, l, pk) => `可用 ${f} / ${t} KiB（最大块 ${l} KiB · 峰值 ${pk} KiB）`,
       borrowUsed: (u, b, l) => `已借用 ${u} / ${b} KiB（剩余 ${l} KiB）`,
       hotTitle: "运行时插件与热重载",
       hotReloadAll: "全部热重载",
@@ -117,7 +119,9 @@
       pool0Name: "Pool 0 (General)",
       pool1Name: "Pool 1 (4 MiB Heap)",
       borrowName: "Pool 1 Session Borrow",
+      caveName: "Dual-Cave Pool (6.53 MiB DDR)",
       poolFree: (f, t, l) => `Free ${f} / ${t} KiB (largest ${l} KiB)`,
+      caveFree: (f, t, l, pk) => `Free ${f} / ${t} KiB (largest ${l} KiB · peak ${pk} KiB)`,
       borrowUsed: (u, b, l) => `Used ${u} / ${b} KiB (${l} KiB left)`,
       hotTitle: "Loaded Plugins & Hot-Reload",
       hotReloadAll: "Reload All",
@@ -170,6 +174,7 @@
     curDir: "",
     dirEntries: [],
     pools: null,
+    cave: null,
     hotPlugins: [],
     hotMsg: "",
     lastSyncPortUpdated: false,
@@ -290,7 +295,20 @@
             hbUsed,
             t("borrowUsed")(fmtKiB(hb.usedBytes), fmtKiB(hb.budgetBytes), fmtKiB(hb.leftBytes)),
             hbUsed >= 85 ? "is-err" : hbUsed >= 65 ? "is-warn" : "is-accent"
-          );
+          ) +
+          (st.cave && st.cave.ready && st.cave.totalBytes > 0
+            ? renderPoolCard(
+                t("caveName"),
+                st.cave.usedBytes * 100 / st.cave.totalBytes,
+                t("caveFree")(
+                  fmtKiB(st.cave.freeBytes),
+                  fmtKiB(st.cave.totalBytes),
+                  fmtKiB(st.cave.largestBytes),
+                  fmtKiB(st.cave.peakUsedBytes)
+                ),
+                (st.cave.usedBytes * 100 / st.cave.totalBytes) >= 85 ? "is-err" : "is-accent"
+              )
+            : "");
       }
     }
 
@@ -579,11 +597,13 @@
       st.conn.status = status;
       if (status.devMode) {
         if (st.tab === "pools") {
-          const [pools, hotPlugins] = await Promise.all([
+          const [pools, cave, hotPlugins] = await Promise.all([
             st.conn.fdbg.poolStat(),
+            st.conn.fdbg.caveStat().catch(() => null),
             st.conn.fdbg.hotList()
           ]);
           st.pools = pools;
+          st.cave = cave;
           st.hotPlugins = hotPlugins;
         } else if (st.tab === "files" && status.cardMounted) {
           st.dirEntries = await st.conn.fdbg.listDir(st.curDir);
@@ -614,6 +634,7 @@
       toast(t("connectedToast")(conn.deviceInfo.model, conn.hello.firmware), "ok");
       if (conn.status.devMode) {
         st.pools = await conn.fdbg.poolStat().catch(() => null);
+        st.cave = await conn.fdbg.caveStat().catch(() => null);
         st.hotPlugins = await conn.fdbg.hotList().catch(() => []);
         if (conn.status.cardMounted) {
           st.dirEntries = await conn.fdbg.listDir(st.curDir).catch(() => []);
@@ -637,6 +658,7 @@
     const conn = st.conn;
     st.conn = null;
     st.pools = null;
+    st.cave = null;
     st.hotPlugins = [];
     st.dirEntries = [];
     st.hotMsg = "";
@@ -656,11 +678,13 @@
     st.lastError = "";
     renderAll();
     try {
-      const [pools, hotPlugins] = await Promise.all([
+      const [pools, cave, hotPlugins] = await Promise.all([
         st.conn.fdbg.poolStat(),
+        st.conn.fdbg.caveStat().catch(() => null),
         st.conn.fdbg.hotList()
       ]);
       st.pools = pools;
+      st.cave = cave;
       st.hotPlugins = hotPlugins;
     } catch (err) {
       st.lastError = formatConnectError(err);
@@ -700,11 +724,13 @@
       const res = await st.conn.fdbg.hotReload(target || "", 20000);
       st.hotMsg = t("hotResultMsg")(res);
       toast(st.hotMsg, res.result === "UPDATED" || res.result === "NO_CHANGE" ? "ok" : "err");
-      const [pools, hotPlugins] = await Promise.all([
+      const [pools, cave, hotPlugins] = await Promise.all([
         st.conn.fdbg.poolStat().catch(() => st.pools),
+        st.conn.fdbg.caveStat().catch(() => st.cave),
         st.conn.fdbg.hotList().catch(() => st.hotPlugins)
       ]);
       st.pools = pools;
+      st.cave = cave;
       st.hotPlugins = hotPlugins;
     } catch (err) {
       st.lastError = formatConnectError(err);
@@ -725,11 +751,13 @@
       const res = await st.conn.fdbg.hotUnload(target, 20000);
       st.hotMsg = t("hotResultMsg")(res);
       toast(st.hotMsg, res.result === "UPDATED" || res.result === "NO_CHANGE" ? "ok" : "err");
-      const [pools, hotPlugins] = await Promise.all([
+      const [pools, cave, hotPlugins] = await Promise.all([
         st.conn.fdbg.poolStat().catch(() => st.pools),
+        st.conn.fdbg.caveStat().catch(() => st.cave),
         st.conn.fdbg.hotList().catch(() => st.hotPlugins)
       ]);
       st.pools = pools;
+      st.cave = cave;
       st.hotPlugins = hotPlugins;
     } catch (err) {
       st.lastError = formatConnectError(err);

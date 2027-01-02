@@ -41,6 +41,8 @@
   const OP = Object.freeze({
     STATUS: 1,
     POOL_STAT: 2,
+    CAVE_PROBE: 3,
+    CAVE_STAT: 4,
     FS_LIST: 20,
     FS_READ_BEGIN: 21,
     FS_READ_CHUNK: 22,
@@ -703,6 +705,24 @@
             usedBytes: hBud >= hLeft ? (hBud - hLeft) : 0,
             leftBytes: hLeft
           }
+        };
+      });
+    }
+
+    caveStat() {
+      return this._enqueue(async () => {
+        const { data } = await this._call(OP.CAVE_STAT, 0, 0);
+        if (data.length !== FDBG_STATUS_BYTES) throw new Error("unexpected FDBG cave_stat length");
+        const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        return {
+          ready: Boolean(dv.getUint32(0, true)),
+          totalBytes: dv.getUint32(4, true),
+          freeBytes: dv.getUint32(8, true),
+          largestBytes: dv.getUint32(12, true),
+          usedBytes: dv.getUint32(16, true),
+          peakUsedBytes: dv.getUint32(20, true),
+          activeBlocks: dv.getUint32(24, true),
+          allocTotal: dv.getUint32(28, true)
         };
       });
     }

@@ -40,14 +40,14 @@
       pickZip: "选择卡包 .zip",
       pickDir: "选择 FENESTRA 目录",
       step2Title: "按场景一键选择，或自由勾选插件",
-      memTitle: "机身内存估算（按需加载 + 双池 11 MiB / +384 KiB 借用）",
+      memTitle: "机身内存估算（按需加载 + 11 MiB Pool 0 + 6.53 MiB 双 Cave DDR）",
       selectAll: "全选可用",
       selectNone: "清空",
       step3Title: "打包选项与可选素材（快门声 / LUT / 主题）",
       previewTree: "预览卡内文件结构",
       hideTree: "收起文件结构",
       optBootpkgTitle: "生成按需加载 BOOTPKG.BIN（FXBPKG02，推荐）",
-      optBootpkgDesc: "内置静态菜单目录：关闭的插件开机占 0 B 内存，点哪个秒加载哪个，并支持在「插件开关」即时卸载回收内存。",
+      optBootpkgDesc: "内置静态菜单目录：关闭的插件开机占 0 B 内存，支持插件独立「自启」开关、显式关闭自动卸载回收内存，并搭配原生 OpenVG 矢量胶囊/灯条菜单控件。",
       optLooseTitle: "同时写入 PLUGINS/*.WLM 独立副本",
       optLooseDesc: "仅包含已勾选插件，方便日后删掉 BOOTPKG.BIN 时回退目录加载。",
       assetSndTitle: "自定义快门声 / 提示音（SND/）",
@@ -107,14 +107,14 @@
       pickZip: "Choose .zip",
       pickDir: "Choose FENESTRA Folder",
       step2Title: "Pick a Preset or Toggle Plugins",
-      memTitle: "Camera RAM Estimate (On-Demand + 11 MiB Pool 0 / +384 KiB Pool 1)",
+      memTitle: "Camera RAM Estimate (On-Demand + 11 MiB Pool 0 + 6.53 MiB Dual-Cave DDR)",
       selectAll: "Select All",
       selectNone: "Clear",
       step3Title: "Build Options & Optional Assets (WAV / LUT / Theme)",
       previewTree: "Preview Card Tree",
       hideTree: "Hide Card Tree",
       optBootpkgTitle: "Generate On-Demand BOOTPKG.BIN (FXBPKG02, Recommended)",
-      optBootpkgDesc: "Bundles static menu catalog: disabled plugins use 0 B RAM at boot, load on demand when clicked, and reclaim RAM when toggled off.",
+      optBootpkgDesc: "Bundles static menu catalog: disabled plugins use 0 B RAM at boot, support per-plugin Auto-Start and automatic unload on explicit Off, with native OpenVG toggle pills and light bars.",
       optLooseTitle: "Also Include Loose PLUGINS/*.WLM Copies",
       optLooseDesc: "Contains only selected plugins so deleting BOOTPKG.BIN cleanly falls back to folder loading.",
       assetSndTitle: "Custom Shutter / Beep Audio (SND/)",
@@ -1238,12 +1238,12 @@
 
     if (mem.level === "ok") {
       $("mem-detail").textContent = state.lang === "zh"
-        ? "新框架按需加载下，未启用插件占 0 B 内存；即使把当前已选插件全部同时开启也在 3.5 MiB 推荐线以内（Z50II 实测 Pool 0 通用池 11 MiB + Pool 1 稳健借用 384 KiB / 512 KiB 安全底线，且快门声与录像提示音已改流式读取各省 ~189 KiB）。"
-        : "With FXBPKG02 on-demand loading, disabled plugins use 0 B RAM. Even with every selected plugin active at once, total RAM stays comfortably inside 3.5 MiB (11 MiB Pool 0 + 384 KiB conservative Pool 1 borrow above a 512 KiB safety floor; streamed WAV saves ~189 KiB each on SHUTTR/RECBEEP).";
+        ? "新框架按需加载下，未启用插件占 0 B 内存，关掉功能会自动卸载释放；外加 6.53 MiB 双 Cave 物理 DDR 扩展池承接模型/字体/主题等纯 CPU 内存，当前已选全部开启仍在 3.5 MiB 推荐线以内（Pool 0 常余 5.5+ MiB）。"
+        : "With FXBPKG02 on-demand loading and auto-unload on Off, disabled plugins use 0 B RAM, while the 6.53 MiB Dual-Cave DDR pool offloads AF model staging, fonts, themes, and loader metadata—keeping Pool 0 at 5.5+ MiB free.";
     } else if (mem.level === "warn") {
       $("mem-detail").textContent = state.lang === "zh"
-        ? `当前所选全部同时开启约 ${fmtMiB(mem.totalKb)}（3.5–5.0 MiB 区间）。${heavyText ? `主要大户：${heavyText}。` : ""}得益于 FXBPKG02 按需加载与「系统设置 → 插件开关」即时卸载回收，可以放心全部打包进卡包，平时只开常用的 4–6 个插件，Pool 0 仍余 5+ MiB！`
-        : `Running every selected plugin simultaneously takes ~${fmtMiB(mem.totalKb)} (3.5–5.0 MiB). ${heavyText ? `Largest: ${heavyText}. ` : ""}With FXBPKG02 on-demand loading and instant unload in System -> Plugin Switches, you can safely bundle them all and only keep active the ones you need.`;
+        ? `当前所选全部同时开启约 ${fmtMiB(mem.totalKb)}（3.5–5.0 MiB 区间）。${heavyText ? `主要大户：${heavyText}。` : ""}得益于 6.53 MiB 双 Cave 扩展池、按需加载与关闭自动卸载回收，可放心全部打包进卡包，实测同时开 9 个插件 Pool 0 仍余 5.56 MiB！`
+        : `Running every selected plugin simultaneously takes ~${fmtMiB(mem.totalKb)} (3.5–5.0 MiB). ${heavyText ? `Largest: ${heavyText}. ` : ""}With the 6.53 MiB Dual-Cave DDR pool, FXBPKG02 on-demand loading, and auto-unload on Off, you can safely bundle everything—even 9 active plugins leave 5.56 MiB free in Pool 0.`;
     } else {
       $("mem-detail").textContent = state.lang === "zh"
         ? `注意：若把已选插件一次性全部同时开启（~${fmtMiB(mem.totalKb)}）会超过 5.0 MiB 并发上限！${heavyText ? `主要大户：${heavyText}。` : ""}使用 FXBPKG02 按需加载打包进卡包本身占 0 B 开机内存，但在机身里请按需启用（用完在「插件开关」关掉即可瞬间回收内存），切勿把所有重型插件同时长开。`
